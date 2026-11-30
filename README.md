@@ -1,62 +1,62 @@
 # AX-CAD
 
-중견 제조기업을 위한 **사내 CAD 및 한국 표준 자동 견적 시스템**. 2D 제도, 3D 모델링, 도면에서 한국 표준에 맞는 견적서·BOM까지 한 곳에서 만든다. 개별 PC에 설치해 쓰고, 기능 개선은 서명된 패치로 올린다.
+중견 제조기업을 위한 **사내 CAD(2D/3D · 판금 · 곡면 · 조립 · CAM · CAE) 및 한국 표준 자동 견적·BOM 시스템**. 개별 PC에 Windows 설치본으로 배포해 사용하며, 기능 개선은 Ed25519 서명 패치로 적용한다.
 
-| | |
+| 항목 | 내용 |
 |---|---|
-| 사용자 | 설계·기술 엔지니어, 생산·품질 관리자, 영업·원가 견적 담당자 |
-| 현재 단계 | **R1.0 릴리스 리허설 중**(Track 8 P5). 기능 개발은 완료, 사용자 PC 검증 대기 |
-| 운영 방식 | 서버 없이 **PC마다 Windows 설치**, 로그인·결재 없음(localhost 전용), 데이터는 그 PC에만 저장 |
+| 주요 사용자 | 설계·기술 엔지니어, 생산·품질 관리자, 영업·원가 견적 담당자 |
+| 현재 기준 | **`origin/main` (`121343f`, PR #128 머지 완료)** — R3.0/R3.1 기능 구현 완료, 사용자 PC 최종 확인 및 `TASK-016` 감사 대기 |
+| 운영 방식 | 서버 없이 **PC마다 Windows 설치**, 로그인·결재 없음(`127.0.0.1` 전용), 데이터는 해당 PC에만 저장 |
 
-## 진행 현황 (2026-11-22)
+## 진행 현황 (2026-11-29)
 
 | 구분 | 상태 |
 |---|---|
-| S1~S12 (DXF·3D·STEP/IGES·기준정보·견적·견적서·BOM) | 완료 |
-| Track 2~7 (품질·배포·보안, 외부 기준 보완, FreeCAD 기능 이식, 공사 견적, 운영 전환) | 완료 |
-| Track 8 P1~P5 (2D 완성·3D 모델링·도면화·견적 연계·패치/업데이트) | 기능 완료, **리허설(TC-158) 사용자 PC 확인 대기** |
-| Track 9~11 (AI-assistant·조립·판금·DWG·AX-LISP·Text to Draw) | 완료 |
-| 2D 자동화(A1~A5) · PDF/DWFx 언더레이(U1~U5) · 내장 DWG(`ezdwg`) | 완료 (PR #60~#88, plan §20·§21·§25) |
-| 판금 S1~S5 · 곡면 S6~S8 · 조립 A1~A7(95점) · CAM C1~C10(95점) · CAE E1~E10(95점) | 완료 (PR #75~#105, 마이그레이션 `0001~0045`) |
-| UI/UX 1~3차 시각 회귀 고도화 · 키보드 접근성 · 런처/프록시 안정화 | **완료** (PR #120~#122, plan §26, 콘솔/페이지 오류 0건) |
+| S1~S12 · Track 2~7 (DXF·3D·STEP/IGES·기준정보·견적·BOM·배포·보안·공사 견적·PC 운영 전환) | 완료 |
+| Track 8 P1~P5 (2D 완성·3D 모델링·도면화·견적 연계·서명 패치/업데이트) | 기능 완료 (**TC-158** 사용자 PC 재검증 대기) |
+| Track 9~11 (`AI-assistant`·조립·판금·DWG·AX-LISP·Text to Draw) | 완료 |
+| 2D 자동화(A1~A5) · PDF/DWFx/이미지 언더레이(U1~U5 + PNG/JPG/SVG/WEBP/BMP 자동 트레이스) · 내장 DWG(`ezdwg`) | 완료 (PR #60~#88, #125) |
+| 판금 S1~S5 · 곡면 S6~S8 · 조립 A1~A7 · CAM C1~C10 · CAE E1~E10 · 공사 시뮬레이션 | 완료 (PR #75~#105, 마이그레이션 `0001~0045`) |
+| UI/UX 1~4차 고도화 (디자인 토큰·듀얼 테마·시각 회귀·키보드 접근성·크로스 패널 동기화·WebGL 오류 복구) | 완료 (PR #119~#124, 콘솔/페이지 오류 0건) |
+| 결함 & 안정화 | BUG-01~64 Fixed + 런처/프록시 500·Hydration Mismatch 해소(PR #120) + `ezdxf` CRLF 파싱 수정(PR #126) |
+| 개발 거버넌스 & 토큰 최적화 | `COLLAB-02 rev` (`ANTIGRAVITY-PM` + `CLAUDE-PARTNER`/`AUDITOR`) 및 Cost Engineering v2.1 적용 (PR #127~#128) |
 | 테스트 | pytest 920+ · vitest 459(53개 파일) · Playwright E2E 4종 · 시각 회귀 11종 · CI 5/5 GREEN (`backend`·`frontend`·`deploy`·`windows`·`sdk-dotnet`) |
-| 결함 | BUG-01~64 Fixed + PR #120 런처/프록시 500·Hydration Mismatch 해소, 미해결 0 |
 
-남은 일과 알려진 문제는 [`docs/HANDOFF.md`](docs/HANDOFF.md)와 [`docs/7`](docs/7.AX-CAD_테스트계획_및_결과보고서.md)에 있다.
+남은 일과 알려진 문제는 [`docs/HANDOFF.md`](docs/HANDOFF.md), [`docs/TASKS.md`](docs/TASKS.md), [`docs/7`](docs/7.AX-CAD_테스트계획_및_결과보고서.md)에 있다.
 
 ## 주요 기능
 
 - **캐드 메뉴**: 홈·"캐드 메뉴"에서 프로젝트 없이 바로 새 도면을 그리거나 DXF·DWG를 열어 본다(공용 "빠른 도면" 프로젝트에 보관)
-- **2D 제도**: DXF/DWG(변환기 선택) 읽기, 선·원·호·폴리라인·해치·치수·블록·지시선, 레이어·선종류, 스냅(끝점·중점·중심·교점·사분점·수직·근접), 편집 도구(이동·복사·회전·축척·대칭·배열·간격띄우기·필렛·자르기/연장), 측정, PDF 출력
-- **3D 모델링**: 구속 스케치, 돌출·회전·포켓·스윕·로프트·구배·두께, 불리언, 필렛·챔퍼·구멍(KS/ISO 마법사), 모서리·면 직접 선택, 억제·순서·롤백, 3D 측정, STEP/IGES/STL/BREP 교환
+- **2D 제도**: DXF/DWG(`ezdwg` 내장 및 변환기 선택) 읽기, 선·원·호·폴리라인·해치·치수·블록·지시선, 인터랙티브 블록 팔레트(`Ctrl+3`, 실시간 미리보기·연속 배치·단축키), 레이어·선종류, 스냅(끝점·중점·중심·교점·사분점·수직·근접), 편집 도구, 측정, PDF 출력
+- **3D 모델링**: 구속 스케치, 돌출·회전·포켓·스윕·로프트·구배·두께, 불리언, 필렛·챔퍼·구멍(KS/ISO 마법사), 모서리·면 직접 선택, 억제·순서·롤백, 3D 측정, STEP(AP242)/IGES/STL/BREP 교환
+- **곡면(Surface, S6~S8)**: 곡면 로프트·스윕·경계·채움·오프셋·연장·자르기·분할·꿰매기·두께·면 삭제, 곡률·G0/G1/G2 연속성·구배/언더컷·제브라 분석
+- **판금(Sheet Metal, S1~S5)**: 베이스·모서리·다단·헴·조그·옆면 플랜지, K-factor 해석 전개, 전개·컷·재절곡(`FoldMap`), 성형 6종(엠보스·딤플·리브·브릿지·루버·랜스), 원판 네스팅(`NEST`), 레이저/절곡 견적
+- **조립(Assembly, A1~A7)**: 12종 메이트·DOF·과구속 판정, 패턴·미러·계층·교체, 간섭·여유·기구학 모션, 분해도(2D DXF·풍선·다단 BOM), 대형 어셈블리 BVH/LOD, STEP AP242 XDE 다단 라운드트립
+- **CAM (C1~C10)**: 2.5D 윤곽/포켓/드릴, 3축 자유곡면·2축 선반·3+2 인덱싱·동시 5축 RTCP, 덱셀 스톡 시뮬레이션, Fanuc/Siemens/Heidenhain/레이저 후처리, G코드 역파싱/한계 검증, `CAM_TOOLPATH` 견적 연계
+- **CAE (E1~E10)**: Tet4/Tet10 메셔, 선형 정적 FEA·모달·좌굴·정상/과도 열전달·열응력, 다물체 접촉·비선형 J2 탄소성, PDF 해석 보고서
 - **제작도면**: 3D에서 투상도(제3각/제1각)·단면도·상세도·치수·구멍 지시·주석·표제란을 DXF로 생성, 다시 생성, 시트 그대로 PDF
-- **견적**: 도면 형상(절단 길이·면적·부피)과 3D 가공 계측(소재·제거 체적·구멍/탭)으로 재료비·가공비·경비 산출, 부품별·규격품 견적, 수동 조정과 자동 산출값 분리, 견적서 PDF/Excel
-- **공사 견적**: 철거/신설/유지 수량산출, 공종 단가·표준품셈 일위대가(고시·페이지·SHA-256 출처), 지역·시점 보정, 시나리오 비교, 공사원가계산서·내역서, Revit/IFC 수량 JSON 가져오기
-- **추적성**: 모든 견적 라인이 원천 도면 객체(또는 3D Feature) → 공정/규칙 → 단가 → 견적 라인으로 이어진다
-- **BOM**: 도면 블록·STEP 부품 집계, 품번 매핑, CSV/JSON, ERP 업로드 파일(Excel)
-- **AI Copilot**: 모든 화면 우측 패널(헤더 버튼·`Ctrl+.`로 보이기/감추기) — 설계 점검(DFM)·견적 조언·자연어 명령("100x50 사각형", "두께 2 판금")·도움말, 규칙 기반이 기본이고 LLM은 관리자가 켤 때만 규칙 → K-EXAONE 2.5(EXAONE API) → 이 PC의 Ollama 순서(요약 문맥만 전송, 한 번에 1건)
-- **AX-LISP·Text to Draw**: Copilot Drawing 탭에서 AutoLISP 문법(안전한 부분집합, 대화형 get*·entsel·ssget)으로 2D·3D를 그리고, 문장('100x50 사각형과 가운데 지름 20 원', '100x50x20 상자 그리고 위에 원통')을 LISP로 바꿔 실행, 자주 쓰는 `c:` 명령은 PC 라이브러리에 저장해 명령행에서 이름으로 실행
-- **조립**: 조립 문서에 부품 배치, 메이트 5종(일치·거리·평행·각도·동심) 솔버, 간섭 검사, 조립 BOM·STEP
-- **판금**: 베이스·모서리 플랜지, K-factor 해석 전개, 전개도 DXF, 레이저 절단·절곡 견적
-- **자동화**: 2D 파라미터 블록(내장 6종 + 회사 템플릿), 명령 스크립트(.axs)·명령 기록(저널), 화면 안 AX-LISP·VBA 매크로, 앱 밖 Python SDK(`sdk/axcad.py`)·.NET C# SDK(`sdk/dotnet`)
-- **언더레이**: PDF·DWFx 참조 도면을 도면 아래에 깔기(PDFATTACH, 두 점 정렬·길이 맞춤·클립·스냅), 벡터 PDF를 객체로 가져오기(PDFIMPORT), PDF 출력에 포함
+- **견적 & BOM**: 도면 형상·3D 가공 계측 기반 재료비·가공비·경비 산출, 원천 객체 → 공정/규칙 → 단가 → 견적 라인 추적성(`calculated_*`/`override_*` 분리), 견적서 PDF/Excel, BOM 집계·ERP 업로드 파일(Excel)
+- **공사 견적 & 시뮬레이션**: 철거/신설/유지 수량산출, 공종 단가·표준품셈 일위대가(고시·페이지·SHA-256 출처), 지역·시점 보정, 시나리오 비교, 공사원가계산서·내역서, Revit/IFC 수량 JSON 가져오기
+- **AI-assistant (`Ctrl+.`) · AX-LISP · Text to Draw**: 모든 화면 우측 패널에서 설계 점검(DFM)·견적 조언·자연어 도면 생성 실행, AutoLISP 안전한 부분집합 해석기 및 PC 라이브러리 지원(규칙 기반 기본, LLM은 K-EXAONE 2.5 → 로컬 Ollama 선택)
+- **자동화**: 2D 파라미터 블록(내장 6종 + 회사 템플릿), 명령 스크립트(`.axs`)·저널, 화면 내 AX-LISP·VBA 매크로, Python SDK(`sdk/axcad.py`) · `.NET C# SDK`(`sdk/dotnet`)
+- **언더레이**: PDF·DWFx 참조 도면 부착(`PDFATTACH`, 정렬·클립·스냅)·벡터 가져오기(`PDFIMPORT`) 및 이미지 오버레이(PNG/JPG/SVG/WEBP/BMP, 자동 트레이스·자동 치수 기입)
 - **패치 업데이트**: Ed25519 서명 패치, 앱 화면 "업데이트"(검사 → 백업 → 교체 → 재시작, 실패 시 자동 원복)
 
 ## 구조
 
 ```text
-클라이언트(웹 UI) ↔ CAD 엔진(기하·DXF·견적) ↔ PostgreSQL
-core/        geometry(OCCT) · dxf(ezdxf) · quote_engine · bom · copilot
-backend/     FastAPI api(routes_*) · db(Alembic 마이그레이션 0001~0028)
-frontend/    Next.js 15 · React 19 · TypeScript · Tailwind · shadcn/ui
-sdk/         Python SDK(표준 라이브러리)·예제
-installer/   Windows 설치본·서명 패치(patcher.py)·릴리스 노트
+클라이언트(웹 UI) ↔ CAD 엔진(기하·DXF·견적·CAM·CAE) ↔ PostgreSQL
+core/        geometry(OCCT) · dxf(ezdxf) · quote_engine · bom · cam · cae · underlay · construction_sim · copilot · photo3d
+backend/     FastAPI api(routes_*) · db(Alembic 마이그레이션 0001~0045) · config
+frontend/    Next.js 15 · React 19 · TypeScript · Tailwind CSS v4 · Three.js · Canvas 2D
+sdk/         Python SDK(표준 라이브러리) · .NET C# SDK(`sdk/dotnet`) · 예제
+installer/   Windows 설치본 · 서명 패치(patcher.py) · 릴리스 노트(`1.0.0`~`3.0.0`)
 deploy/      docker compose(개발·CI용 배포 패키지)
-tests/       pytest(도면 샘플 기반 기하·견적 검증)
-docs/        7단계 개발 문서 + 설치·UAT·인계 가이드
+tests/       pytest(도면 샘플 기반 기하·견적·CAM·CAE 검증)
+docs/        7단계 개발 문서 · 거버넌스(`AGENT_CONTRACT`, `RACI`) · 설치·UAT·인계 가이드
 ```
 
-스택: Python 3.11+, ezdxf, OpenCASCADE(`cadquery-ocp`), FastAPI, SQLAlchemy 2.0, PostgreSQL 16+, Next.js 15. 렌더링과 기하 연산은 분리하고, 모든 금액은 `Decimal`로 계산한다.
+스택: Python 3.11+, `ezdxf`, OpenCASCADE(`cadquery-ocp-novtk`), `ezdwg`, `numpy`, `scipy`, FastAPI, SQLAlchemy 2.0, PostgreSQL 16+, Next.js 15 (`pnpm`). 렌더링과 기하 연산은 분리하고, 모든 금액은 `Decimal`로 계산한다.
 
 ## 개발 환경
 
@@ -68,8 +68,8 @@ pnpm --dir frontend dev                            # http://localhost:3000
 
 # 품질 게이트 (CI와 동일)
 uv run ruff check . && uv run ruff format --check .
-uv run mypy core backend
-uv run pytest -v tests/                            # DB 테스트는 TEST_DATABASE_URL 필요
+uv run mypy --platform linux core backend
+uv run pytest -q tests/                            # DB 테스트는 TEST_DATABASE_URL 필요
 pnpm --dir frontend typecheck && pnpm --dir frontend lint && pnpm --dir frontend test && pnpm --dir frontend build
 ```
 
@@ -88,10 +88,11 @@ pnpm --dir frontend typecheck && pnpm --dir frontend lint && pnpm --dir frontend
 |---|---|
 | [`plan.md`](plan.md) | 일정·방법론·게이트·스프린트, Track별 결과 |
 | [`docs/README.md`](docs/README.md) | 7단계 문서 지도와 관리 규칙 |
-| [`docs/HANDOFF.md`](docs/HANDOFF.md) | 세션 인계: 현재 상태, 환경 기동, 남은 작업 |
+| [`docs/HANDOFF.md`](docs/HANDOFF.md) · [`docs/TASKS.md`](docs/TASKS.md) | 세션 인계: 현재 상태, 환경 기동, 작업 대기열 |
+| [`docs/AGENT_CONTRACT.md`](docs/AGENT_CONTRACT.md) · [`docs/RACI.md`](docs/RACI.md) | 멀티 에이전트 협업 규칙(`COLLAB-02 rev`) |
 | [`docs/PC_설치_가이드.md`](docs/PC_설치_가이드.md) | 설치·백업·복구·패치·릴리스·리허설 체크리스트 |
 | [`docs/UAT_가이드.md`](docs/UAT_가이드.md) · [`docs/사내_검증_가이드.md`](docs/사내_검증_가이드.md) | UAT·사내 검증 절차 |
-| [`CLAUDE.md`](CLAUDE.md) · [`DESIGN.md`](DESIGN.md) | 프로젝트 규칙·디자인 토큰 |
+| [`CLAUDE.md`](CLAUDE.md) · [`GEMINI.md`](GEMINI.md) · [`HARNESS.md`](HARNESS.md) · [`DESIGN.md`](DESIGN.md) | 에이전트 규칙·하네스·디자인 토큰 |
 | [`manual.html`](manual.html) | 사용자 매뉴얼 |
 
 ## 보안과 기밀
