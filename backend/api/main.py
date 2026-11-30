@@ -27,6 +27,7 @@ from backend.api import (
     routes_bom,
     routes_cae,
     routes_cam,
+    routes_constraint2d,
     routes_construction_sim,
     routes_copilot,
     routes_docs,
@@ -100,6 +101,7 @@ app.include_router(routes_blocks.router)
 app.include_router(routes_lisp.router)
 app.include_router(routes_underlay.router)
 app.include_router(routes_photo3d.router)
+app.include_router(routes_constraint2d.router)
 app.include_router(routes_construction_sim.router)
 PARSE_SLOTS = threading.Semaphore(2)  # each parse is a process holding up to 2 GB
 DWG_SLOTS = threading.Semaphore(1)  # a stuck converter (up to 120 s) must not block parsing
