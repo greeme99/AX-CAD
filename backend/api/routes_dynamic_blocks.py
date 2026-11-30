@@ -168,8 +168,8 @@ def grip_move(req: GripMoveIn) -> dict[str, Any]:
             angle = math.degrees(math.atan2(req.new_y, req.new_x))
             new_values[param_name] = angle
     elif grip_type == "Flip" and param_name:
-            current = new_values.get(param_name, 1)
-            new_values[param_name] = -1 if float(current) >= 0 else 1
+        current = new_values.get(param_name, 1)
+        new_values[param_name] = -1 if float(current) >= 0 else 1
 
     result = evaluate_instance(validated, new_values, req.state)
     return body(result)
