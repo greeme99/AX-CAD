@@ -66,6 +66,12 @@ def render(
     return raster.render(vec, width_px, off, crop_mm)
 
 
+def layers(kind: str, path: str, page: int) -> list[dict[str, Any]]:
+    if kind == "pdf":
+        return pdf.pdf_layers(path, page)
+    return []
+
+
 def auto_trace(
     kind: str,
     path: str,

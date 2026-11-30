@@ -1234,6 +1234,10 @@ class UnderlayGeom(_Strict):
     contrast: Annotated[int, Field(ge=0, le=100)] = 50
     fade: Annotated[int, Field(ge=0, le=80)] = 0
     clip: UnderlayClip | None = None
+    hidden_layers: Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=255, pattern=r"^[^\x00-\x1f\x7f]+$")]],
+        Field(max_length=500),
+    ] = []
 
 
 class UnderlayOp(_Strict):
