@@ -118,7 +118,9 @@ def _read_hidden_layers(e: Any) -> list[str]:
         xdata = e.get_xdata(XDATA_APP)
     except Exception:  # noqa: BLE001 - no XDATA or missing appid
         return []
-    return [v for code, v in xdata if code == 1000 and isinstance(v, str) and 0 < len(v) <= 255][:500]
+    return [v for code, v in xdata if code == 1000 and isinstance(v, str) and 0 < len(v) <= 255][
+        :500
+    ]
 
 
 def _write_hidden_layers(e: Any, doc: Any, layers: list[str]) -> None:
