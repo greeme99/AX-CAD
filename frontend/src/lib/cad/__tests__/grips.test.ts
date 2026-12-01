@@ -28,7 +28,7 @@ describe("gripPoints", () => {
   });
 
   it("returns empty for HATCH", () => {
-    const geom: Geom = { type: "HATCH", paths: [], pattern: "SOLID" };
+    const geom: Geom = { type: "HATCH", boundary: [[0, 0, 0], [10, 0, 0], [10, 10, 0]], pattern: "SOLID", scale: 1, angle: 0 };
     expect(gripPoints("h4", geom)).toHaveLength(0);
   });
 });
