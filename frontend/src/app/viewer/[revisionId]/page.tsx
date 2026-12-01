@@ -7,6 +7,7 @@ import ConstructionDialog from "@/components/cad/ConstructionDialog";
 import CleanupDialog from "@/components/cad/CleanupDialog";
 import MetricsDialog from "@/components/cad/MetricsDialog";
 import DesktopOnly from "@/components/DesktopOnly";
+import { ResizablePanel } from "@/components/ResizablePanel";
 import { parseSelect } from "@/lib/quote";
 import CanvasViewport, { type RenderEntity, type Sheet } from "@/components/cad/CanvasViewport";
 import ContextMenu, { type MenuItem } from "@/components/cad/ContextMenu";
@@ -1255,7 +1256,7 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
       ) : (
         <>
           <div className="flex min-h-0 flex-1">
-            <aside aria-label="레이어" className="w-60 shrink-0 overflow-y-auto border-r border-line bg-card p-3">
+            <ResizablePanel storageKey="ax-layer-w" defaultWidth={240} edge="right" aria-label="레이어" className="border-r border-line bg-card p-3">
               <h2 className="mb-2 text-sm font-semibold text-foreground">레이어</h2>
               <ul className="space-y-1">
                 {data.layers.map((l) => {
@@ -1374,7 +1375,7 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
                   </button>
                 </form>
               )}
-            </aside>
+            </ResizablePanel>
             <div className="flex min-w-0 flex-1 flex-col">
               {canEdit ? (
               <ToolPalette
