@@ -84,7 +84,10 @@ def trochoidal_slot(
     for z in levels:
         cx0, cy0 = start[0], start[1]
         _append_seg(segments, ToolpathSegment("RAPID", cur, (cx0, cy0, sz)))
-        _append_seg(segments, ToolpathSegment("PLUNGE", (cx0, cy0, sz), (cx0, cy0, z), feed=tool.feed_z_mm_min))
+        _append_seg(
+            segments,
+            ToolpathSegment("PLUNGE", (cx0, cy0, sz), (cx0, cy0, z), feed=tool.feed_z_mm_min),
+        )
         cur = (cx0, cy0, z)
 
         for ci in range(n_circles):
@@ -100,10 +103,16 @@ def trochoidal_slot(
                 py0 = cy + r_arc * math.sin(a0)
                 px1 = cx + r_arc * math.cos(a1)
                 py1 = cy + r_arc * math.sin(a1)
-                _append_seg(segments, ToolpathSegment(
-                    "ARC_CCW", (px0, py0, z), (px1, py1, z),
-                    center=(cx, cy), feed=tool.feed_xy_mm_min,
-                ))
+                _append_seg(
+                    segments,
+                    ToolpathSegment(
+                        "ARC_CCW",
+                        (px0, py0, z),
+                        (px1, py1, z),
+                        center=(cx, cy),
+                        feed=tool.feed_xy_mm_min,
+                    ),
+                )
 
             cur = (cx + r_arc, cy, z)
 
@@ -169,10 +178,15 @@ def adaptive_clearing(
     for z in levels:
         first_pt = rings[0][0]
         _append_seg(segments, ToolpathSegment("RAPID", cur, (first_pt[0], first_pt[1], sz)))
-        _append_seg(segments, ToolpathSegment(
-            "PLUNGE", (first_pt[0], first_pt[1], sz),
-            (first_pt[0], first_pt[1], z), feed=tool.feed_z_mm_min,
-        ))
+        _append_seg(
+            segments,
+            ToolpathSegment(
+                "PLUNGE",
+                (first_pt[0], first_pt[1], sz),
+                (first_pt[0], first_pt[1], z),
+                feed=tool.feed_z_mm_min,
+            ),
+        )
 
         for ring in rings:
             filtered: list[Point2D] = []
@@ -186,9 +200,15 @@ def adaptive_clearing(
             for i in range(len(filtered)):
                 a = filtered[i]
                 b = filtered[(i + 1) % len(filtered)]
-                _append_seg(segments, ToolpathSegment(
-                    "CUT", (a[0], a[1], z), (b[0], b[1], z), feed=tool.feed_xy_mm_min,
-                ))
+                _append_seg(
+                    segments,
+                    ToolpathSegment(
+                        "CUT",
+                        (a[0], a[1], z),
+                        (b[0], b[1], z),
+                        feed=tool.feed_xy_mm_min,
+                    ),
+                )
 
         last = segments[-1].end if segments else (first_pt[0], first_pt[1], z)
         _append_seg(segments, ToolpathSegment("RAPID", last, (last[0], last[1], sz)))
@@ -239,9 +259,15 @@ def spiral_pocket(
 
     for z in levels:
         _append_seg(segments, ToolpathSegment("RAPID", cur, (cx, cy, sz)))
-        _append_seg(segments, ToolpathSegment(
-            "PLUNGE", (cx, cy, sz), (cx, cy, z), feed=tool.feed_z_mm_min,
-        ))
+        _append_seg(
+            segments,
+            ToolpathSegment(
+                "PLUNGE",
+                (cx, cy, sz),
+                (cx, cy, z),
+                feed=tool.feed_z_mm_min,
+            ),
+        )
 
         prev = (cx, cy, z)
         for i in range(1, total_pts + 1):
@@ -287,7 +313,9 @@ def thread_mill(
         r_helix = (md + tool.diameter_mm) / 2.0
 
     if r_helix <= 0:
-        raise CamError("CAM_TOOL_TOO_LARGE", "tool diameter incompatible with thread major diameter")
+        raise CamError(
+            "CAM_TOOL_TOO_LARGE", "tool diameter incompatible with thread major diameter"
+        )
 
     n_threads = math.ceil(d / p)
     pts_per_thread = 36
@@ -299,15 +327,27 @@ def thread_mill(
     _append_seg(segments, ToolpathSegment("RAPID", (0, 0, sz), (cx, cy, sz)))
     entry_x = cx + r_helix
     _append_seg(segments, ToolpathSegment("RAPID", (cx, cy, sz), (entry_x, cy, sz)))
-    _append_seg(segments, ToolpathSegment(
-        "PLUNGE", (entry_x, cy, sz), (entry_x, cy, top_z), feed=tool.feed_z_mm_min,
-    ))
+    _append_seg(
+        segments,
+        ToolpathSegment(
+            "PLUNGE",
+            (entry_x, cy, sz),
+            (entry_x, cy, top_z),
+            feed=tool.feed_z_mm_min,
+        ),
+    )
 
     # Arc entry to thread radius
-    _append_seg(segments, ToolpathSegment(
-        "ARC_CCW", (entry_x, cy, top_z), (entry_x, cy, top_z),
-        center=(cx, cy), feed=tool.feed_xy_mm_min * 0.5,
-    ))
+    _append_seg(
+        segments,
+        ToolpathSegment(
+            "ARC_CCW",
+            (entry_x, cy, top_z),
+            (entry_x, cy, top_z),
+            center=(cx, cy),
+            feed=tool.feed_xy_mm_min * 0.5,
+        ),
+    )
 
     prev = (entry_x, cy, top_z)
     for i in range(1, total_pts + 1):

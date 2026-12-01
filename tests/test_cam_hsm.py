@@ -53,8 +53,12 @@ FLAT6 = CamTool(
 class TestTrochoidalSlot:
     def test_basic_slot(self) -> None:
         res = trochoidal_slot(
-            (0.0, 0.0), (100.0, 0.0), FLAT10,
-            slot_width=15.0, depth=6.0, stepdown=3.0,
+            (0.0, 0.0),
+            (100.0, 0.0),
+            FLAT10,
+            slot_width=15.0,
+            depth=6.0,
+            stepdown=3.0,
         )
         assert res.z_passes == 2
         assert res.cut_length_mm > 100.0
@@ -65,15 +69,21 @@ class TestTrochoidalSlot:
     def test_slot_too_narrow_raises(self) -> None:
         with pytest.raises(CamError, match="slot width must exceed"):
             trochoidal_slot(
-                (0.0, 0.0), (50.0, 0.0), FLAT10,
-                slot_width=8.0, depth=5.0,
+                (0.0, 0.0),
+                (50.0, 0.0),
+                FLAT10,
+                slot_width=8.0,
+                depth=5.0,
             )
 
     def test_zero_length_slot_raises(self) -> None:
         with pytest.raises(CamError, match="slot start and end must be distinct"):
             trochoidal_slot(
-                (10.0, 10.0), (10.0, 10.0), FLAT10,
-                slot_width=15.0, depth=5.0,
+                (10.0, 10.0),
+                (10.0, 10.0),
+                FLAT10,
+                slot_width=15.0,
+                depth=5.0,
             )
 
 
@@ -99,8 +109,9 @@ class TestAdaptiveClearing:
 
 class TestSpiralPocket:
     def test_circular_region(self) -> None:
-        pts = [(20 * math.cos(a), 20 * math.sin(a))
-               for a in [i * 2 * math.pi / 36 for i in range(36)]]
+        pts = [
+            (20 * math.cos(a), 20 * math.sin(a)) for a in [i * 2 * math.pi / 36 for i in range(36)]
+        ]
         res = spiral_pocket(pts, FLAT6, depth=4.0, stepdown=2.0)
         assert res.z_passes == 2
         assert res.cut_length_mm > 50.0
@@ -114,8 +125,11 @@ class TestSpiralPocket:
 class TestThreadMill:
     def test_internal_thread(self) -> None:
         res = thread_mill(
-            (0.0, 0.0), FLAT6,
-            major_diameter_mm=20.0, pitch_mm=2.5, depth_mm=15.0,
+            (0.0, 0.0),
+            FLAT6,
+            major_diameter_mm=20.0,
+            pitch_mm=2.5,
+            depth_mm=15.0,
             thread_type="INTERNAL",
         )
         assert len(res.segments) > 50
@@ -124,8 +138,11 @@ class TestThreadMill:
 
     def test_external_thread(self) -> None:
         res = thread_mill(
-            (0.0, 0.0), FLAT6,
-            major_diameter_mm=30.0, pitch_mm=1.5, depth_mm=10.0,
+            (0.0, 0.0),
+            FLAT6,
+            major_diameter_mm=30.0,
+            pitch_mm=1.5,
+            depth_mm=10.0,
             thread_type="EXTERNAL",
         )
         assert len(res.segments) > 20
@@ -133,8 +150,11 @@ class TestThreadMill:
     def test_tool_too_large_raises(self) -> None:
         with pytest.raises(CamError, match="too large|tool diameter"):
             thread_mill(
-                (0.0, 0.0), FLAT10,
-                major_diameter_mm=10.0, pitch_mm=1.0, depth_mm=5.0,
+                (0.0, 0.0),
+                FLAT10,
+                major_diameter_mm=10.0,
+                pitch_mm=1.0,
+                depth_mm=5.0,
                 thread_type="INTERNAL",
             )
 
@@ -152,7 +172,7 @@ class TestTaylorToolLife:
     def test_max_speed_for_life(self) -> None:
         tp = TaylorParams(n=0.25, C=200.0)
         v = tp.max_speed_for_life(30.0)
-        assert v == pytest.approx(200.0 / (30.0 ** 0.25), rel=1e-6)
+        assert v == pytest.approx(200.0 / (30.0**0.25), rel=1e-6)
 
     def test_cutting_speed_formula(self) -> None:
         v = cutting_speed(10.0, 8000)
@@ -213,8 +233,10 @@ class TestMachineProfile:
 
     def test_check_rotary(self) -> None:
         mp = MachineProfile(
-            name="Test5AX", machine_type="MILL_5AX",
-            a_travel=(-120.0, 120.0), c_travel=(-360.0, 360.0),
+            name="Test5AX",
+            machine_type="MILL_5AX",
+            a_travel=(-120.0, 120.0),
+            c_travel=(-360.0, 360.0),
         )
         assert mp.check_rotary(a=90.0, c=180.0) == []
         assert len(mp.check_rotary(a=150.0)) == 1
@@ -222,8 +244,11 @@ class TestMachineProfile:
     def test_cycle_time_dynamics(self) -> None:
         mp = MachineProfile(name="Test3AX")
         ct = mp.cycle_time_with_dynamics(
-            cut_length_mm=1000.0, rapid_length_mm=200.0,
-            plunge_length_mm=50.0, feed_xy=2000.0, feed_z=500.0,
+            cut_length_mm=1000.0,
+            rapid_length_mm=200.0,
+            plunge_length_mm=50.0,
+            feed_xy=2000.0,
+            feed_z=500.0,
             n_tool_changes=2,
         )
         assert ct["total_time_s"] > 0
@@ -249,22 +274,24 @@ class TestWCSAndSetup:
         assert d["margin_mm"] == 2.0
 
     def test_setup_plan(self) -> None:
-        plan = SetupPlan(setups=[
-            SetupEntry(
-                setup_number=1,
-                wcs=WCSDefinition("G54"),
-                stock=StockDefinition(stock_type="BOX", bbox=(0, 0, 0, 100, 80, 30)),
-                description="Top face",
-                operations=["POCKET", "DRILL"],
-            ),
-            SetupEntry(
-                setup_number=2,
-                wcs=WCSDefinition("G55", origin=(0, 0, 30), rotation_deg=(180, 0, 0)),
-                stock=StockDefinition(stock_type="BOX", bbox=(0, 0, 0, 100, 80, 30)),
-                description="Bottom face",
-                operations=["CONTOUR"],
-            ),
-        ])
+        plan = SetupPlan(
+            setups=[
+                SetupEntry(
+                    setup_number=1,
+                    wcs=WCSDefinition("G54"),
+                    stock=StockDefinition(stock_type="BOX", bbox=(0, 0, 0, 100, 80, 30)),
+                    description="Top face",
+                    operations=["POCKET", "DRILL"],
+                ),
+                SetupEntry(
+                    setup_number=2,
+                    wcs=WCSDefinition("G55", origin=(0, 0, 30), rotation_deg=(180, 0, 0)),
+                    stock=StockDefinition(stock_type="BOX", bbox=(0, 0, 0, 100, 80, 30)),
+                    description="Bottom face",
+                    operations=["CONTOUR"],
+                ),
+            ]
+        )
         d = plan.to_dict()
         assert len(d["setups"]) == 2
         assert d["setups"][1]["wcs"]["wcs_id"] == "G55"
@@ -277,7 +304,10 @@ class TestAutoProcessPlan:
     def test_hole_process(self) -> None:
         features = {
             "holes": [{"diameter_mm": 10.0, "depth_mm": 40.0}],
-            "pockets": [], "slots": [], "bosses": [], "chamfers": [],
+            "pockets": [],
+            "slots": [],
+            "bosses": [],
+            "chamfers": [],
         }
         plan = auto_process_plan(features)
         assert len(plan) == 1
@@ -287,7 +317,10 @@ class TestAutoProcessPlan:
     def test_large_hole_helical(self) -> None:
         features = {
             "holes": [{"diameter_mm": 40.0, "depth_mm": 15.0}],
-            "pockets": [], "slots": [], "bosses": [], "chamfers": [],
+            "pockets": [],
+            "slots": [],
+            "bosses": [],
+            "chamfers": [],
         }
         plan = auto_process_plan(features)
         assert plan[0]["op_type"] == "CONTOUR"
@@ -295,24 +328,31 @@ class TestAutoProcessPlan:
 
     def test_slot_trochoidal(self) -> None:
         features = {
-            "holes": [], "slots": [{"width_mm": 12.0, "depth_mm": 8.0}],
-            "pockets": [], "bosses": [], "chamfers": [],
+            "holes": [],
+            "slots": [{"width_mm": 12.0, "depth_mm": 8.0}],
+            "pockets": [],
+            "bosses": [],
+            "chamfers": [],
         }
         plan = auto_process_plan(features)
         assert plan[0]["op_type"] == "TROCHOIDAL_SLOT"
 
     def test_large_pocket_adaptive(self) -> None:
         features = {
-            "holes": [], "slots": [],
+            "holes": [],
+            "slots": [],
             "pockets": [{"area_mm2": 5000.0, "depth_mm": 10.0}],
-            "bosses": [], "chamfers": [],
+            "bosses": [],
+            "chamfers": [],
         }
         plan = auto_process_plan(features)
         assert plan[0]["op_type"] == "ADAPTIVE_POCKET"
 
     def test_boss_contour(self) -> None:
         features = {
-            "holes": [], "slots": [], "pockets": [],
+            "holes": [],
+            "slots": [],
+            "pockets": [],
             "bosses": [{"diameter_mm": 30.0, "height_mm": 10.0}],
             "chamfers": [],
         }
@@ -321,9 +361,18 @@ class TestAutoProcessPlan:
 
     def test_chamfer_mill(self) -> None:
         features = {
-            "holes": [], "slots": [], "pockets": [], "bosses": [],
-            "chamfers": [{"outer_diameter_mm": 12.0, "inner_diameter_mm": 8.0,
-                          "angle_deg": 45.0, "depth_mm": 2.0}],
+            "holes": [],
+            "slots": [],
+            "pockets": [],
+            "bosses": [],
+            "chamfers": [
+                {
+                    "outer_diameter_mm": 12.0,
+                    "inner_diameter_mm": 8.0,
+                    "angle_deg": 45.0,
+                    "depth_mm": 2.0,
+                }
+            ],
         }
         plan = auto_process_plan(features)
         assert plan[0]["op_type"] == "CHAMFER_MILL"
@@ -351,8 +400,10 @@ def test_hsm_api_trochoidal(client, world) -> None:
             "op_type": "TROCHOIDAL_SLOT",
             "tool_code": "T01",
             "params": {
-                "start": [0, 0], "end": [80, 0],
-                "slot_width_mm": 15.0, "depth_mm": 6.0,
+                "start": [0, 0],
+                "end": [80, 0],
+                "slot_width_mm": 15.0,
+                "depth_mm": 6.0,
             },
         },
     )

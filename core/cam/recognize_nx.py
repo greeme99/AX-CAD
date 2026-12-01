@@ -25,6 +25,7 @@ from core.cam.recognize import RecognizedHole, RecognizedPocket, _shape_z_bounds
 @dataclass(frozen=True)
 class RecognizedSlot:
     """Elongated pocket with two parallel long walls."""
+
     center_x: float
     center_y: float
     length_mm: float
@@ -53,6 +54,7 @@ class RecognizedSlot:
 @dataclass(frozen=True)
 class RecognizedBoss:
     """Cylindrical protrusion (positive feature)."""
+
     x: float
     y: float
     diameter_mm: float
@@ -75,6 +77,7 @@ class RecognizedBoss:
 @dataclass(frozen=True)
 class RecognizedThread:
     """Threaded hole (detected from helix-on-cylinder pattern or small-pitch cylinder)."""
+
     x: float
     y: float
     nominal_diameter_mm: float
@@ -99,6 +102,7 @@ class RecognizedThread:
 @dataclass(frozen=True)
 class RecognizedChamfer:
     """Conical face at an edge (chamfer/countersink)."""
+
     x: float
     y: float
     outer_diameter_mm: float
@@ -123,6 +127,7 @@ class RecognizedChamfer:
 @dataclass(frozen=True)
 class ProcessSuggestion:
     """Auto-generated machining process suggestion for a recognized feature."""
+
     feature_type: str
     feature_index: int
     op_type: str
@@ -160,11 +165,14 @@ def _is_slot_polygon(poly: list[tuple[float, float]]) -> tuple[bool, float, floa
     iyy = sum((x - cx) ** 2 for x in xs)
     ixy = -sum((x - cx) * (y - cy) for x, y in poly)
 
-    angle = 0.5 * math.atan2(2 * ixy, ixx - iyy) if abs(ixx - iyy) > 1e-12 or abs(ixy) > 1e-12 else 0.0
+    angle = (
+        0.5 * math.atan2(2 * ixy, ixx - iyy) if abs(ixx - iyy) > 1e-12 or abs(ixy) > 1e-12 else 0.0
+    )
 
     cos_a, sin_a = math.cos(angle), math.sin(angle)
-    rotated = [(cos_a * (x - cx) + sin_a * (y - cy),
-                -sin_a * (x - cx) + cos_a * (y - cy)) for x, y in poly]
+    rotated = [
+        (cos_a * (x - cx) + sin_a * (y - cy), -sin_a * (x - cx) + cos_a * (y - cy)) for x, y in poly
+    ]
 
     rx = [p[0] for p in rotated]
     ry = [p[1] for p in rotated]
@@ -257,12 +265,17 @@ def recognize_features_nx(shape: TopoDS_Shape) -> dict[str, Any]:
                 depth = fzmax - fzmin
 
                 if depth > 0.1 and abs(math.degrees(half_angle)) > 10:
-                    chamfers.append(RecognizedChamfer(
-                        x=float(loc.X()), y=float(loc.Y()),
-                        outer_diameter_mm=outer_d, inner_diameter_mm=inner_d,
-                        angle_deg=round(math.degrees(half_angle), 2),
-                        depth_mm=depth, z_top=fzmax,
-                    ))
+                    chamfers.append(
+                        RecognizedChamfer(
+                            x=float(loc.X()),
+                            y=float(loc.Y()),
+                            outer_diameter_mm=outer_d,
+                            inner_diameter_mm=inner_d,
+                            angle_deg=round(math.degrees(half_angle), 2),
+                            depth_mm=depth,
+                            z_top=fzmax,
+                        )
+                    )
 
         fexp.Next()
 
@@ -276,10 +289,17 @@ def recognize_features_nx(shape: TopoDS_Shape) -> dict[str, Any]:
         depth = hz_max - hz_min
         if depth > 1e-4:
             through = abs(hz_min - z_min) <= 1e-3 and abs(hz_max - z_max) <= 1e-3
-            holes.append(RecognizedHole(
-                x=cx, y=cy, diameter_mm=diam, depth_mm=depth,
-                z_top=hz_max, z_bottom=hz_min, through=through,
-            ))
+            holes.append(
+                RecognizedHole(
+                    x=cx,
+                    y=cy,
+                    diameter_mm=diam,
+                    depth_mm=depth,
+                    z_top=hz_max,
+                    z_bottom=hz_min,
+                    through=through,
+                )
+            )
     holes.sort(key=lambda h: (round(h.x, 4), round(h.y, 4)))
 
     # Merge boss half-cylinders
@@ -291,10 +311,16 @@ def recognize_features_nx(shape: TopoDS_Shape) -> dict[str, Any]:
         bz_max = max(e[4] for e in entries)
         height = bz_max - bz_min
         if height > 1e-4:
-            bosses.append(RecognizedBoss(
-                x=cx, y=cy, diameter_mm=diam, height_mm=height,
-                z_base=bz_min, z_top=bz_max,
-            ))
+            bosses.append(
+                RecognizedBoss(
+                    x=cx,
+                    y=cy,
+                    diameter_mm=diam,
+                    height_mm=height,
+                    z_base=bz_min,
+                    z_top=bz_max,
+                )
+            )
     bosses.sort(key=lambda b: (round(b.x, 4), round(b.y, 4)))
 
     # Pass 2: Planar floors → pockets or slots
@@ -325,19 +351,29 @@ def recognize_features_nx(shape: TopoDS_Shape) -> dict[str, Any]:
                             if is_slot:
                                 xs = [p[0] for p in ccw]
                                 ys = [p[1] for p in ccw]
-                                slots.append(RecognizedSlot(
-                                    center_x=sum(xs) / len(xs),
-                                    center_y=sum(ys) / len(ys),
-                                    length_mm=length, width_mm=width,
-                                    depth_mm=z_max - zf,
-                                    angle_deg=angle,
-                                    z_top=z_max, z_floor=zf, closed=True,
-                                ))
+                                slots.append(
+                                    RecognizedSlot(
+                                        center_x=sum(xs) / len(xs),
+                                        center_y=sum(ys) / len(ys),
+                                        length_mm=length,
+                                        width_mm=width,
+                                        depth_mm=z_max - zf,
+                                        angle_deg=angle,
+                                        z_top=z_max,
+                                        z_floor=zf,
+                                        closed=True,
+                                    )
+                                )
                             else:
-                                pockets.append(RecognizedPocket(
-                                    loop=ccw, depth_mm=z_max - zf,
-                                    z_top=z_max, z_floor=zf, area_mm2=area,
-                                ))
+                                pockets.append(
+                                    RecognizedPocket(
+                                        loop=ccw,
+                                        depth_mm=z_max - zf,
+                                        z_top=z_max,
+                                        z_floor=zf,
+                                        area_mm2=area,
+                                    )
+                                )
         fexp.Next()
 
     pockets.sort(key=lambda p: -p.area_mm2)
@@ -366,73 +402,101 @@ def auto_process_plan(features: dict[str, Any]) -> list[dict[str, Any]]:
         d = hole["diameter_mm"]
         depth = hole["depth_mm"]
         if d <= 30.0:
-            suggestions.append(ProcessSuggestion(
-                feature_type="HOLE", feature_index=i,
-                op_type="DRILL", tool_type="DRILL",
-                min_tool_diameter_mm=d, suggested_tool_diameter_mm=d,
-                depth_mm=depth,
-                notes="peck drill" if depth > 3 * d else "spot drill + through",
-            ))
+            suggestions.append(
+                ProcessSuggestion(
+                    feature_type="HOLE",
+                    feature_index=i,
+                    op_type="DRILL",
+                    tool_type="DRILL",
+                    min_tool_diameter_mm=d,
+                    suggested_tool_diameter_mm=d,
+                    depth_mm=depth,
+                    notes="peck drill" if depth > 3 * d else "spot drill + through",
+                )
+            )
         else:
-            suggestions.append(ProcessSuggestion(
-                feature_type="HOLE", feature_index=i,
-                op_type="CONTOUR", tool_type="ENDMILL_FLAT",
-                min_tool_diameter_mm=d * 0.3, suggested_tool_diameter_mm=min(d * 0.6, 25.0),
-                depth_mm=depth,
-                notes="helical bore (large hole)",
-            ))
+            suggestions.append(
+                ProcessSuggestion(
+                    feature_type="HOLE",
+                    feature_index=i,
+                    op_type="CONTOUR",
+                    tool_type="ENDMILL_FLAT",
+                    min_tool_diameter_mm=d * 0.3,
+                    suggested_tool_diameter_mm=min(d * 0.6, 25.0),
+                    depth_mm=depth,
+                    notes="helical bore (large hole)",
+                )
+            )
 
     # Pockets → adaptive or standard pocket
     for i, pkt in enumerate(features.get("pockets", [])):
         area = pkt["area_mm2"]
         depth = pkt["depth_mm"]
         suggested_d = max(6.0, min(math.sqrt(area) * 0.15, 25.0))
-        suggestions.append(ProcessSuggestion(
-            feature_type="POCKET", feature_index=i,
-            op_type="ADAPTIVE_POCKET" if area > 2000 else "POCKET",
-            tool_type="ENDMILL_FLAT",
-            min_tool_diameter_mm=3.0, suggested_tool_diameter_mm=round(suggested_d, 1),
-            depth_mm=depth,
-            notes="adaptive clearing recommended" if area > 2000 else "",
-        ))
+        suggestions.append(
+            ProcessSuggestion(
+                feature_type="POCKET",
+                feature_index=i,
+                op_type="ADAPTIVE_POCKET" if area > 2000 else "POCKET",
+                tool_type="ENDMILL_FLAT",
+                min_tool_diameter_mm=3.0,
+                suggested_tool_diameter_mm=round(suggested_d, 1),
+                depth_mm=depth,
+                notes="adaptive clearing recommended" if area > 2000 else "",
+            )
+        )
 
     # Slots → trochoidal
     for i, slot in enumerate(features.get("slots", [])):
         w = slot["width_mm"]
         depth = slot["depth_mm"]
         suggested_d = max(3.0, min(w * 0.6, 20.0))
-        suggestions.append(ProcessSuggestion(
-            feature_type="SLOT", feature_index=i,
-            op_type="TROCHOIDAL_SLOT", tool_type="ENDMILL_FLAT",
-            min_tool_diameter_mm=w * 0.3, suggested_tool_diameter_mm=round(suggested_d, 1),
-            depth_mm=depth,
-            notes=f"trochoidal milling for {w:.1f}mm wide slot",
-        ))
+        suggestions.append(
+            ProcessSuggestion(
+                feature_type="SLOT",
+                feature_index=i,
+                op_type="TROCHOIDAL_SLOT",
+                tool_type="ENDMILL_FLAT",
+                min_tool_diameter_mm=w * 0.3,
+                suggested_tool_diameter_mm=round(suggested_d, 1),
+                depth_mm=depth,
+                notes=f"trochoidal milling for {w:.1f}mm wide slot",
+            )
+        )
 
     # Bosses → contour
     for i, boss in enumerate(features.get("bosses", [])):
         d = boss["diameter_mm"]
         height = boss["height_mm"]
         suggested_d = max(6.0, min(d * 0.4, 20.0))
-        suggestions.append(ProcessSuggestion(
-            feature_type="BOSS", feature_index=i,
-            op_type="CONTOUR", tool_type="ENDMILL_FLAT",
-            min_tool_diameter_mm=3.0, suggested_tool_diameter_mm=round(suggested_d, 1),
-            depth_mm=height,
-            notes="profile boss outside contour",
-        ))
+        suggestions.append(
+            ProcessSuggestion(
+                feature_type="BOSS",
+                feature_index=i,
+                op_type="CONTOUR",
+                tool_type="ENDMILL_FLAT",
+                min_tool_diameter_mm=3.0,
+                suggested_tool_diameter_mm=round(suggested_d, 1),
+                depth_mm=height,
+                notes="profile boss outside contour",
+            )
+        )
 
     # Chamfers → chamfer mill
     for i, chm in enumerate(features.get("chamfers", [])):
         d = chm["outer_diameter_mm"]
         depth = chm["depth_mm"]
-        suggestions.append(ProcessSuggestion(
-            feature_type="CHAMFER", feature_index=i,
-            op_type="CHAMFER_MILL", tool_type="CHAMFER",
-            min_tool_diameter_mm=chm["inner_diameter_mm"],
-            suggested_tool_diameter_mm=max(6.0, chm["outer_diameter_mm"]),
-            depth_mm=depth,
-            notes=f"{chm['angle_deg']:.0f}° chamfer",
-        ))
+        suggestions.append(
+            ProcessSuggestion(
+                feature_type="CHAMFER",
+                feature_index=i,
+                op_type="CHAMFER_MILL",
+                tool_type="CHAMFER",
+                min_tool_diameter_mm=chm["inner_diameter_mm"],
+                suggested_tool_diameter_mm=max(6.0, chm["outer_diameter_mm"]),
+                depth_mm=depth,
+                notes=f"{chm['angle_deg']:.0f}° chamfer",
+            )
+        )
 
     return [s.to_dict() for s in suggestions]

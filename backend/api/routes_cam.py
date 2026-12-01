@@ -321,7 +321,9 @@ def _compute_operation(setup: CamSetup, op: CamOperation, tool: CamTool) -> Tool
             start = (float(p["start"][0]), float(p["start"][1]))
             end = (float(p["end"][0]), float(p["end"][1]))
             return trochoidal_slot(
-                start, end, tool,
+                start,
+                end,
+                tool,
                 slot_width=float(p.get("slot_width_mm", 15.0)),
                 depth=float(p.get("depth_mm", 5.0)),
                 stepdown=p.get("stepdown_mm"),
@@ -333,7 +335,9 @@ def _compute_operation(setup: CamSetup, op: CamOperation, tool: CamTool) -> Tool
             outer = [(float(pt[0]), float(pt[1])) for pt in p.get("outer", [])]
             islands = [[(float(pt[0]), float(pt[1])) for pt in isl] for isl in p.get("islands", [])]
             return adaptive_clearing(
-                outer, islands or None, tool,
+                outer,
+                islands or None,
+                tool,
                 depth=float(p.get("depth_mm", 5.0)),
                 stepdown=p.get("stepdown_mm"),
                 max_engagement_deg=float(p.get("max_engagement_deg", 60.0)),
@@ -343,7 +347,8 @@ def _compute_operation(setup: CamSetup, op: CamOperation, tool: CamTool) -> Tool
         if op.op_type == "SPIRAL_POCKET":
             outer = [(float(pt[0]), float(pt[1])) for pt in p.get("outer", [])]
             return spiral_pocket(
-                outer, tool,
+                outer,
+                tool,
                 depth=float(p.get("depth_mm", 5.0)),
                 stepdown=p.get("stepdown_mm"),
                 stepover=p.get("stepover_ratio"),
@@ -353,7 +358,8 @@ def _compute_operation(setup: CamSetup, op: CamOperation, tool: CamTool) -> Tool
         if op.op_type == "THREAD_MILL":
             center = (float(p["center"][0]), float(p["center"][1]))
             return thread_mill(
-                center, tool,
+                center,
+                tool,
                 major_diameter_mm=float(p.get("major_diameter_mm", 20.0)),
                 pitch_mm=float(p.get("pitch_mm", 2.0)),
                 depth_mm=float(p.get("depth_mm", 15.0)),
@@ -778,16 +784,18 @@ def optimize_feed_endpoint(payload: OptimizeIn, db: Db, user: CurrentUser) -> di
         target_life_min=payload.target_life_min,
         material_group=payload.material_group,
     )
-    return body({
-        "original_feed_mm_min": result.original_feed_mm_min,
-        "optimized_feed_mm_min": result.optimized_feed_mm_min,
-        "original_rpm": result.original_rpm,
-        "optimized_rpm": result.optimized_rpm,
-        "target_fz_mm": result.target_fz_mm,
-        "actual_fz_mm": result.actual_fz_mm,
-        "tool_life_min": result.tool_life_min,
-        "mrr_cm3_min": result.mrr_cm3_min,
-    })
+    return body(
+        {
+            "original_feed_mm_min": result.original_feed_mm_min,
+            "optimized_feed_mm_min": result.optimized_feed_mm_min,
+            "original_rpm": result.original_rpm,
+            "optimized_rpm": result.optimized_rpm,
+            "target_fz_mm": result.target_fz_mm,
+            "actual_fz_mm": result.actual_fz_mm,
+            "tool_life_min": result.tool_life_min,
+            "mrr_cm3_min": result.mrr_cm3_min,
+        }
+    )
 
 
 @router.post("/api/cam/chip-load")
@@ -800,11 +808,13 @@ def chip_load_endpoint(payload: OptimizeIn, db: Db, user: CurrentUser) -> dict[s
         stepdown_mm=payload.stepdown_mm,
         material_group=payload.material_group,
     )
-    return body({
-        "fz_mm": result.fz_mm,
-        "chip_thinning_factor": result.chip_thinning_factor,
-        "effective_fz_mm": result.effective_fz_mm,
-        "mrr_cm3_min": result.mrr_cm3_min,
-        "engagement_angle_deg": result.engagement_angle_deg,
-        "tool_life_min": result.tool_life_min,
-    })
+    return body(
+        {
+            "fz_mm": result.fz_mm,
+            "chip_thinning_factor": result.chip_thinning_factor,
+            "effective_fz_mm": result.effective_fz_mm,
+            "mrr_cm3_min": result.mrr_cm3_min,
+            "engagement_angle_deg": result.engagement_angle_deg,
+            "tool_life_min": result.tool_life_min,
+        }
+    )

@@ -10,9 +10,11 @@ from core.cam.tools import CamTool, check_finite
 
 # --- Taylor Tool Life Model ---
 
+
 @dataclass(frozen=True)
 class TaylorParams:
     """Taylor tool life: V * T^n = C, where V = cutting speed (m/min), T = life (min)."""
+
     n: float = 0.25
     C: float = 200.0
     min_life_min: float = 15.0
@@ -25,7 +27,7 @@ class TaylorParams:
 
     def max_speed_for_life(self, target_life_min: float) -> float:
         t = check_finite(target_life_min, "target_life_min", positive=True)
-        return self.C / (t ** self.n)
+        return self.C / (t**self.n)
 
 
 TAYLOR_DEFAULTS: dict[str, TaylorParams] = {
@@ -50,6 +52,7 @@ def rpm_from_speed(diameter_mm: float, speed_m_min: float) -> int:
 
 # --- Chip Load & MRR ---
 
+
 @dataclass(frozen=True)
 class ChipLoadResult:
     fz_mm: float
@@ -68,8 +71,7 @@ def chip_load_analysis(
     material_group: str | None = None,
 ) -> ChipLoadResult:
     """Compute chip load, chip thinning factor, MRR, and estimated tool life."""
-    ae = (stepover_mm if stepover_mm is not None
-          else tool.diameter_mm * tool.stepover_ratio)
+    ae = stepover_mm if stepover_mm is not None else tool.diameter_mm * tool.stepover_ratio
     ap = stepdown_mm if stepdown_mm is not None else tool.stepdown_mm
     ae = check_finite(ae, "stepover_mm", positive=True)
     ap = check_finite(ap, "stepdown_mm", positive=True)
@@ -116,6 +118,7 @@ def _engagement_angle(ae: float, r: float) -> float:
 
 # --- Feed Optimization ---
 
+
 @dataclass(frozen=True)
 class OptimizedParams:
     original_feed_mm_min: float
@@ -142,8 +145,7 @@ def optimize_feed(
 
     NX-equivalent: "Optimize Cut Conditions" / feed-rate optimization.
     """
-    ae = (stepover_mm if stepover_mm is not None
-          else tool.diameter_mm * tool.stepover_ratio)
+    ae = stepover_mm if stepover_mm is not None else tool.diameter_mm * tool.stepover_ratio
     ap = stepdown_mm if stepdown_mm is not None else tool.stepdown_mm
     r = tool.radius_mm
 
@@ -166,8 +168,14 @@ def optimize_feed(
     # Target chip load
     if target_fz_mm is None:
         # Default target by material
-        defaults = {"STEEL": 0.08, "STAINLESS": 0.06, "ALUMINUM": 0.15,
-                    "CAST_IRON": 0.10, "TITANIUM": 0.05, "INCONEL": 0.03}
+        defaults = {
+            "STEEL": 0.08,
+            "STAINLESS": 0.06,
+            "ALUMINUM": 0.15,
+            "CAST_IRON": 0.10,
+            "TITANIUM": 0.05,
+            "INCONEL": 0.03,
+        }
         target_fz = defaults.get(mat, 0.08)
     else:
         target_fz = check_finite(target_fz_mm, "target_fz_mm", positive=True)
@@ -199,9 +207,11 @@ def optimize_feed(
 
 # --- Machine Profile ---
 
+
 @dataclass(frozen=True)
 class MachineProfile:
     """Machine kinematic definition and limits."""
+
     name: str
     machine_type: Literal["MILL_3AX", "MILL_5AX", "LATHE_2AX", "MILL_TURN"] = "MILL_3AX"
     # Travel limits (mm)
@@ -234,9 +244,17 @@ class MachineProfile:
 
     def check_rotary(self, a: float | None = None, c: float | None = None) -> list[str]:
         violations: list[str] = []
-        if a is not None and self.a_travel is not None and not (self.a_travel[0] <= a <= self.a_travel[1]):
+        if (
+            a is not None
+            and self.a_travel is not None
+            and not (self.a_travel[0] <= a <= self.a_travel[1])
+        ):
             violations.append(f"A={a:.3f} outside [{self.a_travel[0]}, {self.a_travel[1]}]")
-        if c is not None and self.c_travel is not None and not (self.c_travel[0] <= c <= self.c_travel[1]):
+        if (
+            c is not None
+            and self.c_travel is not None
+            and not (self.c_travel[0] <= c <= self.c_travel[1])
+        ):
             violations.append(f"C={c:.3f} outside [{self.c_travel[0]}, {self.c_travel[1]}]")
         return violations
 
@@ -250,13 +268,14 @@ class MachineProfile:
         n_tool_changes: int = 0,
     ) -> dict[str, float]:
         """Accurate cycle time considering acceleration and tool changes."""
+
         # Trapezoidal velocity model: short moves can't reach max velocity
         def move_time(length: float, max_v_mm_s: float) -> float:
             if length <= 0:
                 return 0.0
             a = self.accel_mm_s2
             # Distance to reach max velocity: d = v^2 / (2a)
-            d_accel = max_v_mm_s ** 2 / (2.0 * a)
+            d_accel = max_v_mm_s**2 / (2.0 * a)
             if length < 2 * d_accel:
                 # Triangular profile
                 return 2.0 * math.sqrt(length / a)
@@ -306,9 +325,11 @@ DEFAULT_MACHINES: dict[str, MachineProfile] = {
 
 # --- Multi-Setup / WCS ---
 
+
 @dataclass
 class WCSDefinition:
     """Work Coordinate System (G54-G59, G54.1 P1-P48)."""
+
     wcs_id: str  # "G54", "G55", ..., "G54.1P1"
     origin: tuple[float, float, float] = (0.0, 0.0, 0.0)
     rotation_deg: tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -326,6 +347,7 @@ class WCSDefinition:
 @dataclass
 class StockDefinition:
     """Workpiece stock (blank) definition."""
+
     stock_type: Literal["BOX", "CYLINDER", "FROM_SHAPE"] = "BOX"
     # Box: (xmin, ymin, zmin, xmax, ymax, zmax)
     bbox: tuple[float, float, float, float, float, float] | None = None
@@ -352,6 +374,7 @@ class StockDefinition:
 @dataclass
 class SetupPlan:
     """Multi-setup machining plan: ordered setups with WCS and stock."""
+
     setups: list[SetupEntry] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
