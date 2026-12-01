@@ -16,11 +16,13 @@ from backend.api.auth import CurrentUser, Db, get_document, need
 from backend.api.common import ApiError, body
 from backend.db.models import CamOperation, CamSetup, CamToolRow, Feature, MasterVersion
 from core.cam.gcode_verify import MachineLimits, verify_gcode
+from core.cam.hsm import adaptive_clearing, spiral_pocket, thread_mill, trochoidal_slot
 from core.cam.indexed5ax import tilted_workplane
 from core.cam.laser import laser_toolpath
 from core.cam.mill3d import finish_scallop, finish_waterline, rough_3d, sample_height_map
 from core.cam.mill5ax import multiaxis_surface_5ax, post_5ax_rtcp, swarf_5ax
 from core.cam.mill25d import ToolpathResult, ToolpathSegment, contour, drill, pocket
+from core.cam.optimize import chip_load_analysis, optimize_feed
 from core.cam.post import (
     post_fanuc_lathe,
     post_fanuc_mill,
@@ -31,6 +33,7 @@ from core.cam.post import (
     validate_program_name,
 )
 from core.cam.recognize import recognize_features
+from core.cam.recognize_nx import auto_process_plan, recognize_features_nx
 from core.cam.stock_sim import simulate_stock_removal
 from core.cam.tools import DEFAULT_TOOLS, CamError, CamTool
 from core.cam.turning import turn_finish, turn_groove, turn_rough, turn_thread
@@ -80,6 +83,10 @@ class OperationCreateIn(BaseModel):
         "INDEXED_3PLUS2",
         "SWARF_5AX",
         "MULTIAXIS_5AX",
+        "TROCHOIDAL_SLOT",
+        "ADAPTIVE_CLEAR",
+        "SPIRAL_POCKET",
+        "THREAD_MILL",
     ]
     tool_code: str = Field(min_length=1, max_length=32)
     params: dict[str, Any] = Field(default_factory=dict)
@@ -310,6 +317,50 @@ def _compute_operation(setup: CamSetup, op: CamOperation, tool: CamTool) -> Tool
                 tilt_deg=float(p.get("tilt_deg", 0.0)),
                 safe_z=safe_z,
             ).toolpath
+        if op.op_type == "TROCHOIDAL_SLOT":
+            start = (float(p["start"][0]), float(p["start"][1]))
+            end = (float(p["end"][0]), float(p["end"][1]))
+            return trochoidal_slot(
+                start, end, tool,
+                slot_width=float(p.get("slot_width_mm", 15.0)),
+                depth=float(p.get("depth_mm", 5.0)),
+                stepdown=p.get("stepdown_mm"),
+                max_engagement_deg=float(p.get("max_engagement_deg", 60.0)),
+                safe_z=safe_z,
+                top_z=float(p.get("top_z", 0.0)),
+            )
+        if op.op_type == "ADAPTIVE_CLEAR":
+            outer = [(float(pt[0]), float(pt[1])) for pt in p.get("outer", [])]
+            islands = [[(float(pt[0]), float(pt[1])) for pt in isl] for isl in p.get("islands", [])]
+            return adaptive_clearing(
+                outer, islands or None, tool,
+                depth=float(p.get("depth_mm", 5.0)),
+                stepdown=p.get("stepdown_mm"),
+                max_engagement_deg=float(p.get("max_engagement_deg", 60.0)),
+                safe_z=safe_z,
+                top_z=float(p.get("top_z", 0.0)),
+            )
+        if op.op_type == "SPIRAL_POCKET":
+            outer = [(float(pt[0]), float(pt[1])) for pt in p.get("outer", [])]
+            return spiral_pocket(
+                outer, tool,
+                depth=float(p.get("depth_mm", 5.0)),
+                stepdown=p.get("stepdown_mm"),
+                stepover=p.get("stepover_ratio"),
+                safe_z=safe_z,
+                top_z=float(p.get("top_z", 0.0)),
+            )
+        if op.op_type == "THREAD_MILL":
+            center = (float(p["center"][0]), float(p["center"][1]))
+            return thread_mill(
+                center, tool,
+                major_diameter_mm=float(p.get("major_diameter_mm", 20.0)),
+                pitch_mm=float(p.get("pitch_mm", 2.0)),
+                depth_mm=float(p.get("depth_mm", 15.0)),
+                thread_type=p.get("thread_type", "INTERNAL"),
+                safe_z=safe_z,
+                top_z=float(p.get("top_z", 0.0)),
+            )
     except CamError as e:
         raise ApiError(422, e.code, e.message) from e
     except (TypeError, ValueError, KeyError) as e:
@@ -676,3 +727,84 @@ def verify_cam_gcode(
         grid_step_mm=payload.grid_step_mm,
     )
     return body({"setup_id": setup.setup_id, **res.to_dict()})
+
+
+# --- C12: Enhanced Feature Recognition + Auto Process ---
+
+
+@router.post("/api/cam/setups/{setup_id}/recognize-nx")
+def recognize_cam_setup_nx(setup_id: int, db: Db, user: CurrentUser) -> dict[str, Any]:
+    """Enhanced (NX-level) feature recognition: holes, pockets, slots, bosses, chamfers."""
+    setup = _setup_row(db, setup_id)
+    get_document(db, user, setup.document_id, True)
+    from backend.api.routes_model import _feature_brep
+
+    feat = db.get(Feature, setup.feature_id) if setup.feature_id is not None else None
+    if feat is None or feat.document_id != setup.document_id or feat.status != "OK":
+        raise ApiError(422, "CAM_NO_BREP", "3D 피처 형상(BREP)이 연결되지 않았습니다")
+    try:
+        shape = from_brep(_feature_brep(db, feat, {}))
+        features = recognize_features_nx(shape)
+        process_plan = auto_process_plan(features)
+    except GeomError as e:
+        raise ApiError(422, e.code, str(e)) from e
+    return body({"setup_id": setup.setup_id, "features": features, "process_plan": process_plan})
+
+
+# --- C14: Cutting Optimization ---
+
+
+class OptimizeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tool_code: str = Field(min_length=1, max_length=32)
+    stepover_mm: float | None = None
+    stepdown_mm: float | None = None
+    target_fz_mm: float | None = None
+    max_engagement_deg: float = Field(default=90.0, gt=0, le=180.0)
+    target_life_min: float = Field(default=30.0, gt=0, le=1000.0)
+    material_group: str | None = None
+
+
+@router.post("/api/cam/optimize-feed")
+def optimize_feed_endpoint(payload: OptimizeIn, db: Db, user: CurrentUser) -> dict[str, Any]:
+    """Optimize feed rate and RPM for target chip load, engagement, and tool life."""
+    tool = _resolve_tool(db, payload.tool_code)
+    result = optimize_feed(
+        tool,
+        stepover_mm=payload.stepover_mm,
+        stepdown_mm=payload.stepdown_mm,
+        target_fz_mm=payload.target_fz_mm,
+        max_engagement_deg=payload.max_engagement_deg,
+        target_life_min=payload.target_life_min,
+        material_group=payload.material_group,
+    )
+    return body({
+        "original_feed_mm_min": result.original_feed_mm_min,
+        "optimized_feed_mm_min": result.optimized_feed_mm_min,
+        "original_rpm": result.original_rpm,
+        "optimized_rpm": result.optimized_rpm,
+        "target_fz_mm": result.target_fz_mm,
+        "actual_fz_mm": result.actual_fz_mm,
+        "tool_life_min": result.tool_life_min,
+        "mrr_cm3_min": result.mrr_cm3_min,
+    })
+
+
+@router.post("/api/cam/chip-load")
+def chip_load_endpoint(payload: OptimizeIn, db: Db, user: CurrentUser) -> dict[str, Any]:
+    """Chip load analysis: fz, chip thinning, MRR, tool life estimation."""
+    tool = _resolve_tool(db, payload.tool_code)
+    result = chip_load_analysis(
+        tool,
+        stepover_mm=payload.stepover_mm,
+        stepdown_mm=payload.stepdown_mm,
+        material_group=payload.material_group,
+    )
+    return body({
+        "fz_mm": result.fz_mm,
+        "chip_thinning_factor": result.chip_thinning_factor,
+        "effective_fz_mm": result.effective_fz_mm,
+        "mrr_cm3_min": result.mrr_cm3_min,
+        "engagement_angle_deg": result.engagement_angle_deg,
+        "tool_life_min": result.tool_life_min,
+    })
