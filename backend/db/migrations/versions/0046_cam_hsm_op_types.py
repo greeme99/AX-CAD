@@ -3,14 +3,14 @@
 Adds TROCHOIDAL_SLOT, ADAPTIVE_CLEAR, SPIRAL_POCKET, THREAD_MILL to
 cam_operations.op_type CHECK constraint.
 
-Revision ID: 0044
-Revises: 0043
+Revision ID: 0046
+Revises: 0045
 """
 
 from alembic import op
 
-revision = "0044"
-down_revision = "0043"
+revision = "0046"
+down_revision = "0045"
 
 
 def upgrade() -> None:
