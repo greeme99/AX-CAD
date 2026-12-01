@@ -41,6 +41,7 @@ import { distToPaths, entityPaths, hitPaths, placeBlock, serverDrawn, toPaths, t
 import { initHistory, push, redo, undo, type History } from "@/lib/cad/history";
 import { NOW_TOOLS, PICK_TOOLS, SEL_TOOLS, parseInput, preview, runNow, start, step, type Ctx, type Result, type Sel, type Tool, type ToolEvent, type ToolState } from "@/lib/cad/tools";
 import { boxSelect } from "@/lib/cad/select";
+import { gripPoints, applyGripStretch, applyGripMove, GRIP_MODES, GRIP_MODE_LABEL, type GripMode, type GripPoint } from "@/lib/cad/grips";
 import { buildSendTo3dModelUrl, PROFILE_GEOM_TYPES } from "@/lib/cad/modelFlow";
 import type { SnapKind } from "@/lib/cad/snap";
 import { effectiveGridStep } from "@/lib/cad/snap";
@@ -129,6 +130,8 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
   const [ts, setTs] = useState<ToolState>({ tool: "SELECT", pts: [] });
   const [prompt, setPrompt] = useState(() => start("SELECT", 0).prompt);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [hotGrip, setHotGrip] = useState<number | null>(null);
+  const [gripMode, setGripMode] = useState<GripMode>("STRETCH");
   const [layer, setLayer] = useState("");
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(() => {
@@ -220,6 +223,11 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
     () => selEntities.flatMap((e) => (e.geom && !locked.has(e.layer) ? [{ handle: e.handle, layer: e.layer, geom: e.geom }] : [])),
     [selEntities, locked],
   );
+  const grips = useMemo(
+    () => (ts.tool === "SELECT" && selEdit.length > 0 ? selEdit.flatMap((s) => gripPoints(s.handle, s.geom)) : []),
+    [selEdit, ts.tool],
+  );
+  useEffect(() => { setHotGrip(null); }, [grips]);
   // B-4: what the clean-up looks at (visible, unlocked, editable); lines merge only within one style
   const cleanEnts = useMemo(
     () => (cleanup ? ents.flatMap((e) => (e.geom && !hidden.has(e.layer) && !locked.has(e.layer) ? [{ handle: e.handle, layer: e.layer, geom: e.geom, style: [e.aci, e.linetype, e.lwt, e.lts, e.tc, e.tr].join("|") }] : [])) : []),
@@ -645,9 +653,40 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
     // entity picks use the raw cursor: a snap (CEN, QUA...) can land off the clicked curve or on the wrong side
     const rawPick = PICK_TOOLS.includes(ts.tool) || (ts.tool === "OFFSET" && !ts.target);
     if (ts.tool !== "SELECT") return dispatch({ kind: "point", p: rawPick ? raw : p });
+    if (hotGrip !== null) {
+      commitGrip(p);
+      return;
+    }
     const best = nearest(p, sc)?.handle;
     if (best) setSelected((s) => (shift ? new Set(s).add(best) : new Set([best])));
     else if (!shift) setSelected(new Set());
+  };
+
+  const onGripClick = (grip: GripPoint) => {
+    if (!canEdit) return;
+    if (hotGrip === grip.index && grip.handle === grips[grip.index]?.handle) {
+      setHotGrip(null);
+      setPrompt("그립 해제");
+      return;
+    }
+    setHotGrip(grip.index);
+    setGripMode("STRETCH");
+    setPrompt(`그립 [${GRIP_MODE_LABEL.STRETCH}] — Space로 모드 전환, 클릭으로 적용`);
+  };
+
+  const commitGrip = (target: Pt) => {
+    if (hotGrip === null || !grips[hotGrip]) return;
+    const g = grips[hotGrip];
+    const dx = target[0] - g.pos[0];
+    const dy = target[1] - g.pos[1];
+    if (Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9) return;
+    const sel = selEdit.find((s) => s.handle === g.handle);
+    if (!sel) return;
+    const newGeom = gripMode === "MOVE" ? applyGripMove(sel.geom, dx, dy) : applyGripStretch(sel.geom, g.index, dx, dy);
+    if (!newGeom) return;
+    applyPatch(g.handle, { geom: newGeom });
+    jot(`그립 ${GRIP_MODE_LABEL[gripMode]}`);
+    setHotGrip(null);
   };
 
   const onBox = (a: Pt, b: Pt, crossing: boolean, shift: boolean) => {
@@ -1072,6 +1111,12 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
       const tools: Record<string, Tool> = { v: "SELECT", l: "LINE", d: "DIMLINEAR", c: "CIRCLE", a: "ARC", t: "TEXT", m: "MOVE" };
       if (tools[k]) changeTool(tools[k]);
       else if (e.key === "Delete" || e.key === "Backspace") del();
+      else if (e.key === " " && hotGrip !== null) {
+        e.preventDefault();
+        setGripMode((m) => { const i = (GRIP_MODES.indexOf(m) + 1) % GRIP_MODES.length; const next = GRIP_MODES[i]; setPrompt(`그립 [${GRIP_MODE_LABEL[next]}]`); return next; });
+        return;
+      }
+      else if (e.key === "Escape" && hotGrip !== null) { setHotGrip(null); setPrompt("그립 해제"); return; }
       else if (e.key === "Escape") dispatch({ kind: "esc" });
       else if (e.key === "Enter" && !(t instanceof HTMLButtonElement)) dispatch({ kind: "enter" });
       else if (e.key === "F12") { e.preventDefault(); setDynInput((d) => !d); }
@@ -1530,6 +1575,9 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
                   showGrid={showGrid}
                   onRightClick={(s, w) => setCtxMenu({ x: s.x, y: s.y, world: w as [number, number] })}
                   onScreenCursor={setScreenPos}
+                  grips={sheet ? undefined : grips}
+                  hotGripIndex={hotGrip ?? undefined}
+                  onGripClick={sheet ? undefined : onGripClick}
                 />
               </main>
               {ctxMenu && canEdit && (
