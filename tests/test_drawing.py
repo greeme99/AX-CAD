@@ -100,6 +100,21 @@ def test_regenerate_keeps_user_entities_and_settings():
     assert len([b for b in doc2.blocks if b.name.startswith("*D")]) == len(dim_blocks)
 
 
+def test_regenerate_keeps_user_entities_of_a_crlf_drawing():
+    """A revision uploaded from Windows CAD (or an ODA converter) has CRLF line endings."""
+    views = [project(plate(), v) for v in ALL]
+    cfg = {"views": ALL, "projection": "THIRD", "sheet": "A3", "portrait": False, "scale": None}
+    doc = ezdxf.read(io.StringIO(drawing_dxf(views, cfg, None).decode()))
+    doc.modelspace().add_text("NOTE", dxfattribs={"layer": "TEXT"})
+    buf = io.StringIO()
+    doc.write(buf)
+    crlf = buf.getvalue().replace("\n", "\r\n").encode()
+    again = drawing_dxf(views, cfg, crlf)
+    doc2 = ezdxf.read(io.StringIO(again.decode()))
+    assert [e.dxf.text for e in doc2.modelspace().query("TEXT")] == ["NOTE"]
+    assert doc2.units == doc.units
+
+
 def test_drawing_from_3d_api(client, world):
     dz = world.h["designer"]
     box = {"kind": "BOX", "length": 40, "width": 30, "height": 10}

@@ -401,7 +401,7 @@ def selftest() -> dict[str, object]:
     dwg = export_drawing(buf.getvalue().encode(), "DWG", "2018")
     release = dwg_release(dwg)
     dxf, _, clean = dwg_to_dxf(dwg)
-    back = ezdxf.read(io.StringIO(dxf.decode("utf-8", "replace")))
+    back = ezdxf.read(io.StringIO(dxf.decode("utf-8", "replace"), newline=None))  # converter: CRLF
     kinds = sorted(e.dxftype() for e in back.modelspace())
     ok = release == "2018" and kinds == ["CIRCLE", "LINE", "LWPOLYLINE"]
     return {
