@@ -7,6 +7,7 @@ dependencies = [
     "argon2-cffi>=25.1.0",
     "cadquery-ocp-novtk==8.0.1.1.0",
     "defusedxml>=0.7.1",
+    "ezdwg==0.20.0",
     "ezdxf",
     "fastapi",
     "numpy>=2",
@@ -16,6 +17,7 @@ dependencies = [
     "pyjwt>=2.15.1",
     "python-multipart",
     "reportlab>=5.0.1",
+    "scipy>=1.14.0",
     "sqlalchemy>=2.1.4",
     "uvicorn",
 ]

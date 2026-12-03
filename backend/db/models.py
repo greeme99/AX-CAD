@@ -157,18 +157,73 @@ class Feature(Base):
     updated_at: Mapped[datetime] = _now()
 
 
-class AssemblyComponent(Base):  # 0025: a part body placed in an ASSEMBLY document
+class AssemblyComponent(
+    Base
+):  # 0025/0037: a part body or rigid sub-assembly in an ASSEMBLY document
     __tablename__ = "assembly_components"
     component_id: Mapped[int] = _pk()
     document_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("documents.document_id", ondelete="CASCADE")
     )
     source_document_id: Mapped[int] = _fk("documents.document_id")
-    source_feature_id: Mapped[int] = mapped_column(BigInteger)
+    source_feature_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    component_kind: Mapped[str] = mapped_column(Text, default="PART")
     name: Mapped[str] = mapped_column(Text)
     placement: Mapped[dict[str, Any]]
     fixed: Mapped[bool] = mapped_column(default=False)
+    visible: Mapped[bool] = mapped_column(default=True)
+    suppressed: Mapped[bool] = mapped_column(default=False)
+    pattern_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("assembly_patterns.pattern_id", ondelete="CASCADE"), nullable=True
+    )
+    pattern_index: Mapped[int | None] = mapped_column(nullable=True)
+    mirrored_from_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("assembly_components.component_id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    mirror_plane: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     seq: Mapped[int]
+    created_by: Mapped[int] = _fk("users.user_id")
+    created_at: Mapped[datetime] = _now()
+
+
+class AssemblyPattern(Base):  # 0037: linear / circular component pattern
+    __tablename__ = "assembly_patterns"
+    pattern_id: Mapped[int] = _pk()
+    document_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("documents.document_id", ondelete="CASCADE")
+    )
+    source_component_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("assembly_components.component_id", ondelete="CASCADE")
+    )
+    pattern_type: Mapped[str] = mapped_column(Text)
+    params: Mapped[dict[str, Any]]
+    created_by: Mapped[int] = _fk("users.user_id")
+    created_at: Mapped[datetime] = _now()
+
+
+class AssemblyIgnoredPair(Base):  # 0038: ignored interference / clearance component pair
+    __tablename__ = "assembly_ignored_pairs"
+    ignore_id: Mapped[int] = _pk()
+    document_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("documents.document_id", ondelete="CASCADE")
+    )
+    comp_a_id: Mapped[int] = mapped_column(BigInteger)
+    comp_b_id: Mapped[int] = mapped_column(BigInteger)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[int] = _fk("users.user_id")
+    created_at: Mapped[datetime] = _now()
+
+
+class AssemblyExplode(Base):  # 0038: multi-step exploded view (does not mutate base placements)
+    __tablename__ = "assembly_explodes"
+    explode_id: Mapped[int] = _pk()
+    document_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("documents.document_id", ondelete="CASCADE")
+    )
+    name: Mapped[str] = mapped_column(Text)
+    steps: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
     created_by: Mapped[int] = _fk("users.user_id")
     created_at: Mapped[datetime] = _now()
 
@@ -183,7 +238,11 @@ class AssemblyMate(Base):  # 0025: faces of two components tied together
     a: Mapped[dict[str, Any]]
     b: Mapped[dict[str, Any]]
     value: Mapped[float | None]
+    value_min: Mapped[float | None]
+    value_max: Mapped[float | None]
     flip: Mapped[bool] = mapped_column(default=False)
+    suppressed: Mapped[bool] = mapped_column(default=False)
+    extra: Mapped[dict[str, Any] | None]
     status: Mapped[str] = mapped_column(Text, default="NEW")
     residual: Mapped[float | None]
     created_by: Mapped[int] = _fk("users.user_id")
@@ -562,6 +621,129 @@ class IntegrationJob(Base):
     request_payload: Mapped[dict[str, Any]]
     response_payload: Mapped[dict[str, Any] | None]
     last_error: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[int] = _fk("users.user_id")
+    created_at: Mapped[datetime] = _now()
+    updated_at: Mapped[datetime] = _now()
+
+
+class CamToolRow(Base):
+    __tablename__ = "cam_tools"
+    tool_id: Mapped[int] = _pk()
+    version_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("master_versions.version_id", ondelete="CASCADE")
+    )
+    tool_code: Mapped[str] = mapped_column(Text)
+    tool_type: Mapped[str] = mapped_column(Text)
+    diameter_mm: Mapped[Decimal] = mapped_column(Numeric(8, 3))
+    flutes: Mapped[int] = mapped_column(default=2)
+    material_group: Mapped[str] = mapped_column(Text, default="STEEL")
+    spindle_rpm: Mapped[int]
+    feed_xy_mm_min: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    feed_z_mm_min: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    stepdown_mm: Mapped[Decimal] = mapped_column(Numeric(8, 3))
+    stepover_ratio: Mapped[Decimal] = mapped_column(Numeric(4, 3))
+    laser_power_pct: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
+
+
+class CamSetup(Base):
+    __tablename__ = "cam_setups"
+    setup_id: Mapped[int] = _pk()
+    document_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("documents.document_id", ondelete="CASCADE")
+    )
+    feature_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("features.feature_id", ondelete="SET NULL")
+    )
+    revision_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("document_revisions.revision_id", ondelete="SET NULL")
+    )
+    kind: Mapped[str] = mapped_column(Text)
+    post_target: Mapped[str] = mapped_column(Text)
+    wcs_origin: Mapped[list[float]] = mapped_column(JSONB, default=lambda: [0.0, 0.0, 0.0])
+    safe_z_mm: Mapped[Decimal] = mapped_column(Numeric(8, 2), default=Decimal(20))
+    stock_margin_mm: Mapped[Decimal] = mapped_column(Numeric(8, 2), default=Decimal(0))
+    created_by: Mapped[int] = _fk("users.user_id")
+    created_at: Mapped[datetime] = _now()
+
+
+class CamOperation(Base):
+    __tablename__ = "cam_operations"
+    operation_id: Mapped[int] = _pk()
+    setup_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("cam_setups.setup_id", ondelete="CASCADE")
+    )
+    seq: Mapped[int]
+    op_type: Mapped[str] = mapped_column(Text)
+    tool_code: Mapped[str] = mapped_column(Text)
+    params: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    status: Mapped[str] = mapped_column(Text, default="PENDING")
+    error_code: Mapped[str | None] = mapped_column(Text)
+    cycle_time_s: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    cut_length_mm: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    rapid_length_mm: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    toolpath_path: Mapped[str | None] = mapped_column(Text)
+
+
+class CaeStudy(Base):
+    __tablename__ = "cae_studies"
+    study_id: Mapped[int] = _pk()
+    document_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("documents.document_id", ondelete="CASCADE")
+    )
+    feature_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("features.feature_id", ondelete="SET NULL")
+    )
+    material_code: Mapped[str] = mapped_column(Text, default="STEEL")
+    youngs_modulus_mpa: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    poissons_ratio: Mapped[Decimal] = mapped_column(Numeric(5, 4))
+    yield_strength_mpa: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    mesh_size_mm: Mapped[Decimal] = mapped_column(Numeric(8, 3))
+    restraints: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    loads: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    status: Mapped[str] = mapped_column(Text, default="PENDING")
+    error_code: Mapped[str | None] = mapped_column(Text)
+    node_count: Mapped[int | None]
+    element_count: Mapped[int | None]
+    max_disp_mm: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
+    max_von_mises_mpa: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
+    min_safety_factor: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
+    result_path: Mapped[str | None] = mapped_column(Text)
+    analysis_type: Mapped[str] = mapped_column(Text, default="STATIC")
+    element_order: Mapped[int] = mapped_column(default=1)
+    density_kg_m3: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal(7850))
+    thermal_conductivity_w_mk: Mapped[Decimal] = mapped_column(
+        Numeric(10, 4), default=Decimal("50.0")
+    )
+    thermal_expansion_1_k: Mapped[Decimal] = mapped_column(
+        Numeric(12, 9), default=Decimal("0.000012")
+    )
+    ambient_temp_c: Mapped[Decimal] = mapped_column(Numeric(8, 2), default=Decimal("20.0"))
+    thermal_bcs: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    mode_count: Mapped[int] = mapped_column(default=6)
+    specific_heat_j_kgk: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("500.0"))
+    tangent_modulus_mpa: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("10000.0"))
+    time_end_s: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("60.0"))
+    time_steps: Mapped[int] = mapped_column(default=10)
+    contact_pairs: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    summary_metrics: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    created_by: Mapped[int] = _fk("users.user_id")
+    created_at: Mapped[datetime] = _now()
+
+
+class ConstructionPlan(Base):
+    __tablename__ = "construction_plans"
+    plan_id: Mapped[int] = _pk()
+    project_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("projects.project_id", ondelete="CASCADE")
+    )
+    name: Mapped[str] = mapped_column(Text)
+    domain: Mapped[str] = mapped_column(Text)
+    work_mode: Mapped[str] = mapped_column(Text, default="INSTALL")
+    scale_qty: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("100.0"))
+    scale_unit: Mapped[str] = mapped_column(Text, default="m2")
+    cost_rates: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    tasks: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    last_simulation: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     created_by: Mapped[int] = _fk("users.user_id")
     created_at: Mapped[datetime] = _now()
     updated_at: Mapped[datetime] = _now()

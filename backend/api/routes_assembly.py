@@ -17,7 +17,15 @@ from sqlalchemy import func, select
 
 from backend.api.auth import CurrentUser, Db, get_document, need
 from backend.api.common import ApiError, body
-from backend.db.models import AssemblyComponent, AssemblyMate, Document, Feature
+from backend.db.models import (
+    AssemblyComponent,
+    AssemblyExplode,
+    AssemblyIgnoredPair,
+    AssemblyMate,
+    AssemblyPattern,
+    Document,
+    Feature,
+)
 from core.geometry import assembly as asm
 from core.geometry.worker import run_kernel
 
@@ -43,7 +51,8 @@ class Placement(_Strict):
 
 
 class ComponentIn(_Strict):
-    source_feature_id: Id
+    source_feature_id: Id | None = None
+    source_document_id: Id | None = None  # when placing a SUBASSEMBLY (doc_type == 'ASSEMBLY')
     name: Name | None = None
     placement: Placement = Placement()
     fixed: bool | None = None  # None: the first component is fixed, later ones free
@@ -53,6 +62,24 @@ class ComponentPatch(_Strict):
     name: Name | None = None
     placement: Placement | None = None
     fixed: bool | None = None
+    visible: bool | None = None
+    suppressed: bool | None = None
+
+
+class PatternIn(_Strict):
+    source_component_id: Id
+    pattern_type: Literal["LINEAR", "CIRCULAR"]
+    params: dict[str, Any]
+
+
+class MirrorIn(_Strict):
+    plane_origin: Annotated[list[Coord], Field(min_length=3, max_length=3)]
+    plane_normal: Annotated[list[Coord], Field(min_length=3, max_length=3)]
+
+
+class ReplaceIn(_Strict):
+    new_source_document_id: Id
+    new_source_feature_id: Id
 
 
 class FaceSig(_Strict):
@@ -65,19 +92,103 @@ class FaceSig(_Strict):
 
 class MateSide(_Strict):
     component_id: Id
-    face: FaceSig
+    face: FaceSig | None = None
+    ref_kind: Literal["FACE", "EDGE", "VERTEX"] = "FACE"
+    ref: dict[str, Any] | None = None
+
+    def normalized(self) -> dict[str, Any]:
+        if self.face is not None:
+            return {
+                "component_id": self.component_id,
+                "ref_kind": "FACE",
+                "face": self.face.model_dump(),
+            }
+        if self.ref is None:
+            raise ApiError(422, "ASSEMBLY_MATE_INVALID", "MateSide needs face or ref")
+        return {"component_id": self.component_id, "ref_kind": self.ref_kind, "ref": self.ref}
+
+
+MateTypeLit = Literal[
+    "COINCIDENT",
+    "DISTANCE",
+    "PARALLEL",
+    "ANGLE",
+    "CONCENTRIC",
+    "TANGENT",
+    "PERPENDICULAR",
+    "LOCK",
+    "SYMMETRIC",
+    "WIDTH",
+    "LIMIT_DISTANCE",
+    "LIMIT_ANGLE",
+]
 
 
 class MateIn(_Strict):
-    mate_type: Literal["COINCIDENT", "DISTANCE", "PARALLEL", "ANGLE", "CONCENTRIC"]
+    mate_type: MateTypeLit
     a: MateSide
     b: MateSide
     value: Annotated[float, Field(allow_inf_nan=False, ge=-1e6, le=1e6)] | None = None
+    value_min: Annotated[float, Field(allow_inf_nan=False, ge=-1e6, le=1e6)] | None = None
+    value_max: Annotated[float, Field(allow_inf_nan=False, ge=-1e6, le=1e6)] | None = None
     flip: bool = False
+    suppressed: bool = False
+    extra: dict[str, Any] | None = None
+
+
+class MatePatch(_Strict):
+    suppressed: bool | None = None
+    value: Annotated[float, Field(allow_inf_nan=False, ge=-1e6, le=1e6)] | None = None
+    value_min: Annotated[float, Field(allow_inf_nan=False, ge=-1e6, le=1e6)] | None = None
+    value_max: Annotated[float, Field(allow_inf_nan=False, ge=-1e6, le=1e6)] | None = None
+    flip: bool | None = None
 
 
 class InterferenceIn(_Strict):
     clearance: Annotated[float, Field(allow_inf_nan=False, ge=0, le=1000)] = 0.0
+    include_ignored: bool = False
+
+
+class IgnoredPairIn(_Strict):
+    comp_a_id: Id
+    comp_b_id: Id
+    reason: Annotated[str, Field(max_length=500)] = ""
+
+
+class DragIn(_Strict):
+    component_id: Id
+    target_delta_t: Annotated[list[Coord], Field(min_length=3, max_length=3)]
+    target_delta_r: Annotated[list[Angle], Field(min_length=3, max_length=3)] | None = None
+
+
+class ExplodeStepIn(_Strict):
+    step_no: Annotated[int, Field(ge=1, le=1000)]
+    component_ids: Annotated[list[Id], Field(min_length=1, max_length=1000)]
+    delta: Annotated[list[Coord], Field(min_length=3, max_length=3)]
+
+
+class ExplodeIn(_Strict):
+    name: Name
+    steps: Annotated[list[ExplodeStepIn], Field(max_length=100)] = []
+
+
+class ExplodePatch(_Strict):
+    name: Name | None = None
+    steps: Annotated[list[ExplodeStepIn], Field(max_length=100)] | None = None
+
+
+class MotionStudyIn(_Strict):
+    drivers: Annotated[list[dict[str, Any]], Field(min_length=1, max_length=64)]
+    couplings: Annotated[list[dict[str, Any]], Field(max_length=64)] = []
+    duration_s: Annotated[float, Field(allow_inf_nan=False, gt=0, le=3600)] = 2.0
+    steps: Annotated[int, Field(ge=1, le=500)] = 20
+    check_clashes: bool = True
+
+
+class AssemblyDrawingIn(_Strict):
+    explode_id: Id | None = None
+    explode_factor: Annotated[float, Field(allow_inf_nan=False, ge=0.0, le=1.0)] = 1.0
+    title: Annotated[str, Field(min_length=1, max_length=120)] = "ASSEMBLY DRAWING"
 
 
 def _assembly(db: Db, user: Any, document_id: int, lock: bool = False) -> Document:
@@ -132,11 +243,33 @@ def _rows(db: Db, doc_id: int) -> tuple[list[AssemblyComponent], list[AssemblyMa
 
 
 def _comp_out(db: Db, c: AssemblyComponent) -> dict[str, Any]:
-    f = _latest(db, c.source_document_id, c.source_feature_id)
     src = db.get(Document, c.source_document_id)
+    if c.component_kind == "SUBASSEMBLY":
+        return {
+            "component_id": c.component_id,
+            "name": c.name,
+            "component_kind": "SUBASSEMBLY",
+            "source_document_id": c.source_document_id,
+            "source_doc_no": src.doc_no if src else None,
+            "source_feature_id": None,
+            "body_feature_id": None,
+            "status": "OK" if src and src.doc_type == "ASSEMBLY" else "MISSING",
+            "bbox": None,
+            "placement": c.placement,
+            "fixed": c.fixed,
+            "visible": c.visible,
+            "suppressed": c.suppressed,
+            "pattern_id": c.pattern_id,
+            "pattern_index": c.pattern_index,
+            "mirrored_from_id": c.mirrored_from_id,
+            "mirror_plane": c.mirror_plane,
+            "seq": c.seq,
+        }
+    f = _latest(db, c.source_document_id, c.source_feature_id) if c.source_feature_id else None
     return {
         "component_id": c.component_id,
         "name": c.name,
+        "component_kind": "PART",
         "source_document_id": c.source_document_id,
         "source_doc_no": src.doc_no if src else None,
         "source_feature_id": c.source_feature_id,
@@ -145,6 +278,12 @@ def _comp_out(db: Db, c: AssemblyComponent) -> dict[str, Any]:
         "bbox": f.metrics["bbox"] if f and f.metrics else None,
         "placement": c.placement,
         "fixed": c.fixed,
+        "visible": c.visible,
+        "suppressed": c.suppressed,
+        "pattern_id": c.pattern_id,
+        "pattern_index": c.pattern_index,
+        "mirrored_from_id": c.mirrored_from_id,
+        "mirror_plane": c.mirror_plane,
         "seq": c.seq,
     }
 
@@ -156,7 +295,11 @@ def _mate_out(m: AssemblyMate) -> dict[str, Any]:
         "a": m.a,
         "b": m.b,
         "value": m.value,
+        "value_min": m.value_min,
+        "value_max": m.value_max,
         "flip": m.flip,
+        "suppressed": m.suppressed,
+        "extra": m.extra,
         "status": m.status,
         "residual": m.residual,
     }
@@ -209,16 +352,50 @@ def candidates(document_id: int, user: CurrentUser, db: Db) -> Any:
     return body({"items": out[:1000], "total": len(out)})
 
 
+def _fetch_children_db(db: Db, doc_id: int) -> list[dict[str, Any]]:
+    comps, _ = _rows(db, doc_id)
+    return [
+        {
+            "component_id": c.component_id,
+            "name": c.name,
+            "component_kind": c.component_kind,
+            "source_document_id": c.source_document_id,
+            "source_feature_id": c.source_feature_id,
+            "placement": c.placement,
+            "suppressed": c.suppressed,
+            "visible": c.visible,
+        }
+        for c in comps
+    ]
+
+
+def _sync_patterns(db: Db, doc_id: int) -> None:
+    """Recompute derived pattern component placements from their source component."""
+    patterns = db.scalars(
+        select(AssemblyPattern).where(AssemblyPattern.document_id == doc_id)
+    ).all()
+    if not patterns:
+        return
+    comps, _ = _rows(db, doc_id)
+    by_id = {c.component_id: c for c in comps}
+    for pat in patterns:
+        src = by_id.get(pat.source_component_id)
+        if src is None:
+            continue
+        derived_places = asm.pattern_placements(src.placement, pat.pattern_type, pat.params)
+        children = sorted(
+            [c for c in comps if c.pattern_id == pat.pattern_id],
+            key=lambda x: x.pattern_index or 0,
+        )
+        for child, place in zip(children, derived_places, strict=False):
+            child.placement = place
+            child.fixed = True
+
+
 @router.post("/api/documents/{document_id}/components")
 def add_component(document_id: int, req: ComponentIn, user: CurrentUser, db: Db) -> Any:
     need(user, "DESIGNER")
     doc = _assembly(db, user, document_id, lock=True)
-    f = db.get(Feature, req.source_feature_id)
-    src = db.get(Document, f.document_id) if f else None
-    if f is None or src is None or src.project_id != doc.project_id or src.doc_type == "ASSEMBLY":
-        raise ApiError(422, "COMPONENT_SOURCE_INVALID", "Pick a body of a part in this project")
-    if _latest(db, src.document_id, f.feature_id) is None:
-        raise ApiError(422, "COMPONENT_SOURCE_INVALID", "That feature has no body")
     count = db.scalar(select(func.count()).where(AssemblyComponent.document_id == document_id)) or 0
     if count >= asm.MAX_COMPONENTS:
         raise ApiError(422, "ASSEMBLY_TOO_LARGE", f"At most {asm.MAX_COMPONENTS} components")
@@ -230,10 +407,53 @@ def add_component(document_id: int, req: ComponentIn, user: CurrentUser, db: Db)
         )
         or 0
     )
+
+    if req.source_document_id is not None and req.source_feature_id is None:
+        # SUBASSEMBLY placement (A2)
+        src = db.get(Document, req.source_document_id)
+        if src is None or src.project_id != doc.project_id or src.doc_type != "ASSEMBLY":
+            raise ApiError(
+                422, "COMPONENT_SOURCE_INVALID", "Pick an assembly document in this project"
+            )
+        if src.document_id == document_id:
+            raise ApiError(409, "ASSEMBLY_CYCLE", "An assembly cannot contain itself")
+        c = AssemblyComponent(
+            document_id=document_id,
+            source_document_id=src.document_id,
+            source_feature_id=None,
+            component_kind="SUBASSEMBLY",
+            name=req.name or f"{src.doc_no}-{count + 1}",
+            placement=req.placement.model_dump(),
+            fixed=count == 0 if req.fixed is None else req.fixed,
+            seq=last + 1,
+            created_by=user.user_id,
+        )
+        db.add(c)
+        db.flush()
+        try:
+            asm.expand_hierarchy(document_id, lambda did: _fetch_children_db(db, did))
+        except asm.GeomError as exc:
+            db.rollback()
+            status_code = 409 if exc.code == "ASSEMBLY_CYCLE" else 422
+            raise ApiError(status_code, exc.code, exc.message) from None
+        db.commit()
+        return body(_comp_out(db, c))
+
+    if req.source_feature_id is None:
+        raise ApiError(
+            422, "COMPONENT_SOURCE_INVALID", "Give source_feature_id or source_document_id"
+        )
+    f = db.get(Feature, req.source_feature_id)
+    src = db.get(Document, f.document_id) if f else None
+    if f is None or src is None or src.project_id != doc.project_id or src.doc_type == "ASSEMBLY":
+        raise ApiError(422, "COMPONENT_SOURCE_INVALID", "Pick a body of a part in this project")
+    if _latest(db, src.document_id, f.feature_id) is None:
+        raise ApiError(422, "COMPONENT_SOURCE_INVALID", "That feature has no body")
     c = AssemblyComponent(
         document_id=document_id,
         source_document_id=src.document_id,
         source_feature_id=f.feature_id,
+        component_kind="PART",
         name=req.name or f"{src.doc_no}-{count + 1}",
         placement=req.placement.model_dump(),
         fixed=count == 0 if req.fixed is None else req.fixed,
@@ -248,15 +468,152 @@ def add_component(document_id: int, req: ComponentIn, user: CurrentUser, db: Db)
 @router.patch("/api/components/{component_id}")
 def patch_component(component_id: int, req: ComponentPatch, user: CurrentUser, db: Db) -> Any:
     need(user, "DESIGNER")
-    c, _ = _component(db, user, component_id, lock=True)
+    c, doc = _component(db, user, component_id, lock=True)
     if req.name is not None:
         c.name = req.name
     if req.placement is not None:
         c.placement = req.placement.model_dump()
     if req.fixed is not None:
         c.fixed = req.fixed
+    if req.visible is not None:
+        c.visible = req.visible
+    if req.suppressed is not None:
+        c.suppressed = req.suppressed
+    _sync_patterns(db, doc.document_id)
     db.commit()
     return body(_comp_out(db, c))
+
+
+@router.post("/api/documents/{document_id}/assembly/patterns")
+def create_pattern(document_id: int, req: PatternIn, user: CurrentUser, db: Db) -> Any:
+    need(user, "DESIGNER")
+    doc = _assembly(db, user, document_id, lock=True)
+    src = db.get(AssemblyComponent, req.source_component_id)
+    if src is None or src.document_id != document_id:
+        raise ApiError(404, "COMPONENT_NOT_FOUND", "Source component not found in this assembly")
+    derived = asm.pattern_placements(src.placement, req.pattern_type, req.params)
+    count = db.scalar(select(func.count()).where(AssemblyComponent.document_id == document_id)) or 0
+    if count + len(derived) > asm.MAX_COMPONENTS:
+        raise ApiError(422, "ASSEMBLY_TOO_LARGE", f"At most {asm.MAX_COMPONENTS} components")
+    last = (
+        db.scalar(
+            select(func.max(AssemblyComponent.seq)).where(
+                AssemblyComponent.document_id == document_id
+            )
+        )
+        or 0
+    )
+    pat = AssemblyPattern(
+        document_id=document_id,
+        source_component_id=src.component_id,
+        pattern_type=req.pattern_type,
+        params=req.params,
+        created_by=user.user_id,
+    )
+    db.add(pat)
+    db.flush()
+    for idx, place in enumerate(derived, start=1):
+        db.add(
+            AssemblyComponent(
+                document_id=document_id,
+                source_document_id=src.source_document_id,
+                source_feature_id=src.source_feature_id,
+                component_kind=src.component_kind,
+                name=f"{src.name}-P{idx}",
+                placement=place,
+                fixed=True,
+                pattern_id=pat.pattern_id,
+                pattern_index=idx,
+                seq=last + idx,
+                created_by=user.user_id,
+            )
+        )
+    db.commit()
+    return body(_state(db, doc, {"pattern_id": pat.pattern_id}))
+
+
+@router.delete("/api/assembly/patterns/{pattern_id}")
+def delete_pattern(pattern_id: int, user: CurrentUser, db: Db) -> Any:
+    need(user, "DESIGNER")
+    pat = db.get(AssemblyPattern, pattern_id)
+    if pat is None:
+        raise ApiError(404, "PATTERN_NOT_FOUND", "Pattern not found")
+    doc = _assembly(db, user, pat.document_id, lock=True)
+    db.delete(pat)
+    db.commit()
+    return body(_state(db, doc))
+
+
+@router.post("/api/components/{component_id}/mirror")
+def mirror_component(component_id: int, req: MirrorIn, user: CurrentUser, db: Db) -> Any:
+    need(user, "DESIGNER")
+    src, doc = _component(db, user, component_id, lock=True)
+    count = (
+        db.scalar(select(func.count()).where(AssemblyComponent.document_id == doc.document_id)) or 0
+    )
+    if count >= asm.MAX_COMPONENTS:
+        raise ApiError(422, "ASSEMBLY_TOO_LARGE", f"At most {asm.MAX_COMPONENTS} components")
+    last = (
+        db.scalar(
+            select(func.max(AssemblyComponent.seq)).where(
+                AssemblyComponent.document_id == doc.document_id
+            )
+        )
+        or 0
+    )
+    mir_place = asm.mirror_placement(src.placement, req.plane_origin, req.plane_normal)
+    c = AssemblyComponent(
+        document_id=doc.document_id,
+        source_document_id=src.source_document_id,
+        source_feature_id=src.source_feature_id,
+        component_kind=src.component_kind,
+        name=f"{src.name}-MIR",
+        placement=mir_place,
+        fixed=src.fixed,
+        mirrored_from_id=src.component_id,
+        mirror_plane={"origin": req.plane_origin, "normal": req.plane_normal},
+        seq=last + 1,
+        created_by=user.user_id,
+    )
+    db.add(c)
+    db.commit()
+    return body(_comp_out(db, c))
+
+
+@router.post("/api/components/{component_id}/replace")
+def replace_component(component_id: int, req: ReplaceIn, user: CurrentUser, db: Db) -> Any:
+    need(user, "DESIGNER")
+    c, doc = _component(db, user, component_id, lock=True)
+    if c.component_kind != "PART":
+        raise ApiError(422, "COMPONENT_SOURCE_INVALID", "Only PART components can be replaced")
+    f = db.get(Feature, req.new_source_feature_id)
+    src = db.get(Document, req.new_source_document_id)
+    if (
+        f is None
+        or src is None
+        or f.document_id != src.document_id
+        or src.project_id != doc.project_id
+        or src.doc_type == "ASSEMBLY"
+        or _latest(db, src.document_id, f.feature_id) is None
+    ):
+        raise ApiError(422, "COMPONENT_SOURCE_INVALID", "Pick a valid part body in this project")
+    c.source_document_id = src.document_id
+    c.source_feature_id = f.feature_id
+    db.flush()
+    comps, mates = _rows(db, doc.document_id)
+    broken = 0
+    for m in mates:
+        involved = component_id in (m.a.get("component_id"), m.b.get("component_id"))
+        if not involved:
+            continue
+        try:
+            _ref_geoms(db, comps, [_side_item(m.a), _side_item(m.b)])
+        except (ApiError, asm.GeomError):
+            m.status = "BROKEN"
+            m.residual = None
+            broken += 1
+    db.commit()
+    return body(_state(db, doc, {"broken_mates": broken}))
 
 
 @router.delete("/api/components/{component_id}")
@@ -280,6 +637,8 @@ def _parts(db: Db, comps: list[AssemblyComponent]) -> tuple[dict[str, bytes], di
     key_of: dict[int, str] = {}
     total = 0
     for c in comps:
+        if c.component_kind != "PART" or c.source_feature_id is None:
+            continue
         f = _latest(db, c.source_document_id, c.source_feature_id)
         if f is None:
             raise ApiError(
@@ -297,20 +656,28 @@ def _parts(db: Db, comps: list[AssemblyComponent]) -> tuple[dict[str, bytes], di
     return parts, key_of
 
 
-def _face_geoms(
-    db: Db, comps: list[AssemblyComponent], sides: list[tuple[int, dict[str, Any]]]
+def _side_item(side: dict[str, Any]) -> tuple[int, str, dict[str, Any]]:
+    rk = side.get("ref_kind", "FACE")
+    sig = side.get("face") if side.get("face") is not None else side.get("ref")
+    if not isinstance(sig, dict):
+        raise ApiError(422, "ASSEMBLY_MATE_INVALID", "Mate side is missing geometry signature")
+    return int(side["component_id"]), str(rk), sig
+
+
+def _ref_geoms(
+    db: Db, comps: list[AssemblyComponent], items: list[tuple[int, str, dict[str, Any]]]
 ) -> list[dict[str, Any]]:
-    """Face signatures (component id, sig) -> plane / cylinder geometry in part coordinates."""
+    """Ref signatures (component id, ref_kind, sig) -> geometry in part coordinates."""
     by_id = {c.component_id: c for c in comps}
-    if any(cid not in by_id for cid, _ in sides):
+    if any(cid not in by_id for cid, _, _ in items):
         raise ApiError(
             422, "ASSEMBLY_MATE_INVALID", "A mate refers to a component of another assembly"
         )
-    parts, key_of = _parts(db, [by_id[cid] for cid in {cid for cid, _ in sides}])
-    out: list[dict[str, Any] | None] = [None] * len(sides)
+    parts, key_of = _parts(db, [by_id[cid] for cid in {cid for cid, _, _ in items}])
+    out: list[dict[str, Any] | None] = [None] * len(items)
     for key, brep in parts.items():
-        idx = [i for i, (cid, _) in enumerate(sides) if key_of[cid] == key]
-        geoms = run_kernel(asm.faces_job, brep, [sides[i][1] for i in idx])
+        idx = [i for i, (cid, _, _) in enumerate(items) if key_of[cid] == key]
+        geoms = run_kernel(asm.refs_job, brep, [(items[i][1], items[i][2]) for i in idx])
         for i, g in zip(idx, geoms, strict=True):
             out[i] = g
     return [g for g in out if g is not None]
@@ -323,32 +690,78 @@ def _slot() -> None:
 
 def _snapshot(
     comps: list[AssemblyComponent], mates: list[AssemblyMate]
-) -> tuple[dict[int, Any], set[int]]:
-    return {c.component_id: (c.placement, c.fixed) for c in comps}, {m.mate_id for m in mates}
+) -> tuple[dict[int, Any], set[tuple[int, bool]]]:
+    return (
+        {c.component_id: (c.placement, c.fixed) for c in comps},
+        {(m.mate_id, m.suppressed) for m in mates},
+    )
+
+
+def _resolve_mate_specs(
+    db: Db, comps: list[AssemblyComponent], mates: list[AssemblyMate]
+) -> list[dict[str, Any]]:
+    """Build solver mate dicts for all mates, resolving a, b, and optional extra ref sides."""
+    items: list[tuple[int, str, dict[str, Any]]] = []
+    slots: list[tuple[int, str]] = []
+    for i, m in enumerate(mates):
+        if m.suppressed:
+            continue
+        items.append(_side_item(m.a))
+        slots.append((i, "a"))
+        items.append(_side_item(m.b))
+        slots.append((i, "b"))
+        extra = m.extra or {}
+        for ek in ("plane_side", "a2", "b2"):
+            if isinstance(extra.get(ek), dict) and "component_id" in extra[ek]:
+                items.append(_side_item(extra[ek]))
+                slots.append((i, ek))
+    geoms = _ref_geoms(db, comps, items) if items else []
+    resolved: dict[tuple[int, str], dict[str, Any]] = {}
+    for (i, key), g, (cid, _, _) in zip(slots, geoms, items, strict=True):
+        resolved[(i, key)] = {**g, "component": cid}
+
+    specs: list[dict[str, Any]] = []
+    for i, m in enumerate(mates):
+        if m.suppressed:
+            specs.append({"id": m.mate_id, "type": m.mate_type, "suppressed": True})
+            continue
+        ex = dict(m.extra or {})
+        if (i, "plane_side") in resolved:
+            ex["plane"] = resolved[(i, "plane_side")]
+        if (i, "a2") in resolved:
+            ex["a2"] = resolved[(i, "a2")]
+        if (i, "b2") in resolved:
+            ex["b2"] = resolved[(i, "b2")]
+        specs.append(
+            {
+                "id": m.mate_id,
+                "type": m.mate_type,
+                "a": resolved[(i, "a")],
+                "b": resolved[(i, "b")],
+                "value": m.value,
+                "value_min": m.value_min,
+                "value_max": m.value_max,
+                "flip": m.flip,
+                "suppressed": False,
+                "extra": ex or None,
+            }
+        )
+    return specs
 
 
 def _run_solve(db: Db, user: Any, document_id: int) -> dict[str, Any]:
-    """Read the assembly and work out the face geometry without holding the document lock,
+    """Read the assembly and work out the ref geometry without holding the document lock,
     solve in the kernel, then lock and apply — unless someone changed the assembly meanwhile."""
     _assembly(db, user, document_id)
     comps, mates = _rows(db, document_id)
     if not mates:
-        return {"dof": None}
-    sides = [(m.a["component_id"], m.a["face"]) for m in mates] + [
-        (m.b["component_id"], m.b["face"]) for m in mates
-    ]
-    geoms = _face_geoms(db, comps, sides)
-    n = len(mates)
-    spec = [
-        {
-            "type": m.mate_type,
-            "a": {**geoms[i], "component": m.a["component_id"]},
-            "b": {**geoms[n + i], "component": m.b["component_id"]},
-            "value": m.value,
-            "flip": m.flip,
+        return {
+            "dof": None,
+            "dof_by_component": {c.component_id: (0 if c.fixed else 6) for c in comps},
+            "conflicting_mate_ids": [],
+            "overconstrained": False,
         }
-        for i, m in enumerate(mates)
-    ]
+    spec = _resolve_mate_specs(db, comps, mates)
     comps_in = [{"id": c.component_id, **c.placement, "fixed": c.fixed} for c in comps]
     before = _snapshot(comps, mates)
     order = [m.mate_id for m in mates]
@@ -366,30 +779,69 @@ def _run_solve(db: Db, user: Any, document_id: int) -> dict[str, Any]:
     by_mate = {m.mate_id: m for m in mates}
     for c in comps:
         c.placement = res["placements"][c.component_id]
+    _sync_patterns(db, document_id)
     for mid, r in zip(order, res["mates"], strict=True):
         by_mate[mid].status, by_mate[mid].residual = r["status"], r["residual"]
     db.commit()
-    return {"dof": res["dof"]}
+    return {
+        "dof": res["dof"],
+        "dof_by_component": res["dof_by_component"],
+        "conflicting_mate_ids": res["conflicting_mate_ids"],
+        "overconstrained": res["overconstrained"],
+    }
 
 
 @router.post("/api/documents/{document_id}/mates")
 def add_mate(document_id: int, req: MateIn, user: CurrentUser, db: Db) -> Any:
+    import numpy as np
+
     need(user, "DESIGNER")
     doc = _assembly(db, user, document_id)
     comps, _ = _rows(db, document_id)
-    ids = {c.component_id for c in comps}
-    if not {req.a.component_id, req.b.component_id} <= ids:
-        raise ApiError(422, "ASSEMBLY_MATE_INVALID", "Pick faces of this assembly's components")
+    by_id = {c.component_id: c for c in comps}
+    if not {req.a.component_id, req.b.component_id} <= set(by_id):
+        raise ApiError(422, "ASSEMBLY_MATE_INVALID", "Pick refs of this assembly's components")
     if req.mate_type in ("DISTANCE", "ANGLE") and req.value is None:
         raise ApiError(422, "ASSEMBLY_MATE_INVALID", f"{req.mate_type} needs a value")
-    a, b = req.a.face.model_dump(), req.b.face.model_dump()
-    ga, gb = _face_geoms(db, comps, [(req.a.component_id, a), (req.b.component_id, b)])
-    # the faces must suit the mate (planes for a distance...): checked before anything is stored
+    if req.mate_type in ("LIMIT_DISTANCE", "LIMIT_ANGLE") and (
+        req.value_min is None or req.value_max is None or req.value_min > req.value_max
+    ):
+        raise ApiError(
+            422, "ASSEMBLY_MATE_INVALID", f"{req.mate_type} needs value_min <= value_max"
+        )
+    a_norm, b_norm = req.a.normalized(), req.b.normalized()
+    extra_store = dict(req.extra or {})
+    # LOCK: capture relative transform at mate creation time when not supplied
+    if req.mate_type == "LOCK" and "rel_t" not in extra_store:
+        ca, cb = by_id[req.a.component_id], by_id[req.b.component_id]
+        ra = asm.rot(ca.placement["r"])
+        rb = asm.rot(cb.placement["r"])
+        ta = np.asarray(ca.placement["t"], dtype=float)
+        tb = np.asarray(cb.placement["t"], dtype=float)
+        extra_store["rel_t"] = [float(x) for x in (ra.T @ (tb - ta))]
+        extra_store["rel_r"] = asm.euler(ra.T @ rb)
+
+    # Validate ref geometries before storing
+    items = [_side_item(a_norm), _side_item(b_norm)]
+    extra_keys: list[str] = []
+    for ek in ("plane_side", "a2", "b2"):
+        if isinstance(extra_store.get(ek), dict) and "component_id" in extra_store[ek]:
+            items.append(_side_item(extra_store[ek]))
+            extra_keys.append(ek)
+    geoms = _ref_geoms(db, comps, items)
+    ex_check = dict(extra_store)
+    for idx_k, ek in enumerate(extra_keys):
+        cid = items[2 + idx_k][0]
+        ex_check["plane" if ek == "plane_side" else ek] = {**geoms[2 + idx_k], "component": cid}
     asm._check(
         {
             "type": req.mate_type,
-            "a": {**ga, "component": req.a.component_id},
-            "b": {**gb, "component": req.b.component_id},
+            "a": {**geoms[0], "component": req.a.component_id},
+            "b": {**geoms[1], "component": req.b.component_id},
+            "value": req.value,
+            "value_min": req.value_min,
+            "value_max": req.value_max,
+            "extra": ex_check or None,
         },
         0,
     )
@@ -402,15 +854,49 @@ def add_mate(document_id: int, req: MateIn, user: CurrentUser, db: Db) -> Any:
         AssemblyMate(
             document_id=document_id,
             mate_type=req.mate_type,
-            a={"component_id": req.a.component_id, "face": a},
-            b={"component_id": req.b.component_id, "face": b},
+            a=a_norm,
+            b=b_norm,
             value=req.value,
+            value_min=req.value_min,
+            value_max=req.value_max,
             flip=req.flip,
+            suppressed=req.suppressed,
+            extra=extra_store or None,
             created_by=user.user_id,
         )
     )
     db.commit()
-    extra = _run_solve(db, user, document_id)  # an unsatisfiable mate is kept, marked FAILED
+    extra = _run_solve(db, user, document_id)
+    return body(_state(db, doc, extra))
+
+
+@router.patch("/api/mates/{mate_id}")
+def patch_mate(mate_id: int, req: MatePatch, user: CurrentUser, db: Db) -> Any:
+    need(user, "DESIGNER")
+    m = db.get(AssemblyMate, mate_id)
+    if m is None:
+        raise ApiError(404, "MATE_NOT_FOUND", "Mate not found")
+    try:
+        doc = _assembly(db, user, m.document_id, lock=True)
+    except ApiError:
+        raise ApiError(404, "MATE_NOT_FOUND", "Mate not found") from None
+    if req.suppressed is not None:
+        m.suppressed = req.suppressed
+    if req.value is not None:
+        m.value = req.value
+    if req.value_min is not None:
+        m.value_min = req.value_min
+    if req.value_max is not None:
+        m.value_max = req.value_max
+    if req.flip is not None:
+        m.flip = req.flip
+    if m.mate_type in ("LIMIT_DISTANCE", "LIMIT_ANGLE") and (
+        m.value_min is None or m.value_max is None or m.value_min > m.value_max
+    ):
+        db.rollback()
+        raise ApiError(422, "ASSEMBLY_MATE_INVALID", "value_min must be <= value_max")
+    db.commit()
+    extra = _run_solve(db, user, doc.document_id)
     return body(_state(db, doc, extra))
 
 
@@ -437,14 +923,37 @@ def solve(document_id: int, user: CurrentUser, db: Db) -> Any:
 
 
 def _placed(db: Db, doc: Document) -> tuple[dict[str, bytes], list[dict[str, Any]]]:
-    comps, _ = _rows(db, doc.document_id)
-    if not comps:
+    flat = asm.expand_hierarchy(doc.document_id, lambda did: _fetch_children_db(db, did))
+    if not flat:
         raise ApiError(409, "ASSEMBLY_EMPTY", "The assembly has no components")
-    parts, key_of = _parts(db, comps)
-    return parts, [
-        {"id": c.component_id, "name": c.name, "part": key_of[c.component_id], **c.placement}
-        for c in comps
-    ]
+    from backend.api.routes_model import _feature_brep
+
+    parts: dict[str, bytes] = {}
+    out: list[dict[str, Any]] = []
+    total = 0
+    for item in flat:
+        f = _latest(db, item["source_document_id"], item["source_feature_id"])
+        if f is None:
+            raise ApiError(
+                409, "COMPONENT_MISSING", f"The body of component '{item['path']}' no longer exists"
+            )
+        key = str(f.feature_id)
+        if key not in parts:
+            parts[key] = _feature_brep(db, f, {})
+            total += len(parts[key])
+            if total > MAX_PARTS_BYTES:
+                raise ApiError(
+                    422, "ASSEMBLY_TOO_LARGE", "The parts are too large to process together"
+                )
+        out.append(
+            {
+                "id": item["component_id"],
+                "name": item["path"],
+                "part": key,
+                **item["world_placement"],
+            }
+        )
+    return parts, out
 
 
 @router.post("/api/documents/{document_id}/interference")
@@ -452,6 +961,14 @@ def interference(document_id: int, req: InterferenceIn, user: CurrentUser, db: D
     need(user, "DESIGNER", "ESTIMATOR", "REVIEWER")
     doc = _assembly(db, user, document_id)
     parts, comps = _placed(db, doc)
+    ignored_rows = (
+        []
+        if req.include_ignored
+        else db.scalars(
+            select(AssemblyIgnoredPair).where(AssemblyIgnoredPair.document_id == document_id)
+        ).all()
+    )
+    ignored_pairs = [(r.comp_a_id, r.comp_b_id) for r in ignored_rows]
     db.close()  # the DB connection is not needed while the kernel works
     _slot()
     try:  # pairs and time are capped inside: a partial result, never a killed worker pool
@@ -462,11 +979,159 @@ def interference(document_id: int, req: InterferenceIn, user: CurrentUser, db: D
             req.clearance,
             asm.MAX_PAIRS,
             asm.INTERFERENCE_BUDGET_S,
+            ignored_pairs,
             timeout_s=INTERFERENCE_TIMEOUT_S,
         )
     finally:
         ASM_SLOTS.release()
     return body({"document_id": document_id, "clearance": req.clearance, **res})
+
+
+@router.get("/api/documents/{document_id}/assembly/ignored-pairs")
+def list_ignored_pairs(document_id: int, user: CurrentUser, db: Db) -> Any:
+    _assembly(db, user, document_id)
+    rows = db.scalars(
+        select(AssemblyIgnoredPair)
+        .where(AssemblyIgnoredPair.document_id == document_id)
+        .order_by(AssemblyIgnoredPair.ignore_id)
+    ).all()
+    return body(
+        [
+            {
+                "ignore_id": r.ignore_id,
+                "comp_a_id": r.comp_a_id,
+                "comp_b_id": r.comp_b_id,
+                "reason": r.reason,
+            }
+            for r in rows
+        ]
+    )
+
+
+@router.post("/api/documents/{document_id}/assembly/ignored-pairs")
+def add_ignored_pair(document_id: int, req: IgnoredPairIn, user: CurrentUser, db: Db) -> Any:
+    need(user, "DESIGNER")
+    _assembly(db, user, document_id, lock=True)
+    if req.comp_a_id == req.comp_b_id:
+        raise ApiError(422, "ASSEMBLY_MATE_INVALID", "Ignored pair needs two different components")
+    a_id, b_id = min(req.comp_a_id, req.comp_b_id), max(req.comp_a_id, req.comp_b_id)
+    row = AssemblyIgnoredPair(
+        document_id=document_id,
+        comp_a_id=a_id,
+        comp_b_id=b_id,
+        reason=req.reason,
+        created_by=user.user_id,
+    )
+    db.add(row)
+    db.commit()
+    return body(
+        {
+            "ignore_id": row.ignore_id,
+            "comp_a_id": row.comp_a_id,
+            "comp_b_id": row.comp_b_id,
+            "reason": row.reason,
+        }
+    )
+
+
+@router.delete("/api/assembly/ignored-pairs/{ignore_id}")
+def delete_ignored_pair(ignore_id: int, user: CurrentUser, db: Db) -> Any:
+    need(user, "DESIGNER")
+    row = db.get(AssemblyIgnoredPair, ignore_id)
+    if row is None:
+        raise ApiError(404, "IGNORED_PAIR_NOT_FOUND", "Ignored pair not found")
+    _assembly(db, user, row.document_id, lock=True)
+    db.delete(row)
+    db.commit()
+    return body({"deleted": ignore_id})
+
+
+@router.post("/api/documents/{document_id}/assembly/drag")
+def drag_component(document_id: int, req: DragIn, user: CurrentUser, db: Db) -> Any:
+    need(user, "DESIGNER")
+    _assembly(db, user, document_id)
+    comps, mates = _rows(db, document_id)
+    spec = _resolve_mate_specs(db, comps, mates) if mates else []
+    comps_in = [{"id": c.component_id, **c.placement, "fixed": c.fixed} for c in comps]
+    db.commit()
+    _slot()
+    try:
+        res = run_kernel(
+            asm.drag_solve,
+            comps_in,
+            spec,
+            req.component_id,
+            req.target_delta_t,
+            req.target_delta_r,
+            timeout_s=SOLVE_TIMEOUT_S,
+        )
+    finally:
+        ASM_SLOTS.release()
+    doc = _assembly(db, user, document_id, lock=True)
+    comps, _ = _rows(db, document_id)
+    for c in comps:
+        if c.component_id in res["placements"]:
+            c.placement = res["placements"][c.component_id]
+    _sync_patterns(db, document_id)
+    db.commit()
+    return body(_state(db, doc, {"dof": res["dof"], "dof_by_component": res["dof_by_component"]}))
+
+
+def _explode_out(e: AssemblyExplode) -> dict[str, Any]:
+    return {"explode_id": e.explode_id, "name": e.name, "steps": e.steps}
+
+
+@router.get("/api/documents/{document_id}/assembly/explodes")
+def list_explodes(document_id: int, user: CurrentUser, db: Db) -> Any:
+    _assembly(db, user, document_id)
+    rows = db.scalars(
+        select(AssemblyExplode)
+        .where(AssemblyExplode.document_id == document_id)
+        .order_by(AssemblyExplode.explode_id)
+    ).all()
+    return body([_explode_out(r) for r in rows])
+
+
+@router.post("/api/documents/{document_id}/assembly/explodes")
+def create_explode(document_id: int, req: ExplodeIn, user: CurrentUser, db: Db) -> Any:
+    need(user, "DESIGNER")
+    _assembly(db, user, document_id, lock=True)
+    row = AssemblyExplode(
+        document_id=document_id,
+        name=req.name,
+        steps=[s.model_dump() for s in req.steps],
+        created_by=user.user_id,
+    )
+    db.add(row)
+    db.commit()
+    return body(_explode_out(row))
+
+
+@router.patch("/api/assembly/explodes/{explode_id}")
+def patch_explode(explode_id: int, req: ExplodePatch, user: CurrentUser, db: Db) -> Any:
+    need(user, "DESIGNER")
+    row = db.get(AssemblyExplode, explode_id)
+    if row is None:
+        raise ApiError(404, "EXPLODE_NOT_FOUND", "Exploded view not found")
+    _assembly(db, user, row.document_id, lock=True)
+    if req.name is not None:
+        row.name = req.name
+    if req.steps is not None:
+        row.steps = [s.model_dump() for s in req.steps]
+    db.commit()
+    return body(_explode_out(row))
+
+
+@router.delete("/api/assembly/explodes/{explode_id}")
+def delete_explode(explode_id: int, user: CurrentUser, db: Db) -> Any:
+    need(user, "DESIGNER")
+    row = db.get(AssemblyExplode, explode_id)
+    if row is None:
+        raise ApiError(404, "EXPLODE_NOT_FOUND", "Exploded view not found")
+    _assembly(db, user, row.document_id, lock=True)
+    db.delete(row)
+    db.commit()
+    return body({"deleted": explode_id})
 
 
 def assembly_bodies(db: Db, doc_id: int) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -491,6 +1156,59 @@ def export_assembly(db: Db, doc: Document, fmt: str) -> bytes:
     return run_kernel(asm.export_assembly_job, parts, comps, fmt, timeout_s=INTERFERENCE_TIMEOUT_S)  # type: ignore[no-any-return]
 
 
+@router.get("/api/documents/{document_id}/assembly/mass")
+def assembly_mass(document_id: int, user: CurrentUser, db: Db) -> Any:
+    from core.geometry import assembly_mass as asm_mass
+
+    doc = _assembly(db, user, document_id)
+    parts, comps = _placed(db, doc)
+    db.close()
+    _slot()
+    try:
+        res = run_kernel(asm_mass.assembly_mass_job, parts, comps, timeout_s=INTERFERENCE_TIMEOUT_S)
+    finally:
+        ASM_SLOTS.release()
+    return body({"document_id": document_id, **res})
+
+
+@router.get("/api/documents/{document_id}/assembly/bom")
+def assembly_bom(
+    document_id: int,
+    user: CurrentUser,
+    db: Db,
+    mode: Annotated[Literal["indented", "rolled_up"], Query()] = "indented",
+) -> Any:
+    from core.geometry import assembly_mass as asm_mass
+
+    doc = _assembly(db, user, document_id)
+    flat = asm.expand_hierarchy(doc.document_id, lambda did: _fetch_children_db(db, did))
+    return body(
+        {
+            "document_id": document_id,
+            "mode": mode,
+            "items": asm_mass.build_assembly_bom(flat, mode),
+            "total_instances": len(flat),
+        }
+    )
+
+
+@router.get("/api/documents/{document_id}/assembly/quote-summary")
+def assembly_quote_summary(document_id: int, user: CurrentUser, db: Db) -> Any:
+    from core.geometry import assembly_mass as asm_mass
+
+    doc = _assembly(db, user, document_id)
+    flat = asm.expand_hierarchy(doc.document_id, lambda did: _fetch_children_db(db, did))
+    _, mates = _rows(db, document_id)
+    active_mates = sum(1 for m in mates if not m.suppressed)
+    return body(
+        {
+            "document_id": document_id,
+            "rolled_up_bom": asm_mass.build_assembly_bom(flat, "rolled_up"),
+            "assembly_labor": asm_mass.compute_assembly_labor(len(flat), active_mates),
+        }
+    )
+
+
 @router.get("/api/documents/{document_id}/assembly/export")
 def export(
     document_id: int,
@@ -511,5 +1229,67 @@ def export(
     return Response(
         data,
         media_type=MEDIA[format],
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+@router.post("/api/documents/{document_id}/assembly/motion")
+def assembly_motion(document_id: int, req: MotionStudyIn, user: CurrentUser, db: Db) -> Any:
+    from core.geometry.assembly_motion import simulate_motion
+    from core.geometry.errors import GeomError
+
+    doc = _assembly(db, user, document_id)
+    comps, _ = _rows(db, doc.document_id)
+    comp_dicts = [_comp_out(db, c) for c in comps if not c.suppressed]
+    try:
+        res = simulate_motion(
+            comp_dicts,
+            req.drivers,
+            req.couplings,
+            duration_s=req.duration_s,
+            steps=req.steps,
+            check_clashes=req.check_clashes,
+        )
+    except GeomError as e:
+        raise ApiError(422, e.code, e.message) from None
+    return body({"document_id": document_id, **res})
+
+
+@router.post("/api/documents/{document_id}/assembly/drawing")
+def assembly_drawing(document_id: int, req: AssemblyDrawingIn, user: CurrentUser, db: Db) -> Any:
+    import math
+
+    from core.geometry.assembly_drawing import generate_assembly_drawing_dxf
+
+    doc = _assembly(db, user, document_id)
+    comps, _ = _rows(db, doc.document_id)
+    comp_dicts = [_comp_out(db, c) for c in comps if not c.suppressed]
+
+    explode_steps: list[dict[str, Any]] = []
+    if req.explode_id is not None:
+        exp = db.get(AssemblyExplode, req.explode_id)
+        if exp is None or exp.document_id != doc.document_id:
+            raise ApiError(404, "EXPLODE_NOT_FOUND", "Explode view not found")
+        for st in exp.steps or []:
+            delta = st.get("delta", [0.0, 0.0, 0.0])
+            dist = math.sqrt(sum(float(v) * float(v) for v in delta))
+            explode_steps.append(
+                {
+                    "component_ids": st.get("component_ids", []),
+                    "direction": delta,
+                    "distance_mm": dist,
+                }
+            )
+
+    dxf_bytes = generate_assembly_drawing_dxf(
+        comp_dicts,
+        explode_steps=explode_steps,
+        explode_factor=req.explode_factor,
+        title=req.title,
+    )
+    fname = f"{doc.doc_no}_assembly_drawing.dxf"
+    return Response(
+        dxf_bytes,
+        media_type="application/dxf",
         headers={"Content-Disposition": f'attachment; filename="{fname}"'},
     )

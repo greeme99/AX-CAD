@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { transformBBox } from "@/lib/cad/assembly";
@@ -33,6 +33,13 @@ type Props = {
   cloud?: { positions: Float32Array; colors: Float32Array } | null;
 };
 export type RefPick = { bodyId: number; mode: "EDGE" | "FACE" | "ANY"; selected: Sig[]; onToggle: (s: Sig) => void };
+
+type RenderMode = "shaded-edges" | "shaded" | "wireframe";
+const RENDER_MODES: [RenderMode, string][] = [
+  ["shaded-edges", "모서리 음영"],
+  ["shaded", "음영"],
+  ["wireframe", "와이어프레임"],
+];
 
 const FOV = 45;
 const VIEWS: [ViewName, string][] = [["front", "정면"], ["top", "평면"], ["right", "측면"], ["iso", "등각"]];
@@ -72,6 +79,7 @@ type Ctx = {
   group: THREE.Group;
   overlay: THREE.Group;
   picks: THREE.Group;
+  selBox: THREE.Group;
   draw: () => void;
   frame: (dir?: readonly [number, number, number]) => void;
   bbox: BBox | null;
@@ -99,15 +107,37 @@ const faceOf = (mesh: THREE.Mesh, tri: number) => (mesh.userData.faces as [numbe
 export default function ThreeViewport({ meshes, selectedId, onSelect, overlays = [], sketchPlane = null, onSketch, onFacePick = null, refPick = null, zebraId = null, cloud = null }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const ctx = useRef<Ctx | null>(null);
+  const [renderMode, setRenderMode] = useState<RenderMode>("shaded-edges");
+  const [modeMenuOpen, setModeMenuOpen] = useState(false);
+  const [hoveredId, setHoveredId] = useState<number | null>(null);
+  const [webglError, setWebglError] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
   const selRef = useRef({ selectedId, onSelect, sketchPlane, onSketch, onFacePick, refPick });
   selRef.current = { selectedId, onSelect, sketchPlane, onSketch, onFacePick, refPick };
 
-  // renderer / camera / controls: created once
+  // renderer / camera / controls: created once (or re-created on WebGL retry)
   useEffect(() => {
     const wrap = wrapRef.current!;
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true });
+    } catch {
+      setWebglError("3D 뷰포트(WebGL)를 초기화할 수 없습니다. 브라우저의 하드웨어 가속 설정을 확인하거나 재시도하세요.");
+      return;
+    }
+    setWebglError(null);
     renderer.setPixelRatio(window.devicePixelRatio || 1);
     const canvas = renderer.domElement;
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      setWebglError("WebGL 그래픽 컨텍스트가 손실되었습니다. GPU 드라이버 리셋 또는 메모리 부족일 수 있습니다.");
+    };
+    const onContextRestored = () => {
+      setWebglError(null);
+      ctx.current?.draw();
+    };
+    canvas.addEventListener("webglcontextlost", onContextLost);
+    canvas.addEventListener("webglcontextrestored", onContextRestored);
     canvas.className = "block h-full w-full outline-none focus-visible:outline-2 focus-visible:outline-ring";
     canvas.tabIndex = 0;
     canvas.setAttribute("aria-label", "3D 모델 뷰포트: 좌 드래그 회전, 우 드래그 이동, 휠 확대/축소, 방향키 이동");
@@ -125,6 +155,8 @@ export default function ThreeViewport({ meshes, selectedId, onSelect, overlays =
     scene.add(overlay);
     const picks = new THREE.Group();
     scene.add(picks);
+    const selBox = new THREE.Group();
+    scene.add(selBox);
 
     const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 10000);
     camera.up.set(0, 0, 1); // Z up, set before the controls read it
@@ -135,7 +167,7 @@ export default function ThreeViewport({ meshes, selectedId, onSelect, overlays =
     controls.addEventListener("change", draw); // render on demand, no idle loop
 
     const c: Ctx = {
-      renderer, scene, camera, controls, group, overlay, picks, draw, bbox: null,
+      renderer, scene, camera, controls, group, overlay, picks, selBox, draw, bbox: null,
       frame(dir) {
         const d = dir ?? camera.position.clone().sub(controls.target).normalize().toArray();
         const b = c.bbox ?? { min: [-50, -50, -50] as [number, number, number], max: [50, 50, 50] as [number, number, number] };
@@ -178,10 +210,30 @@ export default function ThreeViewport({ meshes, selectedId, onSelect, overlays =
       return at ? [toLocal(pl, at.toArray() as V3), PICK_PX * mmPerPx(camera, controls.target, h)] : null;
     };
     const onDown = (e: PointerEvent) => (down = [e.clientX, e.clientY]);
+    let lastHover: number | null = null;
     const onMove = (e: PointerEvent) => {
       const { sketchPlane: pl, onSketch: cb } = selRef.current;
-      const hit = pl && cb ? onPlane(e, pl) : null;
-      if (hit) cb!("move", ...hit);
+      if (pl && cb) {
+        const hit = onPlane(e, pl);
+        if (hit) cb("move", ...hit);
+        return;
+      }
+      if (e.buttons !== 0) return; // skip hover raycast while orbiting/panning
+      aim(e);
+      const hit = ray.intersectObjects(group.children, false)[0];
+      const next = hit ? (hit.object.userData.id as number) : null;
+      if (next !== lastHover) {
+        lastHover = next;
+        canvas.style.cursor = next != null ? "pointer" : "grab";
+        setHoveredId(next);
+      }
+    };
+    const onLeave = () => {
+      if (lastHover !== null) {
+        lastHover = null;
+        canvas.style.cursor = "grab";
+        setHoveredId(null);
+      }
     };
     const onUp = (e: PointerEvent) => {
       if (!down || e.button !== 0 || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;
@@ -220,15 +272,27 @@ export default function ThreeViewport({ meshes, selectedId, onSelect, overlays =
     canvas.addEventListener("pointerdown", onDown);
     canvas.addEventListener("pointermove", onMove);
     canvas.addEventListener("pointerup", onUp);
+    canvas.addEventListener("pointerleave", onLeave);
 
-    // --- ViewCube: mini 3D orientation cube in the top-right corner ---
+    // --- ViewCube: mini 3D orientation cube + XYZ axes gizmo in the top-right corner ---
     const cubeDiv = document.createElement("div");
-    cubeDiv.style.cssText = "position:absolute;top:8px;right:8px;width:100px;height:100px;pointer-events:auto;";
+    cubeDiv.tabIndex = 0;
+    cubeDiv.setAttribute("role", "group");
+    cubeDiv.setAttribute("aria-label", "3D ViewCube (클릭 또는 Enter로 등각 시점 전환)");
+    cubeDiv.style.cssText =
+      "position:absolute;top:12px;right:12px;width:108px;height:108px;pointer-events:auto;border-radius:12px;background:rgba(15,23,42,0.45);backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,0.12);display:flex;align-items:center;justify-content:center;";
+    const onCubeKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        c.frame(VIEW_DIRS.iso);
+      }
+    };
+    cubeDiv.addEventListener("keydown", onCubeKeyDown);
     wrap.appendChild(cubeDiv);
     const cubeRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    cubeRenderer.setSize(100, 100);
+    cubeRenderer.setSize(104, 104);
     cubeRenderer.setPixelRatio(window.devicePixelRatio || 1);
-    cubeRenderer.domElement.style.cssText = "cursor:pointer;border-radius:6px;";
+    cubeRenderer.domElement.style.cssText = "cursor:pointer;border-radius:10px;";
     cubeDiv.appendChild(cubeRenderer.domElement);
 
     const cubeScene = new THREE.Scene();
@@ -236,8 +300,13 @@ export default function ThreeViewport({ meshes, selectedId, onSelect, overlays =
     cubeCamera.up.set(0, 0, 1);
     cubeCamera.position.set(150, -150, 120);
     cubeCamera.lookAt(0, 0, 0);
-    cubeScene.add(new THREE.AmbientLight(0xffffff, 0.8));
+    cubeScene.add(new THREE.AmbientLight(0xffffff, 0.9));
     cubeScene.add(new THREE.DirectionalLight(0xffffff, 1.2));
+
+    // XYZ orientation axes gizmo anchored at cube corner
+    const axes = new THREE.AxesHelper(CUBE_SIZE * 0.9);
+    axes.position.set(-CUBE_SIZE / 2 - 4, -CUBE_SIZE / 2 - 4, -CUBE_SIZE / 2 - 4);
+    cubeScene.add(axes);
 
     const cubeMeshes: THREE.Mesh[] = [];
     for (const face of CUBE_FACES) {
@@ -245,18 +314,18 @@ export default function ThreeViewport({ meshes, selectedId, onSelect, overlays =
       const cvs = document.createElement("canvas");
       cvs.width = 128; cvs.height = 128;
       const c2 = cvs.getContext("2d")!;
-      c2.fillStyle = "rgba(30,41,59,0.85)";
+      c2.fillStyle = "rgba(30,41,59,0.9)";
       c2.fillRect(0, 0, 128, 128);
-      c2.strokeStyle = "rgba(148,163,184,0.4)";
-      c2.lineWidth = 2;
-      c2.strokeRect(1, 1, 126, 126);
-      c2.fillStyle = "#e2e8f0";
-      c2.font = "bold 22px sans-serif";
+      c2.strokeStyle = "rgba(148,163,184,0.5)";
+      c2.lineWidth = 3;
+      c2.strokeRect(2, 2, 124, 124);
+      c2.fillStyle = "#f1f5f9";
+      c2.font = "bold 24px sans-serif";
       c2.textAlign = "center";
       c2.textBaseline = "middle";
       c2.fillText(face.name, 64, 64);
       const tex = new THREE.CanvasTexture(cvs);
-      const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true });
+      const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, color: 0xffffff });
       const m = new THREE.Mesh(g, mat);
       m.rotation.set(...face.rot);
       m.position.set(...face.pos);
@@ -265,10 +334,11 @@ export default function ThreeViewport({ meshes, selectedId, onSelect, overlays =
       cubeScene.add(m);
     }
     const wireG = new THREE.BoxGeometry(CUBE_SIZE, CUBE_SIZE, CUBE_SIZE);
-    cubeScene.add(new THREE.LineSegments(new THREE.EdgesGeometry(wireG), new THREE.LineBasicMaterial({ color: 0x64748b })));
+    cubeScene.add(new THREE.LineSegments(new THREE.EdgesGeometry(wireG), new THREE.LineBasicMaterial({ color: 0x94a3b8 })));
+    wireG.dispose();
 
     const drawCube = () => {
-      const dir = camera.position.clone().sub(controls.target).normalize().multiplyScalar(200);
+      const dir = camera.position.clone().sub(controls.target).normalize().multiplyScalar(210);
       cubeCamera.position.copy(dir);
       cubeCamera.up.copy(camera.up);
       cubeCamera.lookAt(0, 0, 0);
@@ -278,33 +348,71 @@ export default function ThreeViewport({ meshes, selectedId, onSelect, overlays =
     drawCube();
 
     const cubeRay = new THREE.Raycaster();
-    const onCubeClick = (e: MouseEvent) => {
+    let hoveredCubeFace: THREE.Mesh | null = null;
+    const hitCubeFace = (e: MouseEvent): THREE.Mesh | null => {
       const rect = cubeRenderer.domElement.getBoundingClientRect();
-      cubeRay.setFromCamera(new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1), cubeCamera);
-      const hit = cubeRay.intersectObjects(cubeMeshes, false)[0];
-      if (hit?.object.userData.viewDir) c.frame(hit.object.userData.viewDir);
+      cubeRay.setFromCamera(
+        new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1),
+        cubeCamera,
+      );
+      return (cubeRay.intersectObjects(cubeMeshes, false)[0]?.object as THREE.Mesh) ?? null;
     };
+    const onCubeMove = (e: MouseEvent) => {
+      const hit = hitCubeFace(e);
+      if (hit === hoveredCubeFace) return;
+      if (hoveredCubeFace) (hoveredCubeFace.material as THREE.MeshBasicMaterial).color.setHex(0xffffff);
+      hoveredCubeFace = hit;
+      if (hoveredCubeFace) (hoveredCubeFace.material as THREE.MeshBasicMaterial).color.setHex(0x60a5fa);
+      drawCube();
+    };
+    const onCubeLeave = () => {
+      if (!hoveredCubeFace) return;
+      (hoveredCubeFace.material as THREE.MeshBasicMaterial).color.setHex(0xffffff);
+      hoveredCubeFace = null;
+      drawCube();
+    };
+    const onCubeClick = (e: MouseEvent) => {
+      const hit = hitCubeFace(e);
+      if (hit?.userData.viewDir) c.frame(hit.userData.viewDir);
+    };
+    cubeRenderer.domElement.addEventListener("pointermove", onCubeMove);
+    cubeRenderer.domElement.addEventListener("pointerleave", onCubeLeave);
     cubeRenderer.domElement.addEventListener("click", onCubeClick);
 
     return () => {
       ro.disconnect();
+      canvas.removeEventListener("webglcontextlost", onContextLost);
+      canvas.removeEventListener("webglcontextrestored", onContextRestored);
       canvas.removeEventListener("pointerdown", onDown);
       canvas.removeEventListener("pointermove", onMove);
       canvas.removeEventListener("pointerup", onUp);
+      canvas.removeEventListener("pointerleave", onLeave);
+      cubeDiv.removeEventListener("keydown", onCubeKeyDown);
+      cubeRenderer.domElement.removeEventListener("pointermove", onCubeMove);
+      cubeRenderer.domElement.removeEventListener("pointerleave", onCubeLeave);
       cubeRenderer.domElement.removeEventListener("click", onCubeClick);
       controls.removeEventListener("change", drawCube);
       controls.dispose();
+      cubeScene.traverse((obj) => {
+        if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments) {
+          obj.geometry.dispose();
+          const mat = obj.material;
+          if (mat instanceof THREE.MeshBasicMaterial) mat.map?.dispose();
+          if (mat instanceof THREE.Material) mat.dispose();
+        }
+      });
       renderer.dispose();
       cubeRenderer.dispose();
       canvas.remove();
       cubeDiv.remove();
       ctx.current = null;
     };
-  }, []);
+  }, [retryKey]);
 
   // rebuild meshes when the data changes
   useEffect(() => {
-    const c = ctx.current!;
+    const c = ctx.current;
+    if (!c) return;
     const disposeAll = () => {
       for (const o of c.group.children as THREE.Mesh[]) {
         o.geometry.dispose();
@@ -334,7 +442,7 @@ export default function ThreeViewport({ meshes, selectedId, onSelect, overlays =
       let t = 0; // triangle range of each OCCT face, for the planar-face pick
       m.userData.faces = mesh.faces.map((f) => [t, (t += f.indices.length / 3)]);
       m.userData.faceSigs = mesh.faces.map((f) => f.sig);
-      let edges: THREE.BufferGeometry = new THREE.EdgesGeometry(g, 20);
+      let edges: THREE.BufferGeometry;
       if (mesh.edges?.length) {
         // the B-Rep's own edges (Track 8 P2-4): what a pick selects
         const seg = edgeSegments(mesh.edges);
@@ -343,6 +451,8 @@ export default function ThreeViewport({ meshes, selectedId, onSelect, overlays =
         m.userData.edgeOf = seg.edgeOf;
         m.userData.edgeSigs = mesh.edges.map((e) => e.sig);
         m.userData.edgePts = mesh.edges.map((e) => e.points);
+      } else {
+        edges = new THREE.EdgesGeometry(g, 20);
       }
       m.add(new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x1f2937 })));
       c.group.add(m);
@@ -354,21 +464,54 @@ export default function ThreeViewport({ meshes, selectedId, onSelect, overlays =
     return disposeAll;
   }, [meshes]);
 
-  // tint the selected feature (also re-applied after a rebuild)
+  // tint the selected / hovered feature, render 3D bounding box for selection, & apply render mode
   useEffect(() => {
-    const c = ctx.current!;
-    const sel = new THREE.Color(token(wrapRef.current!, "--color-cad-selection", "#2563eb"));
+    const c = ctx.current;
+    if (!c) return;
+    const sel = new THREE.Color(token(wrapRef.current!, "--cad-selection-outline", "#4f8cff"));
+    const hov = new THREE.Color(token(wrapRef.current!, "--cad-hover-outline", "#60a5fa"));
+    const clearSelBox = () => {
+      for (const h of c.selBox.children as THREE.LineSegments[]) {
+        h.geometry.dispose();
+        (h.material as THREE.Material).dispose();
+      }
+      c.selBox.clear();
+    };
+    clearSelBox();
     for (const o of c.group.children as THREE.Mesh[]) {
-      const zebra = o.userData.id === zebraId;
+      const id = o.userData.id as number;
+      const isSelected = id === selectedId;
+      const isHovered = !isSelected && id === hoveredId;
+      const zebra = id === zebraId;
       if (zebra !== !!o.userData.zebra) {
         (o.material as THREE.Material).dispose();
         o.material = zebra ? zebraMat() : solidMat();
         o.userData.zebra = zebra;
       }
-      if (!zebra) (o.material as THREE.MeshStandardMaterial).color.set(o.userData.id === selectedId ? sel : GREY);
+      const mat = o.material as THREE.Material;
+      mat.visible = zebra || renderMode !== "wireframe";
+      if (!zebra) {
+        (mat as THREE.MeshStandardMaterial).color.set(isSelected ? sel : isHovered ? 0xb8c4d4 : GREY);
+      }
+      for (const e of o.children as THREE.LineSegments[]) {
+        e.visible = renderMode !== "shaded" || isSelected || isHovered;
+        const edgeColor = isSelected ? sel.getHex() : isHovered ? hov.getHex() : renderMode === "wireframe" ? 0xcbd5e1 : 0x1f2937;
+        (e.material as THREE.LineBasicMaterial).color.setHex(edgeColor);
+      }
+      if (isSelected) {
+        const box = new THREE.Box3().setFromObject(o);
+        if (!box.isEmpty()) {
+          const helper = new THREE.Box3Helper(box, sel.getHex());
+          const hMat = helper.material as THREE.LineBasicMaterial;
+          hMat.transparent = true;
+          hMat.opacity = 0.9;
+          c.selBox.add(helper);
+        }
+      }
     }
     c.draw();
-  }, [selectedId, meshes, zebraId]);
+    return clearSelBox;
+  }, [selectedId, hoveredId, meshes, zebraId, renderMode]);
 
   useEffect(() => {
     const c = ctx.current!;
@@ -382,7 +525,7 @@ export default function ThreeViewport({ meshes, selectedId, onSelect, overlays =
       c.scene.remove(pts);
       g.dispose();
       (pts.material as THREE.Material).dispose();
-      c.draw();
+      if (ctx.current) c.draw();
     };
   }, [cloud]);
 
@@ -485,19 +628,117 @@ export default function ThreeViewport({ meshes, selectedId, onSelect, overlays =
     // eslint-disable-next-line react-hooks/exhaustive-deps -- planeKey stands for the plane's value
   }, [planeKey]);
 
-  const btn = "rounded-md border border-line bg-card px-3 py-1 text-sm text-foreground hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring";
+  const modeMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!modeMenuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setModeMenuOpen(false);
+    };
+    const onDown = (e: MouseEvent) => {
+      if (modeMenuRef.current && !modeMenuRef.current.contains(e.target as Node)) setModeMenuOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onDown);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onDown);
+    };
+  }, [modeMenuOpen]);
+
+  const btn =
+    "inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-foreground transition-all hover:bg-hover hover:-translate-y-0.5 active:scale-95 active:bg-[var(--color-primary-light)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]";
+  const currentModeLabel = RENDER_MODES.find(([m]) => m === renderMode)?.[1] ?? "모서리 음영";
   return (
     <div ref={wrapRef} className="relative h-full w-full overflow-hidden bg-canvas">
-      <div className={`absolute bottom-3 left-3 flex gap-2 ${sketchPlane ? "hidden" : ""}`}>
-        {VIEWS.map(([v, label]) => (
-          <button key={v} type="button" onClick={() => ctx.current?.frame(VIEW_DIRS[v])} className={btn}>
-            {label}
-          </button>
-        ))}
+      {webglError && (
+        <div
+          role="alert"
+          className="absolute inset-0 z-40 flex items-center justify-center bg-background/90 p-6 backdrop-blur-sm"
+        >
+          <div className="max-w-md space-y-3 rounded-xl border border-[var(--color-cad-warning)]/40 bg-card p-5 text-sm shadow-xl">
+            <p className="font-semibold text-[var(--color-cad-warning)]">3D 뷰포트 그래픽 오류</p>
+            <p className="text-body">{webglError}</p>
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setRetryKey((k) => k + 1)}
+                className="rounded-md bg-[var(--color-primary-solid)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--color-primary-solid-hover)]"
+              >
+                뷰포트 재시도
+              </button>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="rounded-md border border-line px-3 py-1.5 text-xs text-foreground hover:bg-hover"
+              >
+                페이지 새로고침
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      <div className="cad-floating-pill absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1 px-2 py-1">
+        {!sketchPlane && (
+          <>
+            {VIEWS.map(([v, label]) => (
+              <button key={v} type="button" onClick={() => ctx.current?.frame(VIEW_DIRS[v])} className={btn}>
+                {label}
+              </button>
+            ))}
+            <span className="mx-1 h-4 w-px bg-[var(--cad-glass-border)]" aria-hidden="true" />
+            <div ref={modeMenuRef} className="relative">
+              <button
+                type="button"
+                aria-expanded={modeMenuOpen}
+                aria-haspopup="menu"
+                onClick={() => setModeMenuOpen((v) => !v)}
+                className={btn}
+              >
+                <span>{currentModeLabel}</span>
+                <span aria-hidden="true" className="text-[10px] opacity-70">▾</span>
+              </button>
+              {modeMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute bottom-full left-1/2 mb-2 min-w-[144px] -translate-x-1/2 rounded-lg border border-[var(--color-border-strong)] bg-card/95 py-1 shadow-xl backdrop-blur-md"
+                >
+                  {RENDER_MODES.map(([mode, label]) => {
+                    const active = renderMode === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        onClick={() => {
+                          setRenderMode(mode);
+                          setModeMenuOpen(false);
+                        }}
+                        className={`flex w-full items-center justify-between px-3 py-1.5 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[var(--color-focus-ring)] ${
+                          active
+                            ? "bg-[var(--color-primary-light)] font-semibold text-foreground hover:bg-[var(--color-primary)]/25"
+                            : "text-body hover:bg-hover"
+                        }`}
+                      >
+                        <span>{label}</span>
+                        {active && <span aria-hidden="true" className="font-bold text-[var(--color-primary)]">✓</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+            <span className="mx-1 h-4 w-px bg-[var(--cad-glass-border)]" aria-hidden="true" />
+          </>
+        )}
+        <button type="button" onClick={() => ctx.current?.frame()} aria-label="화면 맞춤 (Fit)" className={`${btn} font-semibold text-[var(--color-primary)]`}>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M4 9V5a1 1 0 0 1 1-1h4" /><path d="M20 9V5a1 1 0 0 0-1-1h-4" />
+            <path d="M4 15v4a1 1 0 0 0 1 1h4" /><path d="M20 15v4a1 1 0 0 1-1 1h-4" />
+          </svg>
+          <span>Fit</span>
+        </button>
       </div>
-      <button type="button" onClick={() => ctx.current?.frame()} className={`${btn} absolute right-3 bottom-3`}>
-        Fit
-      </button>
     </div>
   );
 }

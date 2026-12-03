@@ -20,6 +20,7 @@ import { runInputs } from "@/lib/cad/script";
 import { runScript } from "@/lib/cad/axs";
 import { eventText, journalText, newJournal, note as journalNote, onPaths, record, toolText, type Journal } from "@/lib/cad/journal";
 import { ParamBlockDialog, ScriptDialog, type ParamInitial, type Placed } from "@/components/cad/AutomationDialogs";
+import { buildInsertSpecs, ghostPathsForBlock, type PlaceOptions } from "@/lib/cad/blockPalette";
 import { SaveAs } from "@/components/cad/DwgTools";
 import { fireReactors, LispError, newSession, runLisp, type DialogRun, type Host, type InputKind, type Outcome, type ReactorEvent } from "@/lib/cad/lisp";
 import { DrawingModel, NO_TABLES, withTableOps, type Changes, type DictOp, type DictTree, type LayerEdit, type ObjectIds, type TableOp, type Tables } from "@/lib/cad/objmodel";
@@ -40,6 +41,7 @@ import { distToPaths, entityPaths, hitPaths, placeBlock, serverDrawn, toPaths, t
 import { initHistory, push, redo, undo, type History } from "@/lib/cad/history";
 import { NOW_TOOLS, PICK_TOOLS, SEL_TOOLS, parseInput, preview, runNow, start, step, type Ctx, type Result, type Sel, type Tool, type ToolEvent, type ToolState } from "@/lib/cad/tools";
 import { boxSelect } from "@/lib/cad/select";
+import { buildSendTo3dModelUrl, PROFILE_GEOM_TYPES } from "@/lib/cad/modelFlow";
 import type { SnapKind } from "@/lib/cad/snap";
 import { effectiveGridStep } from "@/lib/cad/snap";
 import type { Extents, Pt } from "@/lib/cad/view";
@@ -117,6 +119,7 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
   const [plotting, setPlotting] = useState(false);
   const [savingAs, setSavingAs] = useState(false);
   const [automation, setAutomation] = useState<null | "SCRIPT" | { initial?: ParamInitial; replace?: string }>(null);
+  const [blockCursor, setBlockCursor] = useState<null | { block: Placed; label: string; opts: Partial<PlaceOptions>; placedCount: number }>(null);
   // ponytail: blocks made with BLOCK stay pending until saved, also when the command is undone (an unused block is harmless)
   const [newBlocks, setNewBlocks] = useState<BlockDef[]>([]);
   const [cursor, setCursor] = useState<[number, number] | null>(null);
@@ -249,7 +252,10 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
   const ulOps = useMemo(() => underlayOps(data?.entities ?? EMPTY_ENTS, ents), [data, ents]);
   // AX-LISP / VBA changes to tables, layers, dictionaries, blocks, groups and layouts are unsaved edits too
   const dirty = !isEmptyEdit(diff) || ulOps.length > 0 || pendingTables.length > 0 || pendingLayerOps.length > 0 || pendingDicts.length > 0 || w6Pending > 0;
-  const previewPaths = useMemo(() => (cursor && ts.tool !== "SELECT" ? preview(ts, cursor, selEdit) : EMPTY_PATHS), [ts, cursor, selEdit]);
+  const previewPaths = useMemo(() => {
+    if (cursor && blockCursor) return ghostPathsForBlock(blockCursor.block.geoms, cursor, blockCursor.opts);
+    return cursor && ts.tool !== "SELECT" ? preview(ts, cursor, selEdit) : EMPTY_PATHS;
+  }, [ts, cursor, selEdit, blockCursor]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -628,6 +634,12 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
   };
 
   const onPick = (p: Pt, shift: boolean, sc: number, raw: Pt) => {
+    if (blockCursor) {
+      placeParamBlock(blockCursor.block, p, undefined, blockCursor.opts);
+      const count = (blockCursor.opts.cols ?? 1) * (blockCursor.opts.rows ?? 1);
+      setBlockCursor((bc) => (bc ? { ...bc, placedCount: bc.placedCount + count } : null));
+      return;
+    }
     if (ul.handlePick(p)) return; // an underlay pick (clip, alignment, attach point) is open
     if (answerWith(p, null, raw)) return;
     // entity picks use the raw cursor: a snap (CEN, QUA...) can land off the clicked curve or on the wrong side
@@ -692,6 +704,34 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
     } finally {
       setSaving(false);
     }
+  };
+
+  const sendTo3dModel = async () => {
+    if (!docId || saving) return;
+    let targetRevId: string | number = revisionId;
+    const hasUnsaved = dirty || newLayers.length > 0 || pendingTables.length > 0 || pendingLayerOps.length > 0 || pendingDicts.length > 0 || w6Pending > 0;
+    const pickedHandles = selEntities
+      .filter((e) => !!e.geom && PROFILE_GEOM_TYPES.has(e.geom.type))
+      .map((e) => e.handle);
+
+    if (canEdit && hasUnsaved) {
+      setSaving(true);
+      setNote(null);
+      const later = pendingLayerOps.map((o): LayerOp => o);
+      const layers = newLayers.length || later.length ? [...newLayers.map((name): LayerOp => ({ name, create: true })), ...later] : undefined;
+      try {
+        const json = { ...diff, ...(layers ? { layers } : {}), ...(newBlocks.length || pendingW6.blocks.length ? { blocks: [...newBlocks, ...pendingW6.blocks] } : {}), ...(pendingW6.groups.length ? { groups: pendingW6.groups } : {}), ...(pendingW6.layouts.length ? { layouts: pendingW6.layouts } : {}), ...(ulOps.length ? { underlays: ulOps } : {}), ...(pendingTables.length ? { tables: pendingTables } : {}), ...(pendingDicts.length ? { dictionaries: pendingDicts } : {}) };
+        const d = await api<{ revision_id: number; revision_no: number }>(`/revisions/${encodeURIComponent(revisionId)}/edits`, { method: "POST", json });
+        targetRevId = d.revision_id;
+      } catch (e) {
+        setNote({ ok: false, text: `3D Model로 보내기 전 자동 저장 실패: ${errText(e)}` });
+        setSaving(false);
+        return;
+      } finally {
+        setSaving(false);
+      }
+    }
+    router.push(buildSendTo3dModelUrl(docId, targetRevId, { action: "extrude", handles: pickedHandles }));
   };
 
   const renameLayer = (name: string) => {
@@ -811,18 +851,19 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
     return null;
   };
   // a parametric block: a new block for new values (reused when the same values exist), then
-  // the reference — replacing the selected one when its values were edited
-  const placeParamBlock = (b: Placed, at: [number, number], replace?: string) => {
+  // the reference(s) — supporting rotation, scale, flip, layer override, and array placement
+  const placeParamBlock = (b: Placed, at: [number, number], replace?: string, opts?: Partial<PlaceOptions>) => {
     const known = new Set([...(data?.blocks ?? []), ...newBlocks].map((x) => x.name.toUpperCase()));
     if (!known.has(b.name.toUpperCase())) {
-      setNewBlocks((bs) => [...bs, { name: b.name, base: [0, 0], entities: b.geoms.map((geom) => ({ layer, geom })), description: b.description }]);
+      setNewBlocks((bs) => [...bs, { name: b.name, base: [0, 0], entities: b.geoms.map((geom) => ({ layer: "0", geom })), description: b.description }]);
       blockPaths.set(b.name.toUpperCase(), b.geoms.flatMap((g) => toPaths(g)));
     }
-    const ins: Geom = { type: "INSERT", name: b.name, insert: at, xscale: 1, yscale: 1, rotation: 0 };
-    applyResults([{ created: [{ geom: ins }], ...(replace ? { deleted: [replace] } : {}) }]);
+    const created = buildInsertSpecs(b.name, at, replace ? { ...opts, cols: 1, rows: 1 } : opts);
+    applyResults([{ created, ...(replace ? { deleted: [replace] } : {}) }]);
     if (replace) setSelected(new Set());
-    jot(`파라미터 블록 ${b.name} 삽입 — 스크립트로 재생되지 않음`);
-    setPrompt(`${b.name} 삽입`);
+    const countLabel = created.length > 1 ? ` ×${created.length}` : "";
+    jot(`파라미터 블록 ${b.name}${countLabel} 삽입 — 스크립트로 재생되지 않음`);
+    setPrompt(`${b.name}${countLabel} 삽입`);
   };
   const paramOf = (name: string) => {
     const fromFile = data?.blocks?.find((x) => x.name.toUpperCase() === name.toUpperCase())?.param;
@@ -838,8 +879,19 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
   const openParamBlock = () => {
     const one = selEdit.length === 1 && selEdit[0].geom.type === "INSERT" ? selEdit[0] : null;
     const p = one && one.geom.type === "INSERT" ? paramOf(one.geom.name) : undefined;
-    if (one && one.geom.type === "INSERT" && p) setAutomation({ initial: { ...p, at: one.geom.insert }, replace: one.handle });
-    else setAutomation({});
+    if (one && one.geom.type === "INSERT" && p) {
+      setAutomation({
+        initial: {
+          ...p,
+          at: one.geom.insert,
+          rotation: one.geom.rotation,
+          xscale: one.geom.xscale,
+          yscale: one.geom.yscale,
+          layer: one.layer,
+        },
+        replace: one.handle,
+      });
+    } else setAutomation({});
   };
 
   // Track 9: a Copilot command runs through the same reducer as typing, applied as one undo step
@@ -927,7 +979,7 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
       setTs(out.state);
       setPrompt(out.prompt || "Copilot 명령을 실행했습니다");
       // the Copilot's inputs are command line inputs: they replay as they are
-      jot("AI Copilot 명령");
+      jot("AI-assistant 명령");
       if (ts.tool !== "SELECT") rec("^C"); // the Copilot's inputs start with no command running
       for (const line of inputs) rec(line.trim());
       applyResults(out.results);
@@ -974,6 +1026,11 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
       const t = e.target;
       if (t instanceof HTMLElement && /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName)) return;
       if (mod) {
+        if (k === "3" && canEdit && !sheet) {
+          e.preventDefault();
+          openParamBlock();
+          return;
+        }
         if (k === "a" && ts.tool === "SELECT" && !sheet) {
           e.preventDefault(); // select all visible
           setSelected(new Set(ents.filter((x) => !hidden.has(x.layer)).map((x) => x.handle)));
@@ -987,6 +1044,31 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
         return;
       }
       if (e.altKey) return;
+      if (blockCursor) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          setBlockCursor(null);
+          setPrompt("블록 클릭 배치 종료");
+          return;
+        }
+        if (k === "r") {
+          e.preventDefault();
+          setBlockCursor((bc) =>
+            bc ? { ...bc, opts: { ...bc.opts, rotation: (((bc.opts.rotation ?? 0) + 90) % 360 + 360) % 360 } } : null,
+          );
+          return;
+        }
+        if (k === "x") {
+          e.preventDefault();
+          setBlockCursor((bc) => (bc ? { ...bc, opts: { ...bc.opts, flipX: !bc.opts.flipX } } : null));
+          return;
+        }
+        if (k === "y") {
+          e.preventDefault();
+          setBlockCursor((bc) => (bc ? { ...bc, opts: { ...bc.opts, flipY: !bc.opts.flipY } } : null));
+          return;
+        }
+      }
       const tools: Record<string, Tool> = { v: "SELECT", l: "LINE", d: "DIMLINEAR", c: "CIRCLE", a: "ARC", t: "TEXT", m: "MOVE" };
       if (tools[k]) changeTool(tools[k]);
       else if (e.key === "Delete" || e.key === "Backspace") del();
@@ -1013,9 +1095,23 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
           </span>
         )}
         {docId && (
-          <Link href={`/model/${encodeURIComponent(docId)}`} className="text-[var(--color-primary)] hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-            Model
-          </Link>
+          <nav aria-label="작업 화면" className="flex items-center gap-1.5">
+            <span aria-current="page" className="rounded-md bg-[var(--color-primary-light)] px-2.5 py-0.5 font-medium text-[var(--color-primary-hover)]">
+              2D Draft
+            </span>
+            <Link href={`/model/${encodeURIComponent(docId)}`} className="rounded-md px-2.5 py-0.5 text-body hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
+              3D Model
+            </Link>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void sendTo3dModel()}
+              title="현재 2D 도면(미저장 편집 자동 저장 포함)을 3D Model 화면으로 보내 바로 돌출/회전 모델링합니다"
+              className="rounded-md bg-[var(--color-primary)] px-2.5 py-1 text-xs font-medium text-white hover:bg-[var(--color-primary-hover)] focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+            >
+              {saving ? "저장 후 이동 중..." : "3D Model로 보내기 →"}
+            </button>
+          </nav>
         )}
         {vbaLoaded && (
           <span className="rounded-md border border-[var(--color-border-strong)] px-2 py-0.5" title={`ThisDrawing_${vbaLoaded.join(", ThisDrawing_")}`}>
@@ -1117,36 +1213,82 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
             <aside aria-label="레이어" className="w-60 shrink-0 overflow-y-auto border-r border-line bg-card p-3">
               <h2 className="mb-2 text-sm font-semibold text-foreground">레이어</h2>
               <ul className="space-y-1">
-                {data.layers.map((l) => (
+                {data.layers.map((l) => {
+                  const isVis = !hidden.has(l.name);
+                  return (
                   <li key={l.name}>
-                    <label className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-hover">
-                      <input
-                        type="checkbox"
-                        checked={!hidden.has(l.name)}
-                        onChange={(e) =>
+                    <div className="flex min-h-8 items-center gap-1.5 rounded-md px-1.5 py-1 text-sm transition-colors hover:bg-hover">
+                      <button
+                        type="button"
+                        aria-pressed={isVis}
+                        aria-label={`${l.name} ${isVis ? "숨기기" : "보이기"}`}
+                        title={isVis ? "레이어 숨기기" : "레이어 보이기"}
+                        onClick={() => {
                           setHidden((h) => {
                             const next = new Set(h);
-                            if (e.target.checked) next.delete(l.name);
-                            else next.add(l.name);
+                            if (isVis) next.add(l.name);
+                            else next.delete(l.name);
                             return next;
-                          })
-                        }
-                      />
+                          });
+                          if (isVis) {
+                            const onLayer = new Set(ents.filter((e) => e.layer === l.name).map((e) => e.handle));
+                            if (onLayer.size > 0) {
+                              setSelected((prev) => {
+                                const next = new Set([...prev].filter((id) => !onLayer.has(id)));
+                                return next.size === prev.size ? prev : next;
+                              });
+                            }
+                          }
+                        }}
+                        className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring ${
+                          isVis ? "text-foreground" : "text-muted-foreground opacity-45"
+                        }`}
+                      >
+                        {isVis ? (
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" /><circle cx="12" cy="12" r="3" />
+                          </svg>
+                        ) : (
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" /><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
+                            <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61" /><line x1="2" x2="22" y1="2" y2="22" />
+                          </svg>
+                        )}
+                      </button>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          disabled={saving}
+                          aria-pressed={l.locked}
+                          aria-label={`${l.name} ${l.locked ? "잠금 해제" : "잠금"}`}
+                          title={l.locked ? "잠금 해제" : "레이어 잠금"}
+                          onClick={() => void save([{ name: l.name, locked: !l.locked }])}
+                          className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-40 ${
+                            l.locked ? "bg-[var(--color-cad-warning)]/15 text-[var(--color-cad-warning)]" : "text-muted-foreground/70"
+                          }`}
+                        >
+                          {l.locked ? (
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <rect width="18" height="11" x="3" y="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                            </svg>
+                          ) : (
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <rect width="18" height="11" x="3" y="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 9.9-1" />
+                            </svg>
+                          )}
+                        </button>
+                      )}
                       <span
                         aria-hidden
-                        className="inline-block h-3 w-3 rounded-sm border border-line-strong"
+                        className="inline-block h-3 w-3 shrink-0 rounded-sm border border-[var(--color-border-strong)]"
                         style={{ background: l.color ?? "var(--canvas-fg)" }}
                       />
-                      <span className="truncate text-body">
+                      <span className={`truncate ${isVis ? "text-body" : "text-muted-foreground line-through opacity-60"}`}>
                         {l.name}
-                        {l.locked ? " (잠금)" : ""}
                       </span>
-                    </label>
+                    </div>
                     {canEdit && (
-                      <div className="ml-6 flex items-center gap-1 pb-1">
-                        <button type="button" className={layerBtn} disabled={saving} aria-label={`${l.name} ${l.locked ? "잠금 해제" : "잠금"}`} onClick={() => void save([{ name: l.name, locked: !l.locked }])}>
-                          {l.locked ? "해제" : "잠금"}
-                        </button>
+                      <div className="ml-8 flex items-center gap-1.5 pb-1.5">
                         <button type="button" className={layerBtn} disabled={saving} aria-label={`${l.name} 이름 변경`} onClick={() => renameLayer(l.name)}>
                           이름
                         </button>
@@ -1167,7 +1309,8 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
                       </div>
                     )}
                   </li>
-                ))}
+                  );
+                })}
               </ul>
               {canEdit && (
                 <form
@@ -1249,7 +1392,13 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
               {automation && automation !== "SCRIPT" && (
                 <ParamBlockDialog
                   initial={automation.initial}
-                  onPlace={(b, at) => placeParamBlock(b, at, automation.replace)}
+                  layers={[...(data?.layers ?? []).filter((l) => !l.locked).map((l) => l.name), ...newLayers]}
+                  currentLayer={layer}
+                  onPlace={(b, at, opts) => placeParamBlock(b, at, automation.replace, opts)}
+                  onPickOnCanvas={(b, label, opts) => {
+                    setBlockCursor({ block: b, label, opts, placedCount: 0 });
+                    setPrompt(`캔버스 클릭으로 [${label}] 배치 (R: 90°회전, X/Y: 반전, Esc: 종료)`);
+                  }}
                   onClose={() => setAutomation(null)}
                 />
               )}
@@ -1294,6 +1443,64 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
                 </div>
               )}
               <main className="relative min-h-0 flex-1">
+                {blockCursor && (
+                  <div
+                    role="status"
+                    className="pointer-events-auto absolute left-3 top-3 z-20 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--color-primary)] bg-card/95 px-3 py-1.5 text-xs shadow-md backdrop-blur"
+                  >
+                    <span className="font-semibold text-foreground">클릭 배치: {blockCursor.label}</span>
+                    <span className="text-muted-foreground">
+                      회전 {blockCursor.opts.rotation ?? 0}° · 반전 {blockCursor.opts.flipX ? "X" : ""}
+                      {blockCursor.opts.flipY ? "Y" : !blockCursor.opts.flipX ? "없음" : ""}
+                      {blockCursor.placedCount > 0 ? ` · 누적 ${blockCursor.placedCount}개` : ""}
+                    </span>
+                    <button
+                      type="button"
+                      className="rounded border border-line bg-background px-2 py-0.5 hover:bg-hover"
+                      onClick={() =>
+                        setBlockCursor((bc) =>
+                          bc ? { ...bc, opts: { ...bc.opts, rotation: (((bc.opts.rotation ?? 0) + 90) % 360 + 360) % 360 } } : null,
+                        )
+                      }
+                    >
+                      R: 90° 회전
+                    </button>
+                    <button
+                      type="button"
+                      className="rounded border border-line bg-background px-2 py-0.5 hover:bg-hover"
+                      onClick={() => setBlockCursor((bc) => (bc ? { ...bc, opts: { ...bc.opts, flipX: !bc.opts.flipX } } : null))}
+                    >
+                      X: 좌우반전
+                    </button>
+                    <button
+                      type="button"
+                      className="rounded border border-line bg-background px-2 py-0.5 hover:bg-hover"
+                      onClick={() => setBlockCursor((bc) => (bc ? { ...bc, opts: { ...bc.opts, flipY: !bc.opts.flipY } } : null))}
+                    >
+                      Y: 상하반전
+                    </button>
+                    <button
+                      type="button"
+                      className="rounded border border-line bg-background px-2 py-0.5 hover:bg-hover"
+                      onClick={() => {
+                        setBlockCursor(null);
+                        openParamBlock();
+                      }}
+                    >
+                      팔레트 열기
+                    </button>
+                    <button
+                      type="button"
+                      className="rounded bg-[var(--color-primary)] px-2 py-0.5 font-medium text-white"
+                      onClick={() => {
+                        setBlockCursor(null);
+                        setPrompt("블록 클릭 배치 종료");
+                      }}
+                    >
+                      Esc: 완료
+                    </button>
+                  </div>
+                )}
                 <DynamicInput
                   enabled={dynInput && canEdit}
                   screen={screenPos}
@@ -1314,7 +1521,7 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
                   preview={previewPaths}
                   onPick={sheet ? NO_PICK : onPick}
                   onBox={sheet ? undefined : onBox}
-                  snapOn={ts.tool !== "SELECT" || ul.picking}
+                  snapOn={ts.tool !== "SELECT" || ul.picking || !!blockCursor}
                   underlay={sheet ? undefined : ul.canvas}
                   snapExtra={sheet ? null : ul.snapExtra}
                   snapKinds={snapKinds}
@@ -1359,11 +1566,11 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
             )}
             {ul.dialogs}
           </div>
-          <footer className="flex h-8 shrink-0 items-center gap-6 overflow-x-auto whitespace-nowrap border-t border-line bg-muted px-4 font-mono text-xs text-body">
-            <span>
+          <footer className="flex h-8 shrink-0 items-center gap-6 overflow-x-auto whitespace-nowrap border-t border-line bg-muted px-4 font-mono text-xs tabular-nums text-body">
+            <span className="inline-block min-w-[190px] font-mono tabular-nums">
               X {cursor ? cursor[0].toFixed(2) : "--"} Y {cursor ? cursor[1].toFixed(2) : "--"} mm
             </span>
-            <span>줌 {Math.round(scale * 100)}%</span>
+            <span className="inline-block min-w-[60px] tabular-nums">줌 {Math.round(scale * 100)}%</span>
             <span>격자 {effectiveGridStep(GRID_STEP, scale)} mm</span>
             <span role="group" aria-label="스냅" className="flex items-center gap-1">
               {OBJ_SNAPS.map((o) => (
@@ -1376,6 +1583,7 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
             <span>단위 {data.units}</span>
             <span>도구 {ts.tool}</span>
             <span>선택 {selEntities.length}</span>
+            <span>숨김 {hidden.size}</span>
             <span>엔티티 {ents.length}</span>
             <span title={data.warnings.map(warnText).join("\n")}>경고 {data.warnings.length}</span>
           </footer>
@@ -1394,9 +1602,17 @@ function SnapToggle({ label, on, onClick }: { label: string; on: boolean; onClic
       type="button"
       aria-pressed={on}
       onClick={onClick}
-      className={`rounded border border-line px-1.5 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring ${on ? "bg-[var(--color-primary-light)] border-[var(--color-primary)]" : ""}`}
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-all active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)] ${
+        on
+          ? "border-transparent bg-[var(--cad-snap-on-bg)] font-semibold text-[var(--cad-snap-on-fg)] shadow-xs hover:brightness-110"
+          : "border-line/80 bg-[var(--cad-snap-off-bg)] text-[var(--cad-snap-off-fg)] hover:brightness-110"
+      }`}
     >
-      {label}
+      <span
+        aria-hidden="true"
+        className={`h-1.5 w-1.5 rounded-full ${on ? "bg-white" : "bg-current opacity-50"}`}
+      />
+      <span>{label}</span>
     </button>
   );
 }

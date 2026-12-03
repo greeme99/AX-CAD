@@ -25,11 +25,15 @@ from backend.api import (
     routes_assembly,
     routes_blocks,
     routes_bom,
+    routes_cae,
+    routes_cam,
+    routes_construction_sim,
     routes_copilot,
     routes_docs,
     routes_lisp,
     routes_master,
     routes_model,
+    routes_photo3d,
     routes_quote,
     routes_system,
     routes_underlay,
@@ -48,7 +52,7 @@ from backend.api.common import body as _body
 from backend.db.models import Document, UnderlayFile, User
 from backend.db.models import Revision as RevisionRow
 from core.dxf import dimvars, param_blocks
-from core.dxf.dwg import dwg_release, dwg_to_dxf, export_drawing
+from core.dxf.dwg import dwg_import, dwg_release, export_drawing
 from core.dxf.dwg import info as dwg_info
 from core.dxf.dwg import selftest as dwg_selftest
 from core.dxf.dwg import sweep_leftovers as dwg_sweep
@@ -70,7 +74,7 @@ from core.dxf.reader import (
     run_isolated,
     validate_dxf_bytes,
 )
-from core.dxf.template import blank_dxf
+from core.dxf.template import TemplateCode, blank_dxf, list_template_samples
 from core.dxf.writer import apply_edits
 from core.geometry.errors import GeomError
 
@@ -90,9 +94,13 @@ app.include_router(routes_bom.router)
 app.include_router(routes_system.router)
 app.include_router(routes_copilot.router)
 app.include_router(routes_assembly.router)
+app.include_router(routes_cam.router)
+app.include_router(routes_cae.router)
 app.include_router(routes_blocks.router)
 app.include_router(routes_lisp.router)
 app.include_router(routes_underlay.router)
+app.include_router(routes_photo3d.router)
+app.include_router(routes_construction_sim.router)
 PARSE_SLOTS = threading.Semaphore(2)  # each parse is a process holding up to 2 GB
 DWG_SLOTS = threading.Semaphore(1)  # a stuck converter (up to 120 s) must not block parsing
 _REPARSE_GUARD = threading.Lock()
@@ -342,18 +350,24 @@ def _upload(db: Db, user: User, document_id: int, name: str, data: bytes, note: 
         raise DxfError("DXF_INVALID_FILE", "Only .dxf and .dwg files are accepted")
     converted: list[str] = []  # warnings of the DWG conversion
     source: dict[str, Any] | None = None
-    if name.endswith(".dwg"):  # Track 8 P1-5: through the converter the user installed
+    if name.endswith(".dwg"):  # plan §25: the built-in translator, or the configured converter
         if len(data) > MAX_FILE_BYTES:
             raise DxfError("FILE_TOO_LARGE", "File exceeds 50 MB", 413)
         db.commit()  # no transaction (and no row lock) is held while the converter runs
         if not DWG_SLOTS.acquire(timeout=SLOT_WAIT_S):
             return _error(503, "SERVER_BUSY", "Server busy, retry later")
         try:
-            dwg, (data, kind, clean) = data, dwg_to_dxf(data)
+            dwg, (data, kind, clean, skipped) = data, dwg_import(data)
         finally:
             DWG_SLOTS.release()
         converted = [f"DWG_CONVERTED:{kind}"] + ([] if clean else ["DWG_CONVERT_PARTIAL"])
-        source = {"dwg": dwg, "converter": kind, "clean": clean, "release": dwg_release(dwg)}
+        source = {
+            "dwg": dwg,
+            "converter": kind,
+            "clean": clean,
+            "release": dwg_release(dwg),
+            "skipped": skipped,
+        }
     doc = get_document(db, user, document_id, lock=True)
     validate_dxf_bytes(data)
 
@@ -369,17 +383,49 @@ class BlankRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     sheet: Literal["A4", "A3", "A2", "A1", "A0"] = "A3"
     portrait: bool = False
+    template: TemplateCode = "BLANK_KS"
+
+
+@app.get("/api/templates")
+def get_cad_templates(user: CurrentUser) -> Any:
+    """List built-in KS & domain-specific CAD drawing templates."""
+    return _body({"items": list_template_samples()})
+
+
+@app.get("/api/templates/{code}/download")
+def download_cad_template(
+    code: TemplateCode,
+    user: CurrentUser,
+    sheet: Literal["A4", "A3", "A2", "A1", "A0"] = "A3",
+    portrait: bool = False,
+) -> Response:
+    """Download a ready-to-use DXF template sample file."""
+    data = blank_dxf(sheet, portrait, template=code)
+    fname = f"AXCAD_{code}_{sheet}.dxf"
+    return Response(
+        data,
+        media_type="application/dxf",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
 
 
 @app.post("/api/documents/{document_id}/blank")
 def start_blank(document_id: int, req: BlankRequest, user: CurrentUser, db: Db) -> Any:
-    """Start drafting in AX-CAD: the first revision is an empty drawing with standard layers."""
+    """Start drafting in AX-CAD from a standard blank sheet or domain template."""
     get_document(db, user, document_id)
     need(user, "DESIGNER")
     doc = get_document(db, user, document_id, lock=True)
     if doc.current_revision_id is not None:
         raise ApiError(409, "DOCUMENT_HAS_REVISION", "The drawing already has a revision")
-    return _save_dxf(db, user, doc, blank_dxf(req.sheet, req.portrait), "빈 도면에서 시작", [])
+    data = blank_dxf(
+        req.sheet,
+        req.portrait,
+        template=req.template,
+        title=doc.title,
+        doc_no=doc.doc_no,
+    )
+    note = "빈 도면에서 시작" if req.template == "BLANK_KS" else f"템플릿({req.template})에서 시작"
+    return _save_dxf(db, user, doc, data, note, [])
 
 
 def _save_dxf(
@@ -428,6 +474,7 @@ def _conversion(source: dict[str, Any], dxf: bytes, payload: dict[str, Any]) -> 
         "summary": payload["summary"],
         "entities_by_type": dict(sorted(kinds.items())),
         "lost": lost,
+        "skipped_by_type": source.get("skipped", {}),  # left out by the built-in translator
     }
 
 
@@ -1536,7 +1583,7 @@ def dwg_converter(user: CurrentUser) -> Any:
 
 @app.post("/api/system/dwg-converter/test")
 def dwg_converter_test(user: CurrentUser) -> Any:
-    """Run this PC's converter once on a built-in drawing (DXF -> DWG 2018 -> DXF)."""
+    """Run this PC's converter once on a built-in drawing (DXF -> DWG -> DXF)."""
     need(user, "DESIGNER")
     if not DWG_SLOTS.acquire(timeout=EXPORT_WAIT_S):
         return _error(503, "SERVER_BUSY", "Server busy, retry later")
@@ -1554,7 +1601,7 @@ def export_revision(
     format: Literal["DWG", "DXF"] = "DWG",
     version: Literal["2018", "2013", "2010", "2007", "2004", "2000", "R12"] = "2018",
 ) -> Any:
-    """Save as: the revision as DWG, or DXF of an older AutoCAD release (ODA File Converter)."""
+    """Save as: the revision as DWG (2000 built in), or any version / DXF with ODA File Converter."""
     rev, _ = _revision(db, user, revision_id)
     path = VAR_DIR / "uploads" / f"{rev.revision_id}.dxf"
     if not path.is_file():

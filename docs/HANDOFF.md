@@ -1,7 +1,12 @@
 # AX-CAD 세션 인계 (Hand-off)
 
-> 2026-11-15 기준(V5.2 — `main` = PR #77까지 머지. 열린 초안 PR **#78**(`main-23t1bb`): HANDOFF V5.1, 배치 파일(`AX-CAD_Start/Stop.bat`), ODA 변환기 하위 폴더 탐지, React 19 `useEffect` 반환값 수정, **곡면 연장·꿰매기 결함 수정**(`2cddc01`). 곡면 화면(1단계) 완료(`4c8653a`). 다음은 **곡면 계획 잔여(3단계) 준비** → 조립 A1~A4 → CAM/CAE(plan.md §23.10·§24). 주 개발 환경은 사용자 로컬 PC — §1 "로컬 PC"). 직전 V5.0(2026-11-13, 곡면 S6~S8 커널·API까지).
-> 진척 근거는 `docs/7` 테스트 보고서, 기능별 구현 결정은 `docs/2` 각 FN의 "구현 결정" 항목에 있다.
+> **2026-11-22 기준(V5.7 — 조립 A1~A7 [95점], CAM C1~C10 [95점], CAE E1~E10 [95점] + UI/UX 1~3차 시각 회귀·키보드 접근성·런처 안정화 PR #120~#122 전건 `main` 머지 완료: `ANTIGRAVITY-PM` = Project Main·메인 구현·GitHub/PR/CI 총괄 / `CLAUDE-AUDITOR` = `docs/audit-requests/` 기반 독립 검수·보안감사·테스트 검증 전용)**.
+> - `origin/main` = `831d600` (**PR #83~#122 전건 5/5 GREEN 머지 완료**, 마이그레이션 `0001~0045`, 신규 외부 의존성 **0개**, 콘솔/페이지 오류 **0건**).
+> - 주요 완료 내역(2026-11-22 추가): **PR #120**(`AX-CAD_Start.bat` 구문 오류 수정·프록시 500 차단·Hydration Mismatch 해소·UI 1차 P0~P2 배선), **PR #121**(6단계 시각 회귀 체계·3D Hover/Bounding Box·레이어 Eye/Lock SVG·Snap 고대비), **PR #122**(ViewCube 키보드 포커스·렌더모드 `Escape` 닫기·`On+Focused` 고대비 토큰·잠긴 레이어 복원 안내).
+> - 기존 완료 내역: `COLLAB-02` 거버넌스 이관(#85), 결함 일괄 수정(#86~#89), **조립 A1~A7**(#90·#93·#96·#103), **CAM C1~C10**(#95·#101·#104), **CAE E1~E10**(#97·#102·#105), 비교가이드 V1.6, 스펙·리뷰·Playwright E2E 4종 전건 GREEN(#83·#84).
+> - GitHub CLI: `greeme99` 인증 활성(`repo`, `workflow`, `read:org`).
+> - 잔여 대기열: `docs/TASKS.md` (`TASK-016` 감사 보고서 수집 `AUD-20261120-001~016` 및 R3.1 릴리스 준비 + §4 사용자 PC/외부 입력 항목). 새 세션은 `docs/AGENT_CONTRACT.md` → `docs/RACI.md` → `docs/TASKS.md` → 이 문서 순서로 읽고 시작한다.
+> - 직전 V5.5(2026-11-20, PR #83~#97). 진척 근거는 `docs/7` 테스트 보고서, 기능별 구현 결정은 `docs/2` 각 FN의 "구현 결정" 항목에 있다.
 
 ## 0. 요약
 
@@ -75,7 +80,15 @@
 | #72·#73 | PC 모드 CSP·보안 헤더, Copilot 2단 Gemini → K-EXAONE 2.5 |
 | #74 | 도면 정리 제안(B-4)·블록 안 블록(C-3)·보안 잔여 2건(최소 권한 DB 역할, DWG 임시 폴더 정리) |
 | #75·#76 | 판금 S1(범용 전개기·절곡 기준정보 표), S2(플랜지 확장)·S3a(접힌 판 컷·솔리드→판금) |
-| #77(열림) | UI Phase 0·3 + 판금 S3b(전개·다시 접기·날카로운 모서리 변환)·S4(성형 6종)·S5(견적 고도화·네스팅) |
+| #77~#82 | UI Phase 0·3 + 판금 S3b~S5 + 곡면 S6~S8 화면·잔여 1~3(`0033~0035`) + 내장 DWG 변환기(`ezdwg`, plan §25) |
+| #83·#84 | Antigravity 협업 명세(조립/CAM·CAE)·리뷰(`ponytail` 부채 포함)·Playwright E2E 4종(`tc82`/`model3d.sheet`/`surface`/`viewer.ui`) |
+| #85 | `COLLAB-02` Project Main & GitHub 연동 이관 (Claude Code → Antigravity, `.claude/settings.json` 감사 전용 잠금) |
+| #86~#89 | 결함 일괄 수정: 판금/DWG `TASK-007`(#86), 프론트엔드 `TASK-008`(#87), Surface/내장 DWG `TASK-012`(#88), 메모리 ADR-13 승격(#89) |
+| #90·#93 | **조립 A1~A4(`TASK-002`, `0036~0038`)**: 메이트 7종·DOF·과구속(A1), 패턴·미러·계층·교체(A2), 간섭·접촉·여유·드래그·분해도(A3), 정밀 질량/관성·다단 BOM·`A-ASM` 견적(A4) |
+| #94 | `docs/TASKS.md` · `docs/HANDOFF.md` V5.4 상태 동기화 |
+| #95 | **CAM C1~C4(`TASK-010`, `0039`)**: 공구 마스터(G1 `17_공구절삭조건`), 2.5D 윤곽·포켓·드릴, 3D 피처 인식, Fanuc/레이저 후처리기(주입 차단), 레이저 위상 정렬, `CAM_TOOLPATH` 견적 trace, `CamPanel.tsx` |
+| #96 | **조립 A1~A4 UI & STEP XDE(`TASK-015`)**: `AssemblyWorkbench.tsx`(12종 메이트·DOF·분해도 슬라이더·A4 질량/견적 패널) 및 다단 STEP AP242 XDE 라운드트립(`ASM-T10`) |
+| #97 | **CAE E1~E3(`TASK-011`, `scipy`+`0040`)**: Tet4 메셔(`MAX_NODES=100k`), 희소 선형 정적 FEA(`CAE-T01~T04`), `CaePanel.tsx` 색 지도·변위 과장, PDF 보고서 |
 
 ## 1. 환경 기동 (클라우드 컨테이너)
 
@@ -210,7 +223,7 @@ Track 7 이후 설치·업데이트는 [`docs/PC_설치_가이드.md`](PC_설치
 | **언더레이 실사용 검증**(2026-11 신규) | 사내 PDF 도면(벡터·스캔 각 1개 이상)과 AutoCAD가 만든 DWFx를 올려 부착·두 점 정렬·스냅·PDFIMPORT·PDF 출력을 확인, 실패 시 오류 코드만 공유. 고전 DWF는 지원하지 않음(AutoCAD에서 DWFx/PDF로 다시 내보내기) | TC-195·196 (실파일 확장) |
 | **ERP 업로드 양식** | 회사 ERP의 BOM 일괄 등록 양식(열 이름·순서)을 받으면 `routes_bom.py::ERP_COLS`만 맞춘다 | FN-24 |
 | **UAT** | PC 설치본으로 설치 → 사용자가 `docs/UAT_가이드.md` §7 시나리오 수행(결재·ERP 전송 항목 제외) | R4 릴리스 판정 |
-| **DWG 변환기**(Track 8 P1-5) | 사용자 PC에 ODA File Converter(무료) 설치 → AX-CAD 재시작(자동 인식) → DWG 몇 개 업로드해 보기·편집·PDF 확인, 결과(성공/오류 코드)만 공유 | TC-131 완료 |
+| **내장 DWG 변환기**(plan §25) | 설치 없이 동작. 사용자 PC에서 ① 실제 DWG 몇 개를 올려 변환 보고서(가져오지 못한 객체)와 화면을 원본과 비교 ② "다른 이름으로 저장"한 DWG 2000을 **AutoCAD에서 열어 확인**(이 환경에는 AutoCAD가 없어 LibreDWG까지만 검증) — 결과만 공유. ODA를 계속 쓰려면 `axcad.env`에 `DWG_CONVERTER=` 지정(자동 탐지 없음) | TC-206 |
 | **사내 구멍·나사 기준**(선택, Track 8 P2-4) | 카운터보어·접시 지름/깊이 사내 표준이 있으면 `core/geometry/holes_std.py`의 `COUNTERBORE`·`COUNTERSINK_SHARE`만 바꾼다(지금은 업계 참고값). 막힌 구멍 바닥은 평평(드릴 끝 118° 미적용) | TC-136 |
 | **제작도면 UAT**(Track 8 P3) | 사내 부품 몇 개를 3D로 만들고 "도면 만들기" → 사내 도면 양식과 비교(뷰 배치·선 굵기·치수 위치·구멍 지시 표기·표제란 항목). 사내 표제란이 있는 DXF 시트를 올려 "PDF 출력"(시트 그대로)도 확인. 표기 차이만 알려 주면 맞춤 | TC-142~146 |
 | **가공 견적 UAT**(Track 8 P4) | 기준정보 "기본 가공 규칙 넣기" 후 사내 공수표·임률·기계경비로 값 교체 → 사내 부품 몇 개를 3D로 만들고(구멍·탭 포함) 견적 → 사내 견적서와 비교. 소재 여유(원가 비율)와 규격품 구매 단가(G1 `11_구매품단가`)도 입력 | TC-148·149·153 |

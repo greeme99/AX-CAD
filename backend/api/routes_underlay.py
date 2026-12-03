@@ -13,16 +13,24 @@ import uuid
 from collections import OrderedDict
 from pathlib import Path
 from threading import Lock
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, File, Query, UploadFile
 from fastapi.responses import Response
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from backend.api.auth import CurrentUser, Db, get_project, need
 from backend.api.common import ApiError, body
 from backend.db.models import UnderlayFile
-from core.underlay import MAX_RENDER_PX, MAX_UNDERLAY_BYTES, UnderlayError, ops, worker
+from core.underlay import (
+    MAX_RENDER_PX,
+    MAX_UNDERLAY_BYTES,
+    UnderlayError,
+    ops,
+    worker,
+)
+from core.underlay import image as ul_image
 
 router = APIRouter()
 MAX_PER_PROJECT = 100
@@ -110,12 +118,25 @@ def upload(
     data = file.file.read(MAX_UNDERLAY_BYTES + 1)
     if len(data) > MAX_UNDERLAY_BYTES:
         raise ApiError(413, "UNDERLAY_TOO_BIG", "참조 파일은 100 MB까지입니다")
-    if not (file.filename or "").lower().endswith((".pdf", ".dwfx", ".dwf")):
-        raise ApiError(422, "UNDERLAY_FORMAT", "PDF 또는 DWFx 파일(.pdf, .dwfx)만 올릴 수 있습니다")
-    try:
-        kind = ops.classify(data)
-    except UnderlayError as exc:
-        raise _err(exc) from None
+    fname_low = (file.filename or "").lower()
+    allowed_exts = (".pdf", ".dwfx", ".dwf", *ul_image.IMAGE_EXTS)
+    if not fname_low.endswith(allowed_exts):
+        raise ApiError(
+            422,
+            "UNDERLAY_FORMAT",
+            "PDF, DWFx 또는 이미지 파일(.pdf, .dwfx, .png, .jpg, .svg, .webp, .bmp)만 올릴 수 있습니다",
+        )
+    if fname_low.endswith(ul_image.IMAGE_EXTS):
+        try:
+            data = worker.run(ops.convert_image_to_pdf, data, timeout_s=30)
+        except UnderlayError as exc:
+            raise _err(exc) from None
+        kind = "pdf"
+    else:
+        try:
+            kind = ops.classify(data)
+        except UnderlayError as exc:
+            raise _err(exc) from None
     sha = hashlib.sha256(data).hexdigest()
     old = db.scalar(
         select(UnderlayFile).where(
@@ -267,6 +288,45 @@ def image(
             while len(_cache) > CACHE_ITEMS or _cache_size > CACHE_BYTES:
                 _cache_size -= len(_cache.popitem(last=False)[1])
     return Response(png, media_type="image/png", headers={"Cache-Control": "private, max-age=300"})
+
+
+class TraceIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["auto", "vector", "raster"] = "auto"
+    threshold: int | None = Field(default=None, ge=10, le=250)
+    simplify_mm: float = Field(default=0.8, gt=0.05, le=20.0)
+    min_length_mm: float = Field(default=2.0, gt=0.05, le=100.0)
+    ortho_snap_deg: float = Field(default=2.0, ge=0.0, le=15.0)
+
+
+@router.post("/api/underlays/{underlay_id}/pages/{page}/trace")
+def trace(
+    underlay_id: str,
+    page: int,
+    user: CurrentUser,
+    db: Db,
+    payload: TraceIn | None = None,
+) -> Any:
+    """Auto-trace a vector or raster/scanned PDF page and detect scale/dimension presence."""
+    row = get_underlay(db, user, underlay_id)
+    _page(row, page)
+    p = payload or TraceIn()
+    try:
+        res = worker.run(
+            ops.auto_trace,
+            row.kind,
+            _path(row),
+            page,
+            p.mode,
+            p.threshold,
+            p.simplify_mm,
+            p.min_length_mm,
+            p.ortho_snap_deg,
+            timeout_s=60,
+        )
+    except UnderlayError as exc:
+        raise _err(exc) from None
+    return body(res)
 
 
 @router.delete("/api/underlays/{underlay_id}")
