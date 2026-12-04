@@ -30,6 +30,7 @@ from core.geometry.features import MAX_DISTANCE_MM, boolean_job, revolve_job
 from core.geometry.measure3d import MAX_PICKS, measure_job
 from core.geometry.mesh import mesh_job
 from core.geometry.pad import MAX_TAPER_DEG, pad_job, pocket_job, primitive_job
+from core.geometry.reverse import analyze_stl_job
 from core.geometry.sheetmetal import sheet_job
 from core.geometry.surface import (
     surface_boundary_job,
@@ -864,6 +865,7 @@ SHEET_TYPES = (
 SHEET_ROOTS = ("SHEET_BASE", "SHEET_CONVERT", "SHEET_CONVERT_SHARP")
 MAX_CHAIN_DEPTH = 64
 MAX_IMPORT_BYTES = 100 * 1024**2  # FN-12
+MAX_STL_BYTES = 50 * 1024**2  # 500 000 binary triangles
 EXCHANGE_TIMEOUT_S = 120
 Fmt = Literal["STEP", "IGES"]
 EXTENSIONS: dict[str, Fmt] = {".step": "STEP", ".stp": "STEP", ".iges": "IGES", ".igs": "IGES"}
@@ -2199,6 +2201,24 @@ def surface_poles_endpoint(
         raise ApiError(409, "FEATURE_NOT_BUILT", "Feature has no geometry")
     brep = _feature_brep(db, f, {})
     return body(run_kernel(face_poles_job, brep, req.model_dump()["face_refs"]))
+
+
+@router.post("/api/reverse/stl-analysis")
+# sync def: the analysis blocks; FastAPI runs it in the threadpool
+def stl_analysis_endpoint(
+    user: CurrentUser,
+    file: UploadFile = File(...),  # noqa: B008
+    tol_mm: Annotated[float | None, Query(gt=0, le=1000)] = None,
+) -> Any:
+    """S9 reverse engineering: recognise planes/spheres/cylinders in an uploaded STL (read only,
+    nothing is stored)."""
+    need(user, "DESIGNER")
+    if Path(file.filename or "").suffix.lower() != ".stl":
+        raise GeomError("STEP_INVALID_FILE", "Only .stl files are accepted")
+    data = file.file.read(MAX_STL_BYTES + 1)
+    if len(data) > MAX_STL_BYTES:
+        raise ApiError(413, "FILE_TOO_LARGE", "File exceeds 50 MB")
+    return body(run_kernel(analyze_stl_job, data, tol_mm, timeout_s=EXCHANGE_TIMEOUT_S))
 
 
 @router.post("/api/features/{feature_id}/draft-analysis")

@@ -388,3 +388,23 @@ def test_poles_of_a_sheet_are_read_then_pulled(client, world):
         {"target_feature_id": fid, "face_refs": [face, face], "moves": [{"i": 0, "j": 0}]},
     )
     assert two.status_code == 422
+
+
+def test_stl_analysis_finds_a_plane(client, world):
+    """S9: an uploaded STL is analysed read-only; non-STL files are refused."""
+    import struct
+
+    tris = []
+    for i in range(6):
+        for j in range(6):
+            a, b, c, d = (i, j, 0), (i + 1, j, 0), (i + 1, j + 1, 0), (i, j + 1, 0)
+            tris += [(a, b, c), (a, c, d)]
+    raw = bytearray(80) + struct.pack("<I", len(tris))
+    for t in tris:
+        raw += struct.pack("<12fH", 0, 0, 0, *[x for v in t for x in v], 0)
+    h = world.h["designer"]
+    r = client.post("/api/reverse/stl-analysis", files={"file": ("p.stl", bytes(raw))}, headers=h)
+    assert r.status_code == 200, r.text
+    assert [g["kind"] for g in r.json()["data"]["regions"]] == ["PLANE"]
+    bad = client.post("/api/reverse/stl-analysis", files={"file": ("p.txt", b"x")}, headers=h)
+    assert bad.status_code == 422
