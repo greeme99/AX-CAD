@@ -13,7 +13,7 @@ from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepClass import BRepClass_FaceClassifier
 from OCP.BRepLProp import BRepLProp_SLProps
 from OCP.gp import gp_Dir, gp_Pnt, gp_Pnt2d, gp_Vec
-from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_OUT, TopAbs_REVERSED
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_IN, TopAbs_OUT, TopAbs_REVERSED
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS, TopoDS_Shape
 
@@ -160,19 +160,82 @@ def _curvature_at(face: TopoDS_Shape, u: float, v: float) -> float | None:
     return props.MeanCurvature()
 
 
+def _diag(shape: TopoDS_Shape) -> float:
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+
+    box = Bnd_Box()
+    BRepBndLib.Add_s(shape, box)
+    return float(box.CornerMin().Distance(box.CornerMax()))
+
+
+def _signed_mean_curvature(face: TopoDS_Shape, u: float, v: float) -> float | None:
+    """Mean curvature, signed so that faces sewn into one shell agree (reversed faces flip)."""
+    k = _curvature_at(face, u, v)
+    if k is None:
+        return None
+    return -k if face.Orientation() == TopAbs_REVERSED else k
+
+
+def _inward_curvature_slope(
+    face: TopoDS_Shape,
+    adaptor: BRepAdaptor_Surface,
+    sa: Any,
+    pt: gp_Pnt,
+    tangent: gp_Vec,
+    h: float,
+) -> float | None:
+    """d(mean curvature)/ds, s = distance from an edge point into the face, perpendicular to the
+    edge (forward difference over h). None when the direction cannot be found."""
+    uv = sa.ValueOfUV(pt, 1e-3)
+    p0, d1u, d1v = gp_Pnt(), gp_Vec(), gp_Vec()
+    adaptor.D1(uv.X(), uv.Y(), p0, d1u, d1v)
+    normal = d1u.Crossed(d1v)
+    if normal.Magnitude() < 1e-12 or tangent.Magnitude() < 1e-12:
+        return None
+    across = normal.Crossed(tangent)
+    if across.Magnitude() < 1e-12:
+        return None
+    across.Normalize()
+    k0 = _signed_mean_curvature(face, uv.X(), uv.Y())
+    if k0 is None:
+        return None
+    for sign in (1.0, -1.0):
+        q = gp_Pnt(
+            pt.X() + sign * h * across.X(),
+            pt.Y() + sign * h * across.Y(),
+            pt.Z() + sign * h * across.Z(),
+        )
+        uvq = sa.ValueOfUV(q, 1e-3)
+        cls = BRepClass_FaceClassifier(TopoDS.Face(face), gp_Pnt2d(uvq.X(), uvq.Y()), 1e-7)
+        if cls.State() != TopAbs_IN:
+            continue
+        pq = gp_Pnt()
+        adaptor.D0(uvq.X(), uvq.Y(), pq)
+        dist = pt.Distance(pq)
+        k1 = _signed_mean_curvature(face, uvq.X(), uvq.Y())
+        if k1 is None or dist < 1e-12:
+            return None
+        return (k1 - k0) / dist
+    return None
+
+
 def continuity_check(
     shape: TopoDS_Shape,
     n_samples: int = 20,
     g0_tol: float = 1e-3,
     g1_tol_deg: float = 1.0,
     g2_tol_pct: float = 5.0,
+    g3_tol_pct: float = 10.0,
 ) -> dict[str, Any]:
-    """Check G0/G1/G2 continuity across shared edges of a multi-face body.
+    """Check G0/G1/G2/G3 continuity across shared edges of a multi-face body.
 
     For each shared edge, sample n_samples points and measure:
     - G0: positional gap (mm) between adjacent face evaluations
     - G1: angle between normals (degrees)
     - G2: curvature difference (% of max curvature)
+    - G3: change of curvature across the edge (slope mismatch, % of the larger slope); not part
+      of `all_pass` (a G2 blend is not expected to be G3)
 
     Returns:
       edges: list of {edge_idx, g0_max, g1_max_deg, g2_max_pct, pass_g0, pass_g1, pass_g2, samples}
@@ -196,6 +259,7 @@ def continuity_check(
                 "g0_pass": 0,
                 "g1_pass": 0,
                 "g2_pass": 0,
+                "g3_pass": 0,
                 "all_pass": True,
             },
         }
@@ -233,6 +297,7 @@ def continuity_check(
     g0_pass_count = 0
     g1_pass_count = 0
     g2_pass_count = 0
+    g3_pass_count = 0
     total_edges = 0
 
     for edge_shape, face_a, face_b in shared_pairs:
@@ -248,6 +313,8 @@ def continuity_check(
         g0_max = 0.0
         g1_max = 0.0
         g2_max = 0.0
+        g3_max: float | None = None
+        h = max(1e-4, 1e-3 * _diag(face_a))
         adaptor_a = BRepAdaptor_Surface(TopoDS.Face(face_a))
         adaptor_b = BRepAdaptor_Surface(TopoDS.Face(face_b))
 
@@ -284,15 +351,28 @@ def continuity_check(
                 diff_pct = abs(c_a - c_b) / denom * 100
                 g2_max = max(g2_max, diff_pct)
 
+            # G3: curvature slope across the edge (inward slopes of both faces must cancel)
+            tv, tp = gp_Vec(), gp_Pnt()
+            curve.D1(t, tp, tv)
+            slope_a = _inward_curvature_slope(face_a, adaptor_a, sa_a, pt_3d, tv, h)
+            slope_b = _inward_curvature_slope(face_b, adaptor_b, sa_b, pt_3d, tv, h)
+            if slope_a is not None and slope_b is not None:
+                scale = max(abs(slope_a), abs(slope_b))
+                pct = 0.0 if scale < 1e-6 else abs(slope_a + slope_b) / scale * 100
+                g3_max = pct if g3_max is None else max(g3_max, pct)
+
         pass_g0 = g0_max <= g0_tol
         pass_g1 = g1_max <= g1_tol_deg
         pass_g2 = g2_max <= g2_tol_pct
+        pass_g3 = g3_max is not None and g3_max <= g3_tol_pct
         if pass_g0:
             g0_pass_count += 1
         if pass_g1:
             g1_pass_count += 1
         if pass_g2:
             g2_pass_count += 1
+        if pass_g3:
+            g3_pass_count += 1
 
         edges_result.append(
             {
@@ -300,9 +380,11 @@ def continuity_check(
                 "g0_max_mm": g0_max,
                 "g1_max_deg": g1_max,
                 "g2_max_pct": g2_max,
+                "g3_max_pct": g3_max,
                 "pass_g0": pass_g0,
                 "pass_g1": pass_g1,
                 "pass_g2": pass_g2,
+                "pass_g3": pass_g3,
             }
         )
 
@@ -313,6 +395,7 @@ def continuity_check(
             "g0_pass": g0_pass_count,
             "g1_pass": g1_pass_count,
             "g2_pass": g2_pass_count,
+            "g3_pass": g3_pass_count,
             "all_pass": (
                 g0_pass_count == total_edges
                 and g1_pass_count == total_edges
@@ -510,9 +593,10 @@ def continuity_check_job(
     g0_tol: float = 1e-3,
     g1_tol_deg: float = 1.0,
     g2_tol_pct: float = 5.0,
+    g3_tol_pct: float = 10.0,
 ) -> dict[str, Any]:
     shape = from_brep(body_brep)
-    return continuity_check(shape, n_samples, g0_tol, g1_tol_deg, g2_tol_pct)
+    return continuity_check(shape, n_samples, g0_tol, g1_tol_deg, g2_tol_pct, g3_tol_pct)
 
 
 def draft_analysis_job(

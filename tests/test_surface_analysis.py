@@ -163,6 +163,57 @@ class TestContinuityCheck:
             continuity_check(_box_shape(), n_samples=1)
 
 
+def _x_patch(xs, zs):
+    """4x4 Bezier patch extruded along y in [0, 3]: pole (i, j) at (xs[i], j, zs[i])."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.collections import Array2_gp_Pnt
+    from OCP.Geom import Geom_BezierSurface
+    from OCP.gp import gp_Pnt
+
+    a = Array2_gp_Pnt(1, 4, 1, 4)
+    for i in range(4):
+        for j in range(4):
+            a.SetValue(i + 1, j + 1, gp_Pnt(xs[i], j, zs[i]))
+    return BRepBuilderAPI_MakeFace(Geom_BezierSurface(a), 1e-6).Face()
+
+
+def _sewn(*faces):
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Sewing
+
+    sew = BRepBuilderAPI_Sewing(1e-6)
+    for f in faces:
+        sew.Add(f)
+    sew.Perform()
+    return sew.SewedShape()
+
+
+class TestG3:
+    """z = x^3 is G3 across x = 0; a plane glued to it there is G2 (k = 0 on both sides) but the
+    curvature slope jumps from 6 to 0."""
+
+    LEFT = _x_patch([-1, -2 / 3, -1 / 3, 0], [-1, 0, 0, 0])
+
+    def test_same_cubic_on_both_sides_is_g3(self):
+        right = _x_patch([0, 1 / 3, 2 / 3, 1], [0, 0, 0, 1])
+        (e,) = continuity_check(_sewn(self.LEFT, right), n_samples=6)["edges"]
+        assert e["pass_g1"] and e["pass_g2"]
+        assert e["pass_g3"] and e["g3_max_pct"] < 1.0
+
+    def test_plane_after_the_cubic_is_g2_but_not_g3(self):
+        right = _x_patch([0, 1 / 3, 2 / 3, 1], [0, 0, 0, 0])
+        result = continuity_check(_sewn(self.LEFT, right), n_samples=6)
+        (e,) = result["edges"]
+        assert e["pass_g1"] and e["pass_g2"]
+        assert not e["pass_g3"] and e["g3_max_pct"] > 90
+        assert result["summary"]["g3_pass"] == 0
+        assert result["summary"]["all_pass"] is True  # G3 is reported, not required
+
+    def test_g3_tolerance_is_a_parameter(self):
+        right = _x_patch([0, 1 / 3, 2 / 3, 1], [0, 0, 0, 0])
+        (e,) = continuity_check(_sewn(self.LEFT, right), n_samples=6, g3_tol_pct=150)["edges"]
+        assert e["pass_g3"]
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # DRAFT ANALYSIS
 # ═══════════════════════════════════════════════════════════════════════════

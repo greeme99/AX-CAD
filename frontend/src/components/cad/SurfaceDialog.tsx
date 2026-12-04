@@ -6,13 +6,14 @@ import { api, errText } from "@/lib/api";
 import { createBody, featureName, rampColors, SURF_DEFAULT, SURF_LABEL, surfParams, type Feature, type Sig, type SurfDraft, type SurfKind } from "@/lib/cad/features";
 
 const WITH_SKETCH: SurfKind[] = ["SURF_EXTRUDE", "SURF_REVOLVE", "SURF_SWEEP"];
-const ON_BODY: SurfKind[] = ["SURF_OFFSET", "SURF_EXTEND", "SURF_TRIM", "SURF_SPLIT", "SURF_THICKEN", "SURF_REPLACE", "SURF_DELETE_FACE"];
+const ON_BODY: SurfKind[] = ["SURF_OFFSET", "SURF_EXTEND", "SURF_TRIM", "SURF_SPLIT", "SURF_THICKEN", "SURF_REPLACE", "SURF_DELETE_FACE", "SURF_POLES"];
 type PickRefs = (bodyId: number, mode: "EDGE" | "FACE", initial: Sig[], done: (refs: Sig[]) => void, cancel: () => void) => void;
 const DIST_LABEL: Partial<Record<SurfKind, string>> = { SURF_EXTRUDE: "거리 (mm)", SURF_OFFSET: "오프셋 (mm, 음수 = 반대쪽)", SURF_EXTEND: "연장 거리 (mm, 네 변 모두)", SURF_THICKEN: "두께 (mm, 음수 = 반대쪽)" };
 const HELP: Partial<Record<SurfKind, string>> = {
   SURF_BOUNDARY: "변마다 한 줄, 점은 세미콜론으로 구분합니다. 변끼리 끝점이 이어져 닫힌 고리여야 합니다. 예: 0,0,0; 20,0,5; 40,0,0",
   SURF_FILL: "점 입력: 변마다 한 줄, 점은 세미콜론으로 구분하고 변끼리 끝점이 이어져 닫힌 고리여야 합니다. 몸체의 구멍 메우기: 구멍 둘레의 모서리를 3D에서 고르면 둘레 면과 G0/G1/G2로 이어지는 면을 만들어 몸체에 꿰맵니다 (닫히면 솔리드).",
   SURF_DELETE_FACE: "고른 면을 뺀 나머지를 곡면 몸체로 남깁니다. 솔리드는 열린 곡면이 됩니다.",
+  SURF_POLES: "3D에서 면을 하나 고르고, 이동할 극점을 한 줄에 하나씩 \"i,j,dx,dy,dz\"(가중치도 바꾸면 \",w\" 추가)로 적습니다. i는 u 방향, j는 v 방향 줄 번호(0부터)입니다. 매듭을 넣으면 모양은 그대로 두고 극점이 늘어납니다(범위는 면의 매듭 구간 안). 잘린 면은 고칠 수 없고, 이웃 면과 떨어지게 하는 이동(경계 극점)은 거부됩니다.",
   SURF_EXTEND: "면이 하나인 곡면만 연장합니다. 평면·원통·원뿔·돌출·회전 곡면은 그대로 이어지고, NURBS 패치와 잘린 면은 지원하지 않습니다.",
   SURF_TRIM: "평면, 스케치(닫힌 윤곽을 스케치 법선 방향으로 투영), 다른 곡면으로 자릅니다. 곡면이 몸체를 완전히 가로질러야 합니다.",
   SURF_SPLIT: "자르기와 같지만 양쪽을 한 몸체의 따로 떨어진 조각으로 남깁니다.",
@@ -28,7 +29,7 @@ export default function SurfaceDialog({ docId, features, onPickRefs, onClose, on
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false); // the 3D view takes the clicks; the dialog comes back after
-  const onBody = d.kind === "SURF_DELETE_FACE" || (d.kind === "SURF_FILL" && d.fillFrom === "body");
+  const onBody = d.kind === "SURF_DELETE_FACE" || d.kind === "SURF_POLES" || (d.kind === "SURF_FILL" && d.fillFrom === "body");
   const pickRefs = () => {
     setPicking(true);
     onPickRefs(
@@ -39,7 +40,7 @@ export default function SurfaceDialog({ docId, features, onPickRefs, onClose, on
       () => setPicking(false),
     );
   };
-  const text = (k: "distance" | "edges" | "origin" | "normal" | "faceIndex" | "sketch" | "sketch2" | "target" | "tool") => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setD({ ...d, [k]: e.target.value });
+  const text = (k: "distance" | "edges" | "origin" | "normal" | "faceIndex" | "moves" | "insertU" | "insertV" | "sketch" | "sketch2" | "target" | "tool") => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setD({ ...d, [k]: e.target.value });
   const flag = (k: "down" | "ruled" | "solid" | "keepNegative", label: string) => (
     <label className="flex items-center gap-2 text-sm">
       <input type="checkbox" checked={d[k]} onChange={(e) => setD({ ...d, [k]: e.target.checked })} />
@@ -200,6 +201,21 @@ export default function SurfaceDialog({ docId, features, onPickRefs, onClose, on
             {d.kind === "SURF_TRIM" && flag("keepNegative", d.cutter === "sketch" ? "윤곽 바깥쪽을 남김" : "법선 반대쪽을 남김")}
           </>
         )}
+        {d.kind === "SURF_POLES" && (
+          <>
+            <Field label="극점 이동 (mm)">
+              <textarea className={`${field} font-mono`} rows={4} value={d.moves} onChange={text("moves")} placeholder={"1,1,0,0,5\n2,1,0,0,-3,2.5"} />
+            </Field>
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="u 매듭 넣기">
+                <input className={field} value={d.insertU} onChange={text("insertU")} placeholder="0.5" />
+              </Field>
+              <Field label="v 매듭 넣기">
+                <input className={field} value={d.insertV} onChange={text("insertV")} placeholder="0.25, 0.75" />
+              </Field>
+            </div>
+          </>
+        )}
         {d.kind === "SURF_REPLACE" && (
           <Field label="바꿀 면 번호">
             <input className={field} inputMode="numeric" value={d.faceIndex} onChange={text("faceIndex")} />
@@ -219,7 +235,7 @@ export default function SurfaceDialog({ docId, features, onPickRefs, onClose, on
 export type Cloud = { positions: Float32Array; colors: Float32Array };
 type Sample = { x: number; y: number; z: number; gauss: number; mean: number; k_min: number; k_max: number };
 type Curv = { samples: Sample[] };
-type Cont = { edges: { edge_idx: number; g0_max_mm: number; g1_max_deg: number; g2_max_pct: number; pass_g0: boolean; pass_g1: boolean; pass_g2: boolean }[]; summary: { total_edges: number } };
+type Cont = { edges: { edge_idx: number; g0_max_mm: number; g1_max_deg: number; g2_max_pct: number; g3_max_pct: number | null; pass_g0: boolean; pass_g1: boolean; pass_g2: boolean; pass_g3: boolean }[]; summary: { total_edges: number } };
 type Draft = { faces: { face_idx: number; draft_min_deg: number; draft_max_deg: number; undercut: boolean }[] };
 const CURV = { gauss: "가우스", mean: "평균", k_min: "최소", k_max: "최대" } as const;
 const fmt = (n: number) => (Math.abs(n) < 1e-9 ? "0" : Math.abs(n) < 1e-3 ? n.toExponential(2) : n.toLocaleString("ko-KR", { maximumFractionDigits: 4 }));
@@ -308,6 +324,7 @@ export function SurfaceAnalysis({ featureId, zebra, onZebra, onCloud }: { featur
                 <th>G0 (mm)</th>
                 <th>G1 (°)</th>
                 <th>G2 (%)</th>
+                <th>G3 (%)</th>
               </tr>
             </thead>
             <tbody>
@@ -317,6 +334,7 @@ export function SurfaceAnalysis({ featureId, zebra, onZebra, onCloud }: { featur
                   <td className={ok(e.pass_g0)}>{fmt(e.g0_max_mm)}</td>
                   <td className={ok(e.pass_g1)}>{fmt(e.g1_max_deg)}</td>
                   <td className={ok(e.pass_g2)}>{fmt(e.g2_max_pct)}</td>
+                  <td className={ok(e.pass_g3)}>{e.g3_max_pct === null ? "-" : fmt(e.g3_max_pct)}</td>
                 </tr>
               ))}
             </tbody>

@@ -265,6 +265,16 @@ describe("surface form (plan §23)", () => {
     expect(surfParams({ ...d, kind: "SURF_FILL", fillFrom: "body" })).toBe("3D에서 구멍 둘레의 모서리를 고르세요.");
     expect(surfParams({ ...d, kind: "SURF_DELETE_FACE", refs: [edge] })).toEqual({ target_feature_id: 5, face_refs: [edge] });
     expect(surfParams({ ...d, kind: "SURF_DELETE_FACE" })).toBe("3D에서 지울 면을 고르세요.");
+    expect(surfParams({ ...d, kind: "SURF_POLES", refs: [edge], moves: "1,1,0,0,5\n2,1,0,0,-3,2.5", insertU: "0.5" })).toEqual({
+      target_feature_id: 5,
+      face_refs: [edge],
+      moves: [{ i: 1, j: 1, d: [0, 0, 5] }, { i: 2, j: 1, d: [0, 0, -3], w: 2.5 }],
+      insert_u: [0.5],
+      insert_v: [],
+    });
+    expect(surfParams({ ...d, kind: "SURF_POLES", refs: [edge], moves: "1,1,0,0" })).toBe('이동 1: "i,j,dx,dy,dz" 또는 "i,j,dx,dy,dz,가중치" 형식으로 입력하세요.');
+    expect(surfParams({ ...d, kind: "SURF_POLES", refs: [edge] })).toBe("이동하거나 매듭을 넣을 값을 입력하세요.");
+    expect(surfParams({ ...d, kind: "SURF_POLES", refs: [edge, edge], moves: "0,0,1,0,0" })).toBe("3D에서 제어점을 고칠 면을 하나만 고르세요.");
     expect(surfParams({ ...d, kind: "SURF_THICKEN", distance: "-2" })).toEqual({ target_feature_id: 5, thickness: -2 });
     expect(surfParams({ ...d, kind: "SURF_KNIT", ids: [4, 2] })).toEqual({ face_feature_ids: [4, 2] });
     expect(surfParams({ ...d, kind: "SURF_BOUNDARY", edges: "0,0,0; 1,0,0\n1,0,0; 1,1,0\n\n1,1,0; 0,0,0" })).toEqual({ edge_point_sets: [[[0, 0, 0], [1, 0, 0]], [[1, 0, 0], [1, 1, 0]], [[1, 1, 0], [0, 0, 0]]] });
