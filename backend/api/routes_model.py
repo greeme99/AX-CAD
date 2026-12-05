@@ -30,7 +30,7 @@ from core.geometry.features import MAX_DISTANCE_MM, boolean_job, revolve_job
 from core.geometry.measure3d import MAX_PICKS, measure_job
 from core.geometry.mesh import mesh_job
 from core.geometry.pad import MAX_TAPER_DEG, pad_job, pocket_job, primitive_job
-from core.geometry.reverse import analyze_stl_job
+from core.geometry.reverse import analyze_points_job, analyze_stl_job
 from core.geometry.reverse_fit import fit_mesh_job
 from core.geometry.sheetmetal import sheet_job
 from core.geometry.surface import (
@@ -761,6 +761,7 @@ class SurfFitMeshParams(_Strict):
 
     file_key: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
     filename: Annotated[str, Field(min_length=1, max_length=200)]
+    format: Literal["STL", "XYZ", "PLY"] = "STL"
     nu: Annotated[int, Field(ge=4, le=60)] = 8
     nv: Annotated[int, Field(ge=4, le=60)] = 8
     smoothing: Annotated[float, Field(ge=0, le=10)] = 1e-3
@@ -882,7 +883,8 @@ MAX_STL_BYTES = 50 * 1024**2  # 500 000 binary triangles
 EXCHANGE_TIMEOUT_S = 120
 Fmt = Literal["STEP", "IGES"]
 EXTENSIONS: dict[str, Fmt] = {".step": "STEP", ".stp": "STEP", ".iges": "IGES", ".igs": "IGES"}
-SUFFIX = {"STEP": "step", "IGES": "igs", "STL": "stl", "BREP": "brep"}
+SUFFIX = {"STEP": "step", "IGES": "igs", "STL": "stl", "BREP": "brep", "XYZ": "xyz", "PLY": "ply"}
+MESH_EXTENSIONS = {".stl": "STL", ".xyz": "XYZ", ".ply": "PLY"}
 MEDIA = {
     "STEP": "model/step",
     "IGES": "model/iges",
@@ -1191,11 +1193,17 @@ def _build_surf(
             return run_kernel(delete_faces_job, body, refs["face_refs"])  # type: ignore[no-any-return]
         return run_kernel(fill_hole_job, body, refs["edge_refs"], p.continuity)  # type: ignore[no-any-return]
     if isinstance(p, SurfFitMeshParams):
-        path = _import_path(p.file_key, "STL")
+        path = _import_path(p.file_key, p.format)
         if not path.is_file():
             raise GeomError("STEP_READ_FAILED", "Uploaded mesh file is missing")
         return run_kernel(  # type: ignore[no-any-return]
-            fit_mesh_job, path.read_bytes(), p.nu, p.nv, p.smoothing, timeout_s=EXCHANGE_TIMEOUT_S
+            fit_mesh_job,
+            path.read_bytes(),
+            p.nu,
+            p.nv,
+            p.smoothing,
+            p.format,
+            timeout_s=EXCHANGE_TIMEOUT_S,
         )
     if isinstance(p, SurfPolesParams):
         target = db.get(Feature, p.target_feature_id)
@@ -1883,8 +1891,7 @@ def _drop_import(db: Db, p: "ImportParams | SurfFitMeshParams") -> None:
         Feature.params["file_key"].astext == p.file_key,
     )
     if db.scalar(users) == 0:
-        fmt = p.format if isinstance(p, ImportParams) else "STL"
-        _import_path(p.file_key, fmt).unlink(missing_ok=True)
+        _import_path(p.file_key, p.format).unlink(missing_ok=True)
 
 
 @router.post("/api/documents/{document_id}/imports")
@@ -2238,21 +2245,23 @@ def mesh_fit_file(
     nv: Annotated[int, Query(ge=4, le=60)] = 8,
     smoothing: Annotated[float, Query(ge=0, le=10)] = 1e-3,
 ) -> Any:
-    """S9 reverse engineering: upload an STL and add a feature whose body is a B-spline sheet
-    fitted to it."""
+    """S9 reverse engineering: upload an STL mesh or an XYZ / PLY point cloud and add a feature
+    whose body is a B-spline sheet fitted to it."""
     doc = get_document(db, user, document_id, lock=True)
     need(user, "DESIGNER")
     name = re.sub(
         r"[\x00-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]", "", Path(file.filename or "").name
     )
-    if Path(name).suffix.lower() != ".stl" or not 1 <= len(name) <= 200:
-        raise GeomError("STEP_INVALID_FILE", "Only .stl files are accepted")
+    fmt = MESH_EXTENSIONS.get(Path(name).suffix.lower())
+    if fmt is None or not 1 <= len(name) <= 200:
+        raise GeomError("STEP_INVALID_FILE", "Only .stl/.xyz/.ply files are accepted")
     data = file.file.read(MAX_STL_BYTES + 1)
     if len(data) > MAX_STL_BYTES:
         raise ApiError(413, "FILE_TOO_LARGE", "File exceeds 50 MB")
     p = SurfFitMeshParams(
         file_key=hashlib.sha256(data).hexdigest(),
         filename=name,
+        format=fmt,  # type: ignore[arg-type]
         nu=nu,
         nv=nv,
         smoothing=smoothing,
@@ -2261,7 +2270,7 @@ def mesh_fit_file(
         raise ApiError(503, "SERVER_BUSY", "Server busy, retry later")
     try:
         _lock_import(db, p)
-        path = _import_path(p.file_key, "STL")
+        path = _import_path(p.file_key, p.format)
         if not path.is_file():
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
@@ -2304,15 +2313,18 @@ def stl_analysis_endpoint(
     file: UploadFile = File(...),  # noqa: B008
     tol_mm: Annotated[float | None, Query(gt=0, le=1000)] = None,
 ) -> Any:
-    """S9 reverse engineering: recognise planes/spheres/cylinders in an uploaded STL (read only,
-    nothing is stored)."""
+    """S9 reverse engineering: recognise planes/spheres/cylinders in an uploaded STL mesh or XYZ /
+    PLY point cloud (read only, nothing is stored)."""
     need(user, "DESIGNER")
-    if Path(file.filename or "").suffix.lower() != ".stl":
-        raise GeomError("STEP_INVALID_FILE", "Only .stl files are accepted")
+    fmt = MESH_EXTENSIONS.get(Path(file.filename or "").suffix.lower())
+    if fmt is None:
+        raise GeomError("STEP_INVALID_FILE", "Only .stl/.xyz/.ply files are accepted")
     data = file.file.read(MAX_STL_BYTES + 1)
     if len(data) > MAX_STL_BYTES:
         raise ApiError(413, "FILE_TOO_LARGE", "File exceeds 50 MB")
-    return body(run_kernel(analyze_stl_job, data, tol_mm, timeout_s=EXCHANGE_TIMEOUT_S))
+    if fmt == "STL":
+        return body(run_kernel(analyze_stl_job, data, tol_mm, timeout_s=EXCHANGE_TIMEOUT_S))
+    return body(run_kernel(analyze_points_job, data, fmt, tol_mm, timeout_s=EXCHANGE_TIMEOUT_S))
 
 
 @router.post("/api/features/{feature_id}/draft-analysis")

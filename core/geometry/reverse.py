@@ -256,27 +256,22 @@ def _best_candidate(
     return None if best is None else (best[1], best[2])
 
 
-def analyze(
-    verts: np.ndarray, faces: np.ndarray, tol_mm: float | None = None, seed: int = 0
+def _segment(
+    c: np.ndarray,
+    n: np.ndarray,
+    area: np.ndarray,
+    diag: float,
+    tol: float,
+    seed: int,
+    dev_points: Any,
+    unit: str,
 ) -> dict[str, Any]:
-    """Recognise planes / spheres / cylinders. tol_mm defaults to 0.1 % of the bbox diagonal."""
-    if len(faces) > MAX_TRIANGLES:
-        raise GeomError("GEOM_INVALID_PARAM", f"too many triangles (max {MAX_TRIANGLES})")
-    a, b, c3 = verts[faces[:, 0]], verts[faces[:, 1]], verts[faces[:, 2]]
-    cross = np.cross(b - a, c3 - a)
-    area = np.linalg.norm(cross, axis=1) / 2
-    n = _unit(cross)
-    c = (a + b + c3) / 3
-    diag = float(np.linalg.norm(verts.max(axis=0) - verts.min(axis=0)))
-    if diag <= 0:
-        raise GeomError("GEOM_INVALID_PARAM", "the mesh has no extent")
-    tol = tol_mm if tol_mm is not None else diag * 1e-3
-    if not tol > 0:
-        raise GeomError("GEOM_INVALID_PARAM", "tolerance must be > 0")
+    """Sequential RANSAC over oriented points (triangle centroids, or cloud points with area 1).
+    dev_points(ok) = the points whose distance to the surface is reported."""
     total = float(area.sum())
     tree = cKDTree(c)
     rng = np.random.default_rng(seed)
-    live = np.ones(len(faces), dtype=bool)
+    live = np.ones(len(c), dtype=bool)
     regions: list[dict[str, Any]] = []
     while len(regions) < MAX_REGIONS and live.any():
         found = _best_candidate(c, n, area, live, tree, tol, diag, rng)
@@ -290,31 +285,197 @@ def analyze(
             ok = _support(prim, c, n, area, tol) & live
         if area[ok].sum() < MIN_REGION_AREA_FRAC * total:
             break
-        tv = np.unique(faces[ok])
-        dev = np.abs(prim.dist(verts[tv]))
+        dev = np.abs(prim.dist(dev_points(ok)))
         regions.append(
             {
                 "kind": prim.kind,
                 **prim.params(),
-                "triangles": int(ok.sum()),
-                "area_mm2": float(area[ok].sum()),
+                unit: int(ok.sum()),
                 "area_pct": float(100 * area[ok].sum() / total),
                 "rms_mm": float(np.sqrt(np.mean(dev**2))),
                 "max_mm": float(dev.max()),
             }
         )
         live &= ~ok
-    covered = float(area[~live].sum())
     return {
-        "triangles": len(faces),
-        "vertices": len(verts),
         "bbox_diag_mm": diag,
         "tol_mm": tol,
         "regions": regions,
-        "coverage_pct": float(100 * covered / total),
+        "coverage_pct": float(100 * area[~live].sum() / total),
     }
+
+
+def _tolerance(diag: float, tol_mm: float | None) -> float:
+    if diag <= 0:
+        raise GeomError("GEOM_INVALID_PARAM", "the data has no extent")
+    tol = tol_mm if tol_mm is not None else diag * 1e-3
+    if not tol > 0:
+        raise GeomError("GEOM_INVALID_PARAM", "tolerance must be > 0")
+    return tol
+
+
+def analyze(
+    verts: np.ndarray, faces: np.ndarray, tol_mm: float | None = None, seed: int = 0
+) -> dict[str, Any]:
+    """Recognise planes / spheres / cylinders. tol_mm defaults to 0.1 % of the bbox diagonal."""
+    if len(faces) > MAX_TRIANGLES:
+        raise GeomError("GEOM_INVALID_PARAM", f"too many triangles (max {MAX_TRIANGLES})")
+    a, b, c3 = verts[faces[:, 0]], verts[faces[:, 1]], verts[faces[:, 2]]
+    cross = np.cross(b - a, c3 - a)
+    area = np.linalg.norm(cross, axis=1) / 2
+    diag = float(np.linalg.norm(verts.max(axis=0) - verts.min(axis=0)))
+    out = _segment(
+        (a + b + c3) / 3,
+        _unit(cross),
+        area,
+        diag,
+        _tolerance(diag, tol_mm),
+        seed,
+        lambda ok: verts[np.unique(faces[ok])],
+        "triangles",
+    )
+    for r in out["regions"]:
+        r["area_mm2"] = r["area_pct"] / 100 * float(area.sum())
+    return {"triangles": len(faces), "vertices": len(verts), **out}
+
+
+# ── point clouds (XYZ / PLY) ───────────────────────────────────────────────────────────────
+
+MAX_POINTS = 1_000_000
+ANALYSIS_POINTS = 200_000  # RANSAC works on a deterministic random subset above this
+NORMAL_NEIGHBOURS = 16
+_PLY_TYPES = {
+    "char": "i1", "int8": "i1", "uchar": "u1", "uint8": "u1", "short": "i2", "int16": "i2",
+    "ushort": "u2", "uint16": "u2", "int": "i4", "int32": "i4", "uint": "u4", "uint32": "u4",
+    "float": "f4", "float32": "f4", "double": "f8", "float64": "f8",
+}  # fmt: skip
+
+
+def _bad(what: str) -> GeomError:
+    return GeomError("STEP_INVALID_FILE", f"Not a valid {what} file")
+
+
+def read_xyz(data: bytes) -> np.ndarray:
+    """Points n x 3 from a text file: x y z per line (extra columns ignored; spaces, commas,
+    semicolons or tabs; '#' comments and non-numeric lines skipped)."""
+    rows: list[str] = []
+    for line in data.decode("utf-8", errors="replace").splitlines():
+        parts = line.split("#", 1)[0].replace(",", " ").replace(";", " ").split()
+        if len(parts) >= 3:
+            rows.append(" ".join(parts[:3]))
+            if len(rows) > MAX_POINTS:
+                raise GeomError("GEOM_INVALID_PARAM", f"more than {MAX_POINTS} points")
+    try:
+        pts = np.array([r.split() for r in rows], dtype=np.float64) if rows else None
+    except ValueError:  # a header or text line with 3+ words
+        good = []
+        for r in rows:
+            try:
+                good.append([float(x) for x in r.split()])
+            except ValueError:
+                continue
+        pts = np.array(good, dtype=np.float64) if good else None
+    if pts is None or len(pts) < 10 or not np.isfinite(pts).all():
+        raise _bad("XYZ")
+    return pts
+
+
+def read_ply(data: bytes) -> np.ndarray:
+    """Vertex positions of an ASCII or binary PLY (the vertex element must come first; faces and
+    other properties are ignored)."""
+    end = data.find(b"end_header")
+    if not data.startswith(b"ply") or end < 0 or end > 20_000:
+        raise _bad("PLY")
+    nl = data.find(b"\n", end)
+    head = data[:end].decode("ascii", errors="replace").splitlines()
+    body = data[nl + 1 :]
+    fmt, count = "", 0
+    props: list[tuple[str, str]] = []
+    for ln in head:
+        w = ln.split()
+        if not w:
+            continue
+        if w[0] == "format":
+            fmt = w[1]
+        elif w[0] == "element":
+            if w[1] == "vertex" and count == 0 and not props:
+                count = int(w[2])
+            elif count == 0:
+                raise _bad("PLY")  # another element before the vertices
+            else:
+                break
+        elif w[0] == "property" and count:
+            if w[1] == "list" or w[1] not in _PLY_TYPES:
+                raise _bad("PLY")
+            props.append((w[2], _PLY_TYPES[w[1]]))
+    names = [p[0] for p in props]
+    if count < 10 or not {"x", "y", "z"} <= set(names):
+        raise _bad("PLY")
+    if count > MAX_POINTS:
+        raise GeomError("GEOM_INVALID_PARAM", f"more than {MAX_POINTS} points")
+    if fmt == "ascii":
+        lines = body.decode("ascii", errors="replace").splitlines()[:count]
+        try:
+            arr = np.array([ln.split()[: len(props)] for ln in lines], dtype=np.float64)
+        except ValueError:
+            raise _bad("PLY") from None
+        cols = [names.index(k) for k in "xyz"]
+        pts = arr[:, cols]
+    elif fmt in ("binary_little_endian", "binary_big_endian"):
+        order = "<" if fmt == "binary_little_endian" else ">"
+        dt = np.dtype([(nm, order + t) for nm, t in props])
+        if len(body) < dt.itemsize * count:
+            raise _bad("PLY")
+        rec = np.frombuffer(body, dtype=dt, count=count)
+        pts = np.column_stack([rec[k].astype(np.float64) for k in "xyz"])
+    else:
+        raise _bad("PLY")
+    if not np.isfinite(pts).all():
+        raise _bad("PLY")
+    return pts
+
+
+def read_points(data: bytes, fmt: str) -> np.ndarray:
+    """fmt: 'XYZ' or 'PLY'."""
+    pts = read_ply(data) if fmt == "PLY" else read_xyz(data)
+    if len(pts) > MAX_POINTS:
+        raise GeomError("GEOM_INVALID_PARAM", f"more than {MAX_POINTS} points")
+    return pts
+
+
+def estimate_normals(pts: np.ndarray, k: int = NORMAL_NEIGHBOURS) -> np.ndarray:
+    """Unit normal of each point = the weakest axis of its k nearest neighbours (sign arbitrary)."""
+    k = min(k, len(pts))
+    _, idx = cKDTree(pts).query(pts, k=k)
+    nb = pts[idx] - pts[idx].mean(axis=1, keepdims=True)
+    cov = np.einsum("nki,nkj->nij", nb, nb)
+    _, vec = np.linalg.eigh(cov)
+    return np.asarray(vec[:, :, 0])
+
+
+def analyze_points(pts: np.ndarray, tol_mm: float | None = None, seed: int = 0) -> dict[str, Any]:
+    """Same recognition on a point cloud; normals are estimated from the neighbourhood."""
+    total = len(pts)
+    if total > ANALYSIS_POINTS:
+        pts = pts[np.random.default_rng(seed).choice(total, ANALYSIS_POINTS, replace=False)]
+    diag = float(np.linalg.norm(pts.max(axis=0) - pts.min(axis=0)))
+    out = _segment(
+        pts,
+        estimate_normals(pts),
+        np.ones(len(pts)),
+        diag,
+        _tolerance(diag, tol_mm),
+        seed,
+        lambda ok: pts[ok],
+        "points",
+    )
+    return {"points": total, "analysed_points": len(pts), **out}
 
 
 def analyze_stl_job(data: bytes, tol_mm: float | None = None) -> dict[str, Any]:
     verts, faces = read_stl(data)
     return analyze(verts, faces, tol_mm)
+
+
+def analyze_points_job(data: bytes, fmt: str, tol_mm: float | None = None) -> dict[str, Any]:
+    return analyze_points(read_points(data, fmt), tol_mm)

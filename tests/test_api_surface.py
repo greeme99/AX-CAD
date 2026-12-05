@@ -464,3 +464,45 @@ def test_stl_is_fitted_to_a_sheet_body_then_thickened(client, world):
         headers=h,
     )
     assert bad.status_code == 422
+
+
+def _wave_cloud(fmt):
+    import numpy as np
+
+    rng = np.random.default_rng(0)
+    xy = rng.uniform(0, 60, (5000, 2))
+    z = 4 * np.sin(xy[:, 0] / 12) * np.cos(xy[:, 1] / 15)
+    rows = ["{:.5f} {:.5f} {:.5f}".format(*p) for p in np.column_stack([xy, z])]
+    if fmt == "xyz":
+        return "\n".join(rows).encode()
+    head = (
+        f"ply\nformat ascii 1.0\nelement vertex {len(rows)}\n"
+        "property float x\nproperty float y\nproperty float z\nend_header\n"
+    )
+    return (head + "\n".join(rows)).encode()
+
+
+@pytest.mark.parametrize("ext", ["xyz", "ply"])
+def test_point_cloud_is_analysed_and_fitted_to_a_sheet(client, world, ext):
+    """S9: XYZ / PLY point clouds go through the same upload routes as an STL."""
+    h = world.h["designer"]
+    r = client.post(
+        f"/api/documents/{world.doc}/mesh-fits?nu=10&nv=10",
+        files={"file": (f"scan.{ext}", _wave_cloud(ext))},
+        headers=h,
+    )
+    assert r.status_code == 200, r.text
+    f = r.json()["data"]
+    assert f["params"]["format"] == ext.upper() and f["metrics"]["kind"] == "sheet"
+    assert f["metrics"]["fit"]["max_mm"] < 0.3
+    a = client.post(
+        "/api/reverse/stl-analysis", files={"file": (f"scan.{ext}", _wave_cloud(ext))}, headers=h
+    )
+    assert a.status_code == 200, a.text
+    assert a.json()["data"]["points"] == 5000
+    bad = client.post(
+        f"/api/documents/{world.doc}/mesh-fits",
+        files={"file": (f"bad.{ext}", b"not a point cloud")},
+        headers=h,
+    )
+    assert bad.status_code == 422

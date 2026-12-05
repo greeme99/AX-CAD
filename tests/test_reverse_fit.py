@@ -93,3 +93,36 @@ def test_bad_net_and_tiny_mesh_are_refused():
         fit_mesh_job(stl, 3, 8)
     with pytest.raises(GeomError, match="too few"):
         fit_mesh_job(stl, 20, 20)
+
+
+def _cloud(f, n=4000, size=60.0, seed=0):
+    rng = np.random.default_rng(seed)
+    xy = rng.uniform(0, size, (n, 2))
+    return np.column_stack([xy, f(xy[:, 0], xy[:, 1])])
+
+
+def _xyz_bytes(pts) -> bytes:
+    return "\n".join(" ".join(f"{c:.5f}" for c in p) for p in pts).encode()
+
+
+def test_point_cloud_fits_like_a_mesh():
+    _, m = fit_mesh_job(_xyz_bytes(_cloud(_wave)), 10, 10, fmt="XYZ")
+    assert m["kind"] == "sheet"
+    assert m["fit"]["max_mm"] < 0.2
+
+
+def test_point_cloud_fit_accepts_ply_and_noise():
+    rng = np.random.default_rng(2)
+    pts = _cloud(_wave)
+    pts[:, 2] += rng.normal(0, 0.03, len(pts))
+    head = f"ply\nformat ascii 1.0\nelement vertex {len(pts)}\nproperty float x\nproperty float y\nproperty float z\nend_header\n"
+    _, m = fit_mesh_job((head + _xyz_bytes(pts).decode()).encode(), 10, 10, fmt="PLY")
+    assert 0.01 < m["fit"]["rms_mm"] < 0.06  # the noise, not the shape
+
+
+def test_closed_point_cloud_is_refused():
+    rng = np.random.default_rng(0)
+    v = rng.normal(size=(4000, 3))
+    sphere = 10 * v / np.linalg.norm(v, axis=1, keepdims=True)
+    with pytest.raises(GeomError, match="folds"):
+        fit_mesh_job(_xyz_bytes(sphere), 6, 6, fmt="XYZ")

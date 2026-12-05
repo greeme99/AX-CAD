@@ -24,13 +24,14 @@ from scipy.interpolate import BSpline
 from scipy.sparse.linalg import spsolve
 
 from core.geometry.errors import GeomError
-from core.geometry.reverse import read_stl
+from core.geometry.reverse import read_points, read_stl
 from core.geometry.surface_edit import _check, _edit_job, _fix
 
 DEGREE = 3
 MIN_NET = 4
 MAX_NET = 60
 FOLD_AREA_FRAC = 0.005  # area facing the other way before the mesh counts as folded
+CLOUD_RMS_FRAC = 0.02  # a point cloud whose fit misses by more than this of its size folds
 
 
 def _knots(n: int) -> np.ndarray:
@@ -59,7 +60,15 @@ def _second_diff(n: int) -> sp.csr_matrix:
     return sp.diags([1.0, -2.0, 1.0], [0, 1, 2], shape=(n - 2, n), format="csr")
 
 
-def _flatten(verts: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _folds() -> GeomError:
+    return GeomError(
+        "GEOM_INVALID_PARAM",
+        "the data folds over its best-fit plane (closed or overhanging): "
+        "cut it to one open surface first",
+    )
+
+
+def _flatten(verts: np.ndarray, faces: np.ndarray | None) -> tuple[np.ndarray, np.ndarray]:
     """(u, v) in [0, 1]^2 of every vertex over the best-fit plane; refuses folded meshes."""
     ctr = verts.mean(axis=0)
     _, _, vt = np.linalg.svd(verts - ctr, full_matrices=False)
@@ -68,22 +77,23 @@ def _flatten(verts: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarr
     span = hi - lo
     if not (span > 1e-9).all():
         raise GeomError("GEOM_INVALID_PARAM", "the mesh is degenerate (no extent in a plane)")
-    a, b, c = xy[faces[:, 0]], xy[faces[:, 1]], xy[faces[:, 2]]
-    sa = ((b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0]) / 2
-    total = np.abs(sa).sum()
-    wrong = min(sa[sa > 0].sum(), -sa[sa < 0].sum())
-    if total <= 0 or wrong > FOLD_AREA_FRAC * total:
-        raise GeomError(
-            "GEOM_INVALID_PARAM",
-            "the mesh folds over its best-fit plane (closed or overhanging): "
-            "cut it to one open surface first",
-        )
+    if faces is not None:  # a point cloud has no triangles: checked on the fit residual instead
+        a, b, c = xy[faces[:, 0]], xy[faces[:, 1]], xy[faces[:, 2]]
+        sa = ((b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0]) / 2
+        total = np.abs(sa).sum()
+        wrong = min(sa[sa > 0].sum(), -sa[sa < 0].sum())
+        if total <= 0 or wrong > FOLD_AREA_FRAC * total:
+            raise _folds()
     uv = (xy - lo) / span
     return uv[:, 0], uv[:, 1]
 
 
 def fit_mesh(
-    verts: np.ndarray, faces: np.ndarray, nu: int = 8, nv: int = 8, smoothing: float = 1e-3
+    verts: np.ndarray,
+    faces: np.ndarray | None,
+    nu: int = 8,
+    nv: int = 8,
+    smoothing: float = 1e-3,
 ) -> tuple[Geom_BSplineSurface, dict[str, Any]]:
     """Bicubic B-spline surface with an nu x nv control net + its deviation statistics (mm)."""
     if not (MIN_NET <= nu <= MAX_NET and MIN_NET <= nv <= MAX_NET):
@@ -107,6 +117,9 @@ def fit_mesh(
     if not np.isfinite(pts).all():
         raise GeomError("GEOM_BOOLEAN_FAILED", "the fit did not converge")
     res = np.linalg.norm(a @ pts - verts, axis=1)
+    diag = float(np.linalg.norm(verts.max(axis=0) - verts.min(axis=0)))
+    if faces is None and float(np.sqrt(np.mean(res**2))) > CLOUD_RMS_FRAC * diag:
+        raise _folds()
     poles = Array2_gp_Pnt(1, nu, 1, nv)
     for i in range(nu):
         for j in range(nv):
@@ -124,7 +137,6 @@ def fit_mesh(
     uk, um = knot_arrays(nu)
     vk, vm = knot_arrays(nv)
     surf = Geom_BSplineSurface(poles, uk, vk, um, vm, DEGREE, DEGREE)
-    diag = float(np.linalg.norm(verts.max(axis=0) - verts.min(axis=0)))
     stats = {
         "vertices": len(verts),
         "net": [nu, nv],
@@ -136,9 +148,10 @@ def fit_mesh(
 
 
 def fit_mesh_job(
-    stl: bytes, nu: int = 8, nv: int = 8, smoothing: float = 1e-3
+    data: bytes, nu: int = 8, nv: int = 8, smoothing: float = 1e-3, fmt: str = "STL"
 ) -> tuple[bytes, dict[str, Any]]:
-    verts, faces = read_stl(stl)
+    """fmt: STL (mesh) or XYZ / PLY (point cloud, also the vertices of a PLY mesh)."""
+    verts, faces = read_stl(data) if fmt == "STL" else (read_points(data, fmt), None)
     surf, stats = fit_mesh(verts, faces, nu, nv, smoothing)
     maker = BRepBuilderAPI_MakeFace(surf, 1e-6)
     if not maker.IsDone():
