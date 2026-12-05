@@ -1,12 +1,13 @@
 # AX-CAD 세션 인계 (Hand-off)
 
-> **2026-11-22 기준(V5.7 — 조립 A1~A7 [95점], CAM C1~C10 [95점], CAE E1~E10 [95점] + UI/UX 1~3차 시각 회귀·키보드 접근성·런처 안정화 PR #120~#122 전건 `main` 머지 완료: `ANTIGRAVITY-PM` = Project Main·메인 구현·GitHub/PR/CI 총괄 / `CLAUDE-AUDITOR` = `docs/audit-requests/` 기반 독립 검수·보안감사·테스트 검증 전용)**.
-> - `origin/main` = `831d600` (**PR #83~#122 전건 5/5 GREEN 머지 완료**, 마이그레이션 `0001~0045`, 신규 외부 의존성 **0개**, 콘솔/페이지 오류 **0건**).
-> - 주요 완료 내역(2026-11-22 추가): **PR #120**(`AX-CAD_Start.bat` 구문 오류 수정·프록시 500 차단·Hydration Mismatch 해소·UI 1차 P0~P2 배선), **PR #121**(6단계 시각 회귀 체계·3D Hover/Bounding Box·레이어 Eye/Lock SVG·Snap 고대비), **PR #122**(ViewCube 키보드 포커스·렌더모드 `Escape` 닫기·`On+Focused` 고대비 토큰·잠긴 레이어 복원 안내).
-> - 기존 완료 내역: `COLLAB-02` 거버넌스 이관(#85), 결함 일괄 수정(#86~#89), **조립 A1~A7**(#90·#93·#96·#103), **CAM C1~C10**(#95·#101·#104), **CAE E1~E10**(#97·#102·#105), 비교가이드 V1.6, 스펙·리뷰·Playwright E2E 4종 전건 GREEN(#83·#84).
+> **2026-11-30 기준(V5.8 — PR #130 `main-23t1bb` 열림, 2D 파라메트릭 구속 Phase 1 + 동적 블록 Phase 2 완료, CI 재검증 중)**.
+> - `origin/main` = `831d600` (**PR #83~#122 전건 5/5 GREEN 머지 완료**, 마이그레이션 `0001~0045`).
+> - 열린 PR: **#130**(`main-23t1bb`, 헤드 `3d06f83`): 2D 기하/치수 구속(Newton 솔버, DXF XRecord 영속, 27 tests) + 동적 블록 엔진(ParamType 8종, ActionType 8종, GripType 7종, ACAD_EVALUATION_GRAPH DXF 호환 이중 저장, 28 tests) — CI ruff format 수정 푸시, 재실행 대기.
+> - 주요 완료 내역(2026-11-30): Phase 1 `core/geometry/constraint2d.py`·`parameters.py`·`core/dxf/constraints.py`·API 5종, Phase 2 `core/dxf/dynamic_blocks.py`(~450줄)·`eval_graph.py`(~270줄)·API 4종·`BlockEditorDialog.tsx`. 총 55 tests 녹색.
+> - 이전 완료 내역(~2026-11-22): `COLLAB-02` 거버넌스 이관(#85), 결함 일괄 수정(#86~#89), **조립 A1~A7**(#90·#93·#96·#103), **CAM C1~C10**(#95·#101·#104), **CAE E1~E10**(#97·#102·#105), UI/UX 1~3차(#120~#122).
 > - GitHub CLI: `greeme99` 인증 활성(`repo`, `workflow`, `read:org`).
-> - 잔여 대기열: `docs/TASKS.md` (`TASK-016` 감사 보고서 수집 `AUD-20261120-001~016` 및 R3.1 릴리스 준비 + §4 사용자 PC/외부 입력 항목). 새 세션은 `docs/AGENT_CONTRACT.md` → `docs/RACI.md` → `docs/TASKS.md` → 이 문서 순서로 읽고 시작한다.
-> - 직전 V5.5(2026-11-20, PR #83~#97). 진척 근거는 `docs/7` 테스트 보고서, 기능별 구현 결정은 `docs/2` 각 FN의 "구현 결정" 항목에 있다.
+> - 잔여 대기열: `docs/TASKS.md` (`TASK-016` 감사 보고서 수집 + §4 사용자 PC/외부 입력 항목). 새 세션은 `docs/AGENT_CONTRACT.md` → `docs/RACI.md` → `docs/TASKS.md` → 이 문서 순서로 읽고 시작한다.
+> - `security-reviewer` 검토 필요: 신규 API 엔드포인트 4개(`routes_dynamic_blocks.py`) 및 DXF 파서 변경(`eval_graph.py` XRecord 읽기/쓰기).
 
 ## 0. 요약
 
@@ -89,6 +90,8 @@
 | #95 | **CAM C1~C4(`TASK-010`, `0039`)**: 공구 마스터(G1 `17_공구절삭조건`), 2.5D 윤곽·포켓·드릴, 3D 피처 인식, Fanuc/레이저 후처리기(주입 차단), 레이저 위상 정렬, `CAM_TOOLPATH` 견적 trace, `CamPanel.tsx` |
 | #96 | **조립 A1~A4 UI & STEP XDE(`TASK-015`)**: `AssemblyWorkbench.tsx`(12종 메이트·DOF·분해도 슬라이더·A4 질량/견적 패널) 및 다단 STEP AP242 XDE 라운드트립(`ASM-T10`) |
 | #97 | **CAE E1~E3(`TASK-011`, `scipy`+`0040`)**: Tet4 메셔(`MAX_NODES=100k`), 희소 선형 정적 FEA(`CAE-T01~T04`), `CaePanel.tsx` 색 지도·변위 과장, PDF 보고서 |
+| #98~#122 | UI/UX 1~3차 시각 회귀·키보드 접근성·런처 안정화 등 |
+| #130 | **2D 파라메트릭 구속 + 동적 블록 엔진**: Phase 1 — `core/geometry/constraint2d.py`(기하·치수 구속 10종, Newton 솔버), `core/geometry/parameters.py`(매개변수 엔진), `core/dxf/constraints.py`(DXF XRecord 영속), `backend/api/routes_constraints.py` API 5개, 27 tests. Phase 2 — `core/dxf/dynamic_blocks.py`(ParamType 8종, ActionType 8종, GripType 7종, 평가 그래프·기하 변환 엔진 ~450줄), `core/dxf/eval_graph.py`(ACAD_EVALUATION_GRAPH DXF 호환 + AX_DYNBLOCK XRecord 이중 저장), `backend/api/routes_dynamic_blocks.py`(validate/evaluate/grip-move/param-types), `frontend/src/components/cad/BlockEditorDialog.tsx`, 28 tests. 총 55 tests 녹색 |
 
 ## 1. 환경 기동 (클라우드 컨테이너)
 

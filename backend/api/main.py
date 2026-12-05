@@ -27,9 +27,11 @@ from backend.api import (
     routes_bom,
     routes_cae,
     routes_cam,
+    routes_constraint2d,
     routes_construction_sim,
     routes_copilot,
     routes_docs,
+    routes_dynamic_blocks,
     routes_lisp,
     routes_master,
     routes_model,
@@ -100,6 +102,8 @@ app.include_router(routes_blocks.router)
 app.include_router(routes_lisp.router)
 app.include_router(routes_underlay.router)
 app.include_router(routes_photo3d.router)
+app.include_router(routes_constraint2d.router)
+app.include_router(routes_dynamic_blocks.router)
 app.include_router(routes_construction_sim.router)
 PARSE_SLOTS = threading.Semaphore(2)  # each parse is a process holding up to 2 GB
 DWG_SLOTS = threading.Semaphore(1)  # a stuck converter (up to 120 s) must not block parsing
@@ -1234,6 +1238,10 @@ class UnderlayGeom(_Strict):
     contrast: Annotated[int, Field(ge=0, le=100)] = 50
     fade: Annotated[int, Field(ge=0, le=80)] = 0
     clip: UnderlayClip | None = None
+    hidden_layers: Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=255, pattern=r"^[^\x00-\x1f\x7f]+$")]],
+        Field(max_length=500),
+    ] = []
 
 
 class UnderlayOp(_Strict):

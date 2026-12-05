@@ -94,6 +94,50 @@ def test_scanned_pdf_has_no_vectors(tmp_path):
     assert png_size(pdf.render(str(p), 0, 300, []))[0] == 300  # still shown
 
 
+def test_pdf_layers(vpdf):
+    layers = pdf.pdf_layers(vpdf, 0)
+    names = [l["name"] for l in layers]
+    assert "Walls" in names
+    assert "Doors" in names
+    assert all(l["on"] is True for l in layers)
+
+
+def test_hidden_layers_xdata_roundtrip():
+    import ezdxf
+
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    definition = doc.add_underlay_def("underlay/abc/test.pdf", fmt="pdf", name="1")
+    entity = msp.add_underlay(definition, insert=(0, 0))
+    from core.dxf import underlay as ul
+
+    data = ul.read(entity, 1.0)
+    assert data["hidden_layers"] == []
+
+    g = {
+        "format": "pdf",
+        "sha256": "abc",
+        "name": "test.pdf",
+        "page": 0,
+        "insert": [0, 0],
+        "scale": 1.0,
+        "rotation": 0,
+        "flags": {"on": True, "monochrome": False, "adjust": False, "inside": True},
+        "contrast": 50,
+        "fade": 0,
+        "clip": None,
+        "hidden_layers": ["Walls", "Doors"],
+    }
+    ul.apply(entity, doc, g, 1.0)
+    data2 = ul.read(entity, 1.0)
+    assert data2["hidden_layers"] == ["Walls", "Doors"]
+
+    g["hidden_layers"] = []
+    ul.apply(entity, doc, g, 1.0)
+    data3 = ul.read(entity, 1.0)
+    assert data3["hidden_layers"] == []
+
+
 def test_broken_and_encrypted_pdf(tmp_path):
     p = tmp_path / "b.pdf"
     p.write_bytes(b"%PDF-1.5\nthis is not a pdf")

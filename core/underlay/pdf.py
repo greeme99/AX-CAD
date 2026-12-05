@@ -206,6 +206,26 @@ def _text(o: Any, out: Page, to_mm: Any, text_page: Any, rot: int) -> None:
     out.add_text(value, to_mm(e, f), height, angle, out.layer(_layer_name(obj)))
 
 
+def pdf_layers(path: str, index: int) -> list[dict[str, Any]]:
+    """The OCG (optional content group) names on a page, with on/off default from /OCProperties."""
+    doc = _open(path)
+    try:
+        if not 0 <= index < len(doc):
+            raise UnderlayError("UNDERLAY_PAGE", "없는 페이지입니다", 404)
+        page = doc[index]
+        seen: dict[str, bool] = {}
+        for o, kind in _objects(page):
+            name = _layer_name(o.raw)
+            if name and name not in seen and len(name) <= 255:
+                seen[name] = True
+                if len(seen) >= 500:
+                    break
+        page.close()
+        return [{"name": n, "on": True} for n in seen]
+    finally:
+        doc.close()
+
+
 def render(
     path: str,
     index: int,

@@ -50,6 +50,11 @@ from core.quote_engine.cost import (
 from core.quote_engine.metrics2d import Rules, metrics_job, rules_from_mapping
 from core.quote_engine.qto import layers_from_mapping, qto_job
 from core.quote_engine.report import render_pdf, render_scenarios_xlsx, render_xlsx
+from core.quote_engine.similarity import (
+    extract_vector_2d,
+    extract_vector_3d,
+    find_similar,
+)
 from core.quote_engine.validate import validate_quote
 
 router = APIRouter()
@@ -1306,3 +1311,75 @@ def quote_report(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+# --- Similar quote search (plan §8 backlog: 유사 견적 검색) ---
+
+MAX_SIMILAR_CANDIDATES = 200
+MAX_SIMILAR_RESULTS = 20
+
+
+@router.get("/api/quotes/{quote_id}/similar")
+def similar_quotes(
+    quote_id: int,
+    user: CurrentUser,
+    db: Db,
+    limit: int = Query(default=10, ge=1, le=MAX_SIMILAR_RESULTS),
+    min_score: float = Query(default=0.3, ge=0.0, le=1.0),
+) -> Any:
+    need(user, "ESTIMATOR", "REVIEWER")
+    h = _visible_quote(db, user, quote_id)
+    metrics = h.metrics or {}
+    header_dict = {
+        "material_cost": float(h.material_cost),
+        "labor_cost": float(h.labor_cost),
+        "overhead_cost": float(h.overhead_cost),
+        "outsource_cost": float(h.outsource_cost),
+        "material_code": (h.inputs or {}).get("material_code", ""),
+    }
+    if h.source_kind == "DOCUMENT_3D":
+        target = extract_vector_3d(metrics, header_dict)
+    else:
+        target = extract_vector_2d(metrics, header_dict)
+
+    # Candidates: other quotes in the same project, same source_kind, excluding self
+    rows = db.execute(
+        select(
+            QuoteHeader.quote_id,
+            QuoteHeader.quote_no,
+            QuoteHeader.source_kind,
+            QuoteHeader.metrics,
+            QuoteHeader.material_cost,
+            QuoteHeader.labor_cost,
+            QuoteHeader.overhead_cost,
+            QuoteHeader.outsource_cost,
+            QuoteHeader.total_amount,
+            QuoteHeader.inputs,
+        )
+        .where(
+            QuoteHeader.project_id == h.project_id,
+            QuoteHeader.quote_id != h.quote_id,
+            QuoteHeader.status != "DELETED",
+        )
+        .order_by(QuoteHeader.created_at.desc())
+        .limit(MAX_SIMILAR_CANDIDATES)
+    ).all()
+
+    candidates = [
+        {
+            "quote_id": r.quote_id,
+            "quote_no": r.quote_no,
+            "source_kind": r.source_kind,
+            "metrics": r.metrics or {},
+            "material_cost": float(r.material_cost),
+            "labor_cost": float(r.labor_cost),
+            "overhead_cost": float(r.overhead_cost),
+            "outsource_cost": float(r.outsource_cost),
+            "total_amount": float(r.total_amount),
+            "material_code": (r.inputs or {}).get("material_code", ""),
+        }
+        for r in rows
+    ]
+
+    results = find_similar(target, candidates, limit=limit, min_score=min_score)
+    return body({"results": [r.to_dict() for r in results], "target_quote_id": quote_id})
