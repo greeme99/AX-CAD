@@ -713,6 +713,7 @@ export const SURF_LABEL = {
   SURF_THICKEN: "두께 주기 (곡면 → 솔리드)",
   SURF_REPLACE: "면 교체",
   SURF_DELETE_FACE: "면 삭제 (고른 면을 뺀 곡면)",
+  SURF_POLES: "제어점 편집 (NURBS 극점 이동·가중치)",
 } as const;
 export type SurfKind = keyof typeof SURF_LABEL;
 export const isSurf = (f: Feature) => f.feature_type.startsWith("SURF_");
@@ -737,8 +738,11 @@ export type SurfDraft = {
   normal: string;
   keepNegative: boolean;
   faceIndex: string;
+  moves: string; // poles: one move per line "i,j,dx,dy,dz" or "i,j,dx,dy,dz,w" (0-based net indices)
+  insertU: string; // poles: knots to insert along u / v, comma separated
+  insertV: string;
 };
-export const SURF_DEFAULT: SurfDraft = { kind: "SURF_EXTRUDE", sketch: "", sketch2: "", ids: [], target: "", tool: "", cutter: "plane", fillFrom: "points", continuity: "G1", refs: [], distance: "10", down: false, axis: { px: "0", py: "0", dx: "0", dy: "1", angle: "360" }, ruled: false, solid: false, edges: "", origin: "0,0,0", normal: "0,0,1", keepNegative: false, faceIndex: "0" };
+export const SURF_DEFAULT: SurfDraft = { kind: "SURF_EXTRUDE", sketch: "", sketch2: "", ids: [], target: "", tool: "", cutter: "plane", fillFrom: "points", continuity: "G1", refs: [], distance: "10", down: false, axis: { px: "0", py: "0", dx: "0", dy: "1", angle: "360" }, ruled: false, solid: false, edges: "", origin: "0,0,0", normal: "0,0,1", keepNegative: false, faceIndex: "0", moves: "", insertU: "", insertV: "" };
 
 const vec3 = (text: string): V3 | null => {
   const xs = text.split(",").map((x) => x.trim());
@@ -770,6 +774,24 @@ export function surfParams(d: SurfDraft): Record<string, unknown> | string {
     case "SURF_DELETE_FACE":
       if (!target) return needBody;
       return d.refs.length ? { target_feature_id: target, face_refs: d.refs } : "3D에서 지울 면을 고르세요.";
+    case "SURF_POLES": {
+      if (!target) return needBody;
+      if (d.refs.length !== 1) return "3D에서 제어점을 고칠 면을 하나만 고르세요.";
+      const moves: Record<string, unknown>[] = [];
+      for (const [n, line] of d.moves.split("\n").filter((l) => l.trim()).entries()) {
+        const xs = line.split(",").map((x) => x.trim());
+        const [i, j] = [Number(xs[0]), Number(xs[1])];
+        const rest = xs.slice(2).map(Number);
+        const ok = (xs.length === 5 || xs.length === 6) && Number.isInteger(i) && Number.isInteger(j) && i >= 0 && j >= 0 && rest.every(Number.isFinite);
+        if (!ok) return `이동 ${n + 1}: "i,j,dx,dy,dz" 또는 "i,j,dx,dy,dz,가중치" 형식으로 입력하세요.`;
+        moves.push({ i, j, d: rest.slice(0, 3), ...(xs.length === 6 ? { w: rest[3] } : {}) });
+      }
+      const knots = (text: string) => text.split(",").map((x) => x.trim()).filter((x) => x !== "").map(Number);
+      const [iu, iv] = [knots(d.insertU), knots(d.insertV)];
+      if ([...iu, ...iv].some((x) => !Number.isFinite(x))) return "매듭은 쉼표로 구분한 숫자입니다.";
+      if (!moves.length && !iu.length && !iv.length) return "이동하거나 매듭을 넣을 값을 입력하세요.";
+      return { target_feature_id: target, face_refs: d.refs, moves, insert_u: iu, insert_v: iv };
+    }
     case "SURF_BOUNDARY":
     case "SURF_FILL": {
       if (d.kind === "SURF_FILL" && d.fillFrom === "body") {

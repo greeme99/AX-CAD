@@ -30,6 +30,7 @@ from core.geometry.features import MAX_DISTANCE_MM, boolean_job, revolve_job
 from core.geometry.measure3d import MAX_PICKS, measure_job
 from core.geometry.mesh import mesh_job
 from core.geometry.pad import MAX_TAPER_DEG, pad_job, pocket_job, primitive_job
+from core.geometry.reverse import analyze_stl_job
 from core.geometry.sheetmetal import sheet_job
 from core.geometry.surface import (
     surface_boundary_job,
@@ -55,6 +56,7 @@ from core.geometry.surface_edit import (
     surface_replace_job,
     surface_thicken_job,
 )
+from core.geometry.surface_poles import edit_poles_job, face_poles_job
 from core.geometry.sweep import MAX_SECTIONS, loft_job, sweep_job
 from core.geometry.worker import run_kernel
 
@@ -732,6 +734,27 @@ class SurfDeleteFaceParams(_OnBody):
     face_refs: FaceRefs
 
 
+class PoleMove(_Strict):
+    """Move one pole of the (refined) net: row i along u, column j along v, 0-based."""
+
+    i: Annotated[int, Field(ge=0, le=999)]
+    j: Annotated[int, Field(ge=0, le=999)]
+    d: Vec3 | None = None
+    w: Annotated[float, Field(allow_inf_nan=False, gt=0, le=1000)] | None = None
+
+
+Knots = Annotated[list[Annotated[float, Field(allow_inf_nan=False)]], Field(max_length=200)]
+
+
+class SurfPolesParams(_OnBody):
+    """S9: edit the control points of one face: refine the net by knot insertion, then move poles."""
+
+    face_refs: Annotated[list[FaceRef], Field(min_length=1, max_length=1)]
+    moves: Annotated[list[PoleMove], Field(max_length=5000)] = []
+    insert_u: Knots = []
+    insert_v: Knots = []
+
+
 class ImportParams(_Strict):
     # created only by POST /imports, never from client JSON: file_key points at a stored upload
     file_key: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -779,6 +802,7 @@ Params = (
     | SurfThickenParams
     | SurfReplaceParams
     | SurfDeleteFaceParams
+    | SurfPolesParams
 )
 DRESSUP: dict[str, type[Params]] = {
     "FILLET": FilletParams,
@@ -822,6 +846,7 @@ PARAMS: dict[str, type[Params]] = {
     "SURF_THICKEN": SurfThickenParams,
     "SURF_REPLACE": SurfReplaceParams,
     "SURF_DELETE_FACE": SurfDeleteFaceParams,
+    "SURF_POLES": SurfPolesParams,
     **DRESSUP,
 }
 # feature types that consume earlier features (a sketch-based EXTRUDE/REVOLVE consumes its sketch)
@@ -830,7 +855,7 @@ WITH_INPUTS = (
     "SHEET_CUT", "SHEET_CONVERT", "SHEET_UNFOLD", "SHEET_REFOLD", "SHEET_CONVERT_SHARP", "SHEET_FORM",
     "SURF_LOFT", "SURF_SWEEP", "SURF_EXTRUDE", "SURF_REVOLVE", "SURF_OFFSET",
     "SURF_EXTEND", "SURF_TRIM", "SURF_SPLIT", "SURF_KNIT", "SURF_THICKEN", "SURF_REPLACE",
-    "SURF_FILL", "SURF_DELETE_FACE",
+    "SURF_FILL", "SURF_DELETE_FACE", "SURF_POLES",
     *DRESSUP,
 )  # fmt: skip
 SHEET_TYPES = (
@@ -840,6 +865,7 @@ SHEET_TYPES = (
 SHEET_ROOTS = ("SHEET_BASE", "SHEET_CONVERT", "SHEET_CONVERT_SHARP")
 MAX_CHAIN_DEPTH = 64
 MAX_IMPORT_BYTES = 100 * 1024**2  # FN-12
+MAX_STL_BYTES = 50 * 1024**2  # 500 000 binary triangles
 EXCHANGE_TIMEOUT_S = 120
 Fmt = Literal["STEP", "IGES"]
 EXTENSIONS: dict[str, Fmt] = {".step": "STEP", ".stp": "STEP", ".iges": "IGES", ".igs": "IGES"}
@@ -895,6 +921,7 @@ class FeatureCreate(_Strict):
         "SURF_THICKEN",
         "SURF_REPLACE",
         "SURF_DELETE_FACE",
+        "SURF_POLES",
     ]
     params: dict[str, Any]
     # P2-5 rollback bar: insert right after this seq instead of at the end
@@ -1097,11 +1124,12 @@ SURF_PARAMS = (
     SurfThickenParams,
     SurfReplaceParams,
     SurfDeleteFaceParams,
+    SurfPolesParams,
 )
 SURF_TYPES = (
     "SURF_LOFT", "SURF_SWEEP", "SURF_EXTRUDE", "SURF_REVOLVE",
     "SURF_BOUNDARY", "SURF_FILL", "SURF_OFFSET",
-    "SURF_EXTEND", "SURF_TRIM", "SURF_SPLIT", "SURF_KNIT", "SURF_THICKEN", "SURF_REPLACE", "SURF_DELETE_FACE",
+    "SURF_EXTEND", "SURF_TRIM", "SURF_SPLIT", "SURF_KNIT", "SURF_THICKEN", "SURF_REPLACE", "SURF_DELETE_FACE", "SURF_POLES",
 )  # fmt: skip
 
 
@@ -1148,6 +1176,18 @@ def _build_surf(
         if isinstance(p, SurfDeleteFaceParams):
             return run_kernel(delete_faces_job, body, refs["face_refs"])  # type: ignore[no-any-return]
         return run_kernel(fill_hole_job, body, refs["edge_refs"], p.continuity)  # type: ignore[no-any-return]
+    if isinstance(p, SurfPolesParams):
+        target = db.get(Feature, p.target_feature_id)
+        if target is None or target.document_id != doc.document_id:
+            raise GeomError("GEOM_INVALID_PARAM", "Input feature not found in this document")
+        return run_kernel(  # type: ignore[no-any-return]
+            edit_poles_job,
+            _feature_brep(db, target, mem, depth),
+            p.model_dump()["face_refs"],
+            [m.model_dump(exclude_none=True) for m in p.moves],
+            p.insert_u,
+            p.insert_v,
+        )
     if isinstance(p, SurfFillParams):
         return run_kernel(surface_fill_job, p.edge_point_sets, p.continuity, p.interior_points)  # type: ignore[no-any-return]
     if isinstance(p, SurfOffsetParams):
@@ -2100,6 +2140,7 @@ class ContinuityCheckRequest(_Strict):
     g0_tol: Annotated[float, Field(allow_inf_nan=False, gt=0, le=1.0)] = 1e-3
     g1_tol_deg: Annotated[float, Field(allow_inf_nan=False, gt=0, le=90)] = 1.0
     g2_tol_pct: Annotated[float, Field(allow_inf_nan=False, gt=0, le=100)] = 5.0
+    g3_tol_pct: Annotated[float, Field(allow_inf_nan=False, gt=0, le=100)] = 10.0
 
 
 class DraftAnalysisRequest(_Strict):
@@ -2135,9 +2176,49 @@ def continuity_check_endpoint(
     brep = _feature_brep(db, f, {})
     return body(
         run_kernel(
-            continuity_check_job, brep, req.n_samples, req.g0_tol, req.g1_tol_deg, req.g2_tol_pct
+            continuity_check_job,
+            brep,
+            req.n_samples,
+            req.g0_tol,
+            req.g1_tol_deg,
+            req.g2_tol_pct,
+            req.g3_tol_pct,
         )
     )
+
+
+class SurfacePolesRequest(_Strict):
+    face_refs: Annotated[list[FaceRef], Field(min_length=1, max_length=1)]
+
+
+@router.post("/api/features/{feature_id}/surface-poles")
+def surface_poles_endpoint(
+    feature_id: int, req: SurfacePolesRequest, user: CurrentUser, db: Db
+) -> Any:
+    """The pole grid of one face of a built feature (read only), to pick poles to edit."""
+    f, _ = _feature(db, user, feature_id)
+    if f.brep_key is None:
+        raise ApiError(409, "FEATURE_NOT_BUILT", "Feature has no geometry")
+    brep = _feature_brep(db, f, {})
+    return body(run_kernel(face_poles_job, brep, req.model_dump()["face_refs"]))
+
+
+@router.post("/api/reverse/stl-analysis")
+# sync def: the analysis blocks; FastAPI runs it in the threadpool
+def stl_analysis_endpoint(
+    user: CurrentUser,
+    file: UploadFile = File(...),  # noqa: B008
+    tol_mm: Annotated[float | None, Query(gt=0, le=1000)] = None,
+) -> Any:
+    """S9 reverse engineering: recognise planes/spheres/cylinders in an uploaded STL (read only,
+    nothing is stored)."""
+    need(user, "DESIGNER")
+    if Path(file.filename or "").suffix.lower() != ".stl":
+        raise GeomError("STEP_INVALID_FILE", "Only .stl files are accepted")
+    data = file.file.read(MAX_STL_BYTES + 1)
+    if len(data) > MAX_STL_BYTES:
+        raise ApiError(413, "FILE_TOO_LARGE", "File exceeds 50 MB")
+    return body(run_kernel(analyze_stl_job, data, tol_mm, timeout_s=EXCHANGE_TIMEOUT_S))
 
 
 @router.post("/api/features/{feature_id}/draft-analysis")

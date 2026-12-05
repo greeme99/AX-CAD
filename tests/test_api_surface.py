@@ -335,3 +335,76 @@ def test_delete_a_face_then_fill_the_hole_from_its_edges(client, world):
         client, world, "SURF_FILL", {"target_feature_id": closed["feature_id"], "edge_refs": rim}
     )
     assert r.status_code == 422, r.text
+
+
+def test_poles_of_a_sheet_are_read_then_pulled(client, world):
+    """S9: read the pole grid of a flat sheet, refine it, and pull the middle pole up."""
+    h = world.h["designer"]
+    sheet = flat(client, world, size=40.0)
+    fid = sheet["feature_id"]
+    mesh = client.get(f"/api/features/{fid}/mesh", headers=h).json()["data"]
+    (face,) = [f["sig"] for f in mesh["faces"]]
+
+    r = client.post(f"/api/features/{fid}/surface-poles", json={"face_refs": [face]}, headers=h)
+    assert r.status_code == 200, r.text
+    grid = r.json()["data"]
+    assert (grid["nu"], grid["nv"]) == (2, 2)
+    (u0, _), (u1, _) = grid["u_knots"]
+    (v0, _), (v1, _) = grid["v_knots"]
+
+    pulled = make(
+        client,
+        world,
+        "SURF_POLES",
+        {
+            "target_feature_id": fid,
+            "face_refs": [face],
+            "insert_u": [(u0 + u1) / 2],
+            "insert_v": [(v0 + v1) / 2],
+            "moves": [{"i": 1, "j": 1, "d": [0, 0, 8]}],
+        },
+    )
+    assert pulled["metrics"]["kind"] == "sheet" and pulled["metrics"]["faces"] == 1
+    assert pulled["metrics"]["surface_area_mm2"] > 40 * 40 + 1  # bulged, no longer flat
+
+    # a pole outside the net, or two faces, are refused and the feature fails with a reason
+    bad = post(
+        client,
+        world,
+        "SURF_POLES",
+        {
+            "target_feature_id": fid,
+            "face_refs": [face],
+            "moves": [{"i": 9, "j": 0, "d": [0, 0, 1]}],
+        },
+    )
+    assert bad.status_code in (200, 422)
+    if bad.status_code == 200:
+        assert bad.json()["data"]["status"] != "OK"
+    two = post(
+        client,
+        world,
+        "SURF_POLES",
+        {"target_feature_id": fid, "face_refs": [face, face], "moves": [{"i": 0, "j": 0}]},
+    )
+    assert two.status_code == 422
+
+
+def test_stl_analysis_finds_a_plane(client, world):
+    """S9: an uploaded STL is analysed read-only; non-STL files are refused."""
+    import struct
+
+    tris = []
+    for i in range(6):
+        for j in range(6):
+            a, b, c, d = (i, j, 0), (i + 1, j, 0), (i + 1, j + 1, 0), (i, j + 1, 0)
+            tris += [(a, b, c), (a, c, d)]
+    raw = bytearray(80) + struct.pack("<I", len(tris))
+    for t in tris:
+        raw += struct.pack("<12fH", 0, 0, 0, *[x for v in t for x in v], 0)
+    h = world.h["designer"]
+    r = client.post("/api/reverse/stl-analysis", files={"file": ("p.stl", bytes(raw))}, headers=h)
+    assert r.status_code == 200, r.text
+    assert [g["kind"] for g in r.json()["data"]["regions"]] == ["PLANE"]
+    bad = client.post("/api/reverse/stl-analysis", files={"file": ("p.txt", b"x")}, headers=h)
+    assert bad.status_code == 422
