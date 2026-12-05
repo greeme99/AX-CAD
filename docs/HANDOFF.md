@@ -8,6 +8,15 @@
 > - 잔여 대기열: `docs/TASKS.md` (`TASK-016` 감사 보고서 수집 `AUD-20261120-001~016` 및 R3.1 릴리스 준비 + §4 사용자 PC/외부 입력 항목). 새 세션은 `docs/AGENT_CONTRACT.md` → `docs/RACI.md` → `docs/TASKS.md` → 이 문서 순서로 읽고 시작한다.
 > - 직전 V5.5(2026-11-20, PR #83~#97). 진척 근거는 `docs/7` 테스트 보고서, 기능별 구현 결정은 `docs/2` 각 FN의 "구현 결정" 항목에 있다.
 
+## S9 곡면·역설계 인계 (2026-12-05, `CLAUDE-PARTNER`, 브랜치 `claude/vibrant-maxwell-0sa0th`, draft PR #132)
+
+- **결정**: 곡면 NX 수준 보완 = ①제어점 편집+G3 ②STL 역설계 ③B-spline 시트 몸체 ④점군 XYZ/PLY(진행). 입력 형식 우선순위 STL → 점군 → OBJ. 마이그레이션 0046(`SURF_POLES`)·0047(`SURF_FIT_MESH`)은 사용자 승인 후 포함(공유 민감 경로, `main` 머지는 HUMAN).
+- **변경**: `core/geometry/surface_poles.py`(극점 편집), `surface_analysis.py`(G3), `reverse.py`(STL 읽기·평면/구/원기둥 RANSAC·편차), `reverse_fit.py`(PCA 평면 매개변수화 + 정규화 최소제곱 3차 B-spline 시트), `routes_model.py`(피처 `SURF_POLES`·`SURF_FIT_MESH`, `POST /api/features/{id}/surface-poles`, `/api/reverse/stl-analysis`, `/api/documents/{id}/mesh-fits`), 프론트 SurfaceDialog·가져오기(.stl), 테스트 `test_surface_poles/reverse/reverse_fit` + `test_api_surface`.
+- **검증(2026-12-05)**: ruff·mypy 통과, backend pytest 1082 통과/9 skip(신규 Postgres DB), frontend typecheck·vitest 459 통과(lint 기존 warning 1). 미검증: 원격 CI, 브라우저 UI 시각 확인, 실제 스캔 데이터.
+- **함정**: ① 테스트 DB 이름은 `_test`로 끝나야 하고, 같은 DB로 pytest를 두 번 돌리면 `TRUNCATE features`(cam_setups FK)가 실패 → 실행마다 새 DB. ② PreToolUse 훅이 `DROP DATABASE`·복합(heredoc+git) 명령을 막음 → Edit 도구·단순 명령으로 분리. ③ OCP 새 API: `OCP.collections.Array2_gp_Pnt` 등, `Bnd_Box.CornerMin/Max`, 캐스트 `TopoDS.Face`.
+- **한계(ponytail)**: 극점 편집은 잘리지 않은 면만·경계 극점은 이웃 면과 떨어지면 거부, G3는 `all_pass` 제외; 피팅은 높이장(열린 메시)만·경계 사각형 전체 덮음·PATCH 409(재업로드)·차수 3 고정.
+- **다음**: 점군 XYZ/PLY → (기본형 면 몸체화, OBJ, 편차 색상 맵 UI). 비교 아티팩트(곡면 행)는 구버전이라 갱신 필요.
+
 ## 0. 요약
 
 | 항목 | 상태 |

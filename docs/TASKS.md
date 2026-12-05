@@ -13,6 +13,8 @@
 |---:|---|---|---|---|---|---|---|
 | **P2** | **TASK-016** | `CLAUDE-AUDITOR` 독립 감사 실행(`AUD-20261120-001~016`) 및 R3.1 릴리스 노트(`installer/release-notes/3.0.0.txt`) 준비 | antigravity / claude-auditor | `docs/antigravity-r3-release` | `docs/audit-reports/**`, `installer/release-notes/**` | `in-progress` | PR #99(`3.0.0.txt`, `AUD-20261120-INDEX.md`) 머지 완료 · `CLAUDE-AUDITOR` 실행 대기 |
 
+| **P1** | **TASK-S9** | 곡면·역설계 NX 보완: 제어점 편집·G3 → STL 인식·B-spline 시트 피팅 → 점군 XYZ/PLY 입력 | claude-code(협업) | `claude/vibrant-maxwell-0sa0th` (draft PR #132) | `core/geometry/{surface_poles,reverse,reverse_fit}.py`, `backend/api/routes_model.py`, 마이그레이션 0046·0047(사람 승인 받음), `frontend/src/**` | `audit-pending` | 최종 `main` 머지는 HUMAN 승인. 남음: 점군(XYZ/PLY)·OBJ, 편차 색상 맵 UI, 기본형(원기둥·구·평면) 면 몸체화, 서브디비전·T-spline(후순위) |
+
 ---
 
 ## 2. 완료 이력 (Closed)
