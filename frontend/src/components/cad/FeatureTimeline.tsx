@@ -13,7 +13,7 @@ const ICON: Record<string, string> = {
   SURF_EXTRUDE: "≋", SURF_REVOLVE: "◎", SURF_LOFT: "◈", SURF_SWEEP: "∿",
   SURF_BOUNDARY: "◇", SURF_FILL: "❖", SURF_OFFSET: "⋕", SURF_EXTEND: "⇥",
   SURF_TRIM: "✁", SURF_SPLIT: "⧄", SURF_KNIT: "⋈", SURF_THICKEN: "▤",
-  SURF_REPLACE: "↺", SURF_DELETE_FACE: "✕", SURF_POLES: "⁘",
+  SURF_REPLACE: "↺", SURF_DELETE_FACE: "✕", SURF_POLES: "⁘", SURF_FIT_MESH: "▦",
 };
 
 type Props = {

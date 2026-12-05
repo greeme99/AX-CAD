@@ -31,6 +31,7 @@ from core.geometry.measure3d import MAX_PICKS, measure_job
 from core.geometry.mesh import mesh_job
 from core.geometry.pad import MAX_TAPER_DEG, pad_job, pocket_job, primitive_job
 from core.geometry.reverse import analyze_stl_job
+from core.geometry.reverse_fit import fit_mesh_job
 from core.geometry.sheetmetal import sheet_job
 from core.geometry.surface import (
     surface_boundary_job,
@@ -755,6 +756,16 @@ class SurfPolesParams(_OnBody):
     insert_v: Knots = []
 
 
+class SurfFitMeshParams(_Strict):
+    """S9: a B-spline sheet fitted to an uploaded STL (created only by POST /mesh-fits)."""
+
+    file_key: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+    filename: Annotated[str, Field(min_length=1, max_length=200)]
+    nu: Annotated[int, Field(ge=4, le=60)] = 8
+    nv: Annotated[int, Field(ge=4, le=60)] = 8
+    smoothing: Annotated[float, Field(ge=0, le=10)] = 1e-3
+
+
 class ImportParams(_Strict):
     # created only by POST /imports, never from client JSON: file_key points at a stored upload
     file_key: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -803,6 +814,7 @@ Params = (
     | SurfReplaceParams
     | SurfDeleteFaceParams
     | SurfPolesParams
+    | SurfFitMeshParams
 )
 DRESSUP: dict[str, type[Params]] = {
     "FILLET": FilletParams,
@@ -847,6 +859,7 @@ PARAMS: dict[str, type[Params]] = {
     "SURF_REPLACE": SurfReplaceParams,
     "SURF_DELETE_FACE": SurfDeleteFaceParams,
     "SURF_POLES": SurfPolesParams,
+    "SURF_FIT_MESH": SurfFitMeshParams,
     **DRESSUP,
 }
 # feature types that consume earlier features (a sketch-based EXTRUDE/REVOLVE consumes its sketch)
@@ -1004,7 +1017,7 @@ def _import_path(key: str, fmt: str) -> Path:
     return _var() / "imports" / f"{key}.{SUFFIX[fmt]}"
 
 
-def _lock_import(db: Db, p: "ImportParams") -> None:
+def _lock_import(db: Db, p: "ImportParams | SurfFitMeshParams") -> None:
     """Serialise write/build/commit and delete/count/unlink of one shared upload file, across
     documents (the document row lock does not cover two documents importing the same file)."""
     db.execute(select(func.pg_advisory_xact_lock(func.hashtext(p.file_key))))
@@ -1125,11 +1138,12 @@ SURF_PARAMS = (
     SurfReplaceParams,
     SurfDeleteFaceParams,
     SurfPolesParams,
+    SurfFitMeshParams,
 )
 SURF_TYPES = (
     "SURF_LOFT", "SURF_SWEEP", "SURF_EXTRUDE", "SURF_REVOLVE",
     "SURF_BOUNDARY", "SURF_FILL", "SURF_OFFSET",
-    "SURF_EXTEND", "SURF_TRIM", "SURF_SPLIT", "SURF_KNIT", "SURF_THICKEN", "SURF_REPLACE", "SURF_DELETE_FACE", "SURF_POLES",
+    "SURF_EXTEND", "SURF_TRIM", "SURF_SPLIT", "SURF_KNIT", "SURF_THICKEN", "SURF_REPLACE", "SURF_DELETE_FACE", "SURF_POLES", "SURF_FIT_MESH",
 )  # fmt: skip
 
 
@@ -1176,6 +1190,13 @@ def _build_surf(
         if isinstance(p, SurfDeleteFaceParams):
             return run_kernel(delete_faces_job, body, refs["face_refs"])  # type: ignore[no-any-return]
         return run_kernel(fill_hole_job, body, refs["edge_refs"], p.continuity)  # type: ignore[no-any-return]
+    if isinstance(p, SurfFitMeshParams):
+        path = _import_path(p.file_key, "STL")
+        if not path.is_file():
+            raise GeomError("STEP_READ_FAILED", "Uploaded mesh file is missing")
+        return run_kernel(  # type: ignore[no-any-return]
+            fit_mesh_job, path.read_bytes(), p.nu, p.nv, p.smoothing, timeout_s=EXCHANGE_TIMEOUT_S
+        )
     if isinstance(p, SurfPolesParams):
         target = db.get(Feature, p.target_feature_id)
         if target is None or target.document_id != doc.document_id:
@@ -1748,8 +1769,10 @@ def move_feature(feature_id: int, req: MoveRequest, user: CurrentUser, db: Db) -
 def update_feature(feature_id: int, req: FeatureUpdate, user: CurrentUser, db: Db) -> Any:
     f, doc = _feature(db, user, feature_id, lock=True)
     need(user, "DESIGNER")
-    if f.feature_type == "IMPORT":
-        raise ApiError(409, "FEATURE_NOT_EDITABLE", "Imported bodies have no parameters to edit")
+    if f.feature_type in ("IMPORT", "SURF_FIT_MESH"):
+        raise ApiError(
+            409, "FEATURE_NOT_EDITABLE", "Imported bodies have no parameters to edit (re-upload)"
+        )
     p = _solved(_params(f.feature_type, req.params))
     if _inputs(p):
         _check_inputs(db, doc, p, f.seq, f.feature_id)
@@ -1792,14 +1815,14 @@ def delete_feature(feature_id: int, user: CurrentUser, db: Db) -> Any:
         )
     key = f.brep_key
     src = _params(f.feature_type, f.params)
-    if isinstance(src, ImportParams):
+    if isinstance(src, (ImportParams, SurfFitMeshParams)):
         _lock_import(db, src)
     db.delete(f)
     db.flush()
     # BREP files are a content-addressed cache: keep it while another feature still uses the key
     if key and db.scalar(select(func.count()).where(Feature.brep_key == key)) == 0:
         _brep_path(key).unlink(missing_ok=True)
-    if isinstance(src, ImportParams):
+    if isinstance(src, (ImportParams, SurfFitMeshParams)):
         _drop_import(db, src)
     _changed(doc)
     db.commit()
@@ -1853,13 +1876,15 @@ def feature_sheet(
     )
 
 
-def _drop_import(db: Db, p: ImportParams) -> None:
-    """Uploads are content-addressed too: remove the file once no IMPORT feature points at it."""
+def _drop_import(db: Db, p: "ImportParams | SurfFitMeshParams") -> None:
+    """Uploads are content-addressed too: remove the file once no upload feature points at it."""
     users = select(func.count()).where(
-        Feature.feature_type == "IMPORT", Feature.params["file_key"].astext == p.file_key
+        Feature.feature_type.in_(("IMPORT", "SURF_FIT_MESH")),
+        Feature.params["file_key"].astext == p.file_key,
     )
     if db.scalar(users) == 0:
-        _import_path(p.file_key, p.format).unlink(missing_ok=True)
+        fmt = p.format if isinstance(p, ImportParams) else "STL"
+        _import_path(p.file_key, fmt).unlink(missing_ok=True)
 
 
 @router.post("/api/documents/{document_id}/imports")
@@ -2203,6 +2228,75 @@ def surface_poles_endpoint(
     return body(run_kernel(face_poles_job, brep, req.model_dump()["face_refs"]))
 
 
+@router.post("/api/documents/{document_id}/mesh-fits")
+def mesh_fit_file(
+    document_id: int,
+    user: CurrentUser,
+    db: Db,
+    file: UploadFile = File(...),  # noqa: B008
+    nu: Annotated[int, Query(ge=4, le=60)] = 8,
+    nv: Annotated[int, Query(ge=4, le=60)] = 8,
+    smoothing: Annotated[float, Query(ge=0, le=10)] = 1e-3,
+) -> Any:
+    """S9 reverse engineering: upload an STL and add a feature whose body is a B-spline sheet
+    fitted to it."""
+    doc = get_document(db, user, document_id, lock=True)
+    need(user, "DESIGNER")
+    name = re.sub(
+        r"[\x00-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]", "", Path(file.filename or "").name
+    )
+    if Path(name).suffix.lower() != ".stl" or not 1 <= len(name) <= 200:
+        raise GeomError("STEP_INVALID_FILE", "Only .stl files are accepted")
+    data = file.file.read(MAX_STL_BYTES + 1)
+    if len(data) > MAX_STL_BYTES:
+        raise ApiError(413, "FILE_TOO_LARGE", "File exceeds 50 MB")
+    p = SurfFitMeshParams(
+        file_key=hashlib.sha256(data).hexdigest(),
+        filename=name,
+        nu=nu,
+        nv=nv,
+        smoothing=smoothing,
+    )
+    if not IMPORT_SLOTS.acquire(timeout=SLOT_WAIT_S):
+        raise ApiError(503, "SERVER_BUSY", "Server busy, retry later")
+    try:
+        _lock_import(db, p)
+        path = _import_path(p.file_key, "STL")
+        if not path.is_file():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+            tmp.write_bytes(data)
+            os.replace(tmp, path)
+        del data
+        try:
+            brep, metrics = _build(db, doc, "SURF_FIT_MESH", p, {})
+        except BaseException:
+            with contextlib.suppress(Exception):
+                _drop_import(db, p)
+            raise
+    finally:
+        IMPORT_SLOTS.release()
+    seq = (
+        db.scalar(select(func.max(Feature.seq)).where(Feature.document_id == document_id)) or 0
+    ) + 1
+    key = _key(db, p)
+    f = Feature(
+        document_id=document_id,
+        seq=seq,
+        feature_type="SURF_FIT_MESH",
+        params=p.model_dump(),
+        brep_key=key,
+        metrics=metrics,
+        created_by=user.user_id,
+    )
+    db.add(f)
+    db.flush()
+    _store_brep(key, brep)
+    _changed(doc)
+    db.commit()
+    return body(_out(f, _consumed(db, document_id)))
+
+
 @router.post("/api/reverse/stl-analysis")
 # sync def: the analysis blocks; FastAPI runs it in the threadpool
 def stl_analysis_endpoint(
@@ -2246,7 +2340,7 @@ def zebra_stripes_endpoint(
 
 def _export_name(f: Feature) -> str:
     p = _params(f.feature_type, f.params)
-    if isinstance(p, ImportParams):
+    if isinstance(p, (ImportParams, SurfFitMeshParams)):
         return Path(p.filename).stem
     kind = (
         p.op

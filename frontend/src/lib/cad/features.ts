@@ -76,7 +76,7 @@ export type Feature = {
   | { feature_type: "SHEET_UNFOLD" | "SHEET_REFOLD"; params: { target_feature_id: number } }
   | { feature_type: "SHEET_CONVERT_SHARP"; params: SheetSharpParams }
   | { feature_type: "SHEET_FORM"; params: SheetFormParams }
-  | { feature_type: SurfKind; params: Record<string, unknown> }
+  | { feature_type: SurfKind | "SURF_FIT_MESH"; params: Record<string, unknown> }
   | { feature_type: MachKind; params: MachParams }
 );
 

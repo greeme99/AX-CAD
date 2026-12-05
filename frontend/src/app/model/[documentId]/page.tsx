@@ -164,6 +164,7 @@ function threadOverlays(h: HoleInfo | undefined): Overlay[] {
 }
 const NO_SNAPS = new Set<never>();
 const MAX_IMPORT_BYTES = 100 * 1024 ** 2;
+const MAX_STL_BYTES = 50 * 1024 ** 2;
 const AXIS_Y: AxisDraft = { px: "0", py: "0", dx: "0", dy: "1", angle: "360" };
 const num = (n: number) => n.toLocaleString("ko-KR", { maximumFractionDigits: 2 });
 const dangling = (e: unknown): Pt[] => {
@@ -1476,13 +1477,16 @@ function Workbench({
 
   async function importFile(file: File | undefined) {
     if (!file) return;
-    if (!/\.(step|stp|iges|igs)$/i.test(file.name)) return setIo({ busy: false, error: ".step/.stp/.iges/.igs 파일만 가져올 수 있습니다." });
-    if (file.size > MAX_IMPORT_BYTES) return setIo({ busy: false, error: "파일 크기는 100MB 이하여야 합니다." });
+    // S9 역설계: .stl 은 B-spline 시트로 피팅한다(제어점 12×12). 그 외는 STEP/IGES 가져오기.
+    const mesh = /\.stl$/i.test(file.name);
+    if (!mesh && !/\.(step|stp|iges|igs)$/i.test(file.name)) return setIo({ busy: false, error: ".step/.stp/.iges/.igs/.stl 파일만 가져올 수 있습니다." });
+    if (file.size > (mesh ? MAX_STL_BYTES : MAX_IMPORT_BYTES)) return setIo({ busy: false, error: mesh ? "STL 파일 크기는 50MB 이하여야 합니다." : "파일 크기는 100MB 이하여야 합니다." });
     const body = new FormData();
     body.append("file", file);
     setIo({ busy: true, error: null });
     try {
-      done((await api<Feature>(`/documents/${encodeURIComponent(docId)}/imports`, { method: "POST", body })).feature_id);
+      const path = mesh ? "mesh-fits?nu=12&nv=12" : "imports";
+      done((await api<Feature>(`/documents/${encodeURIComponent(docId)}/${path}`, { method: "POST", body })).feature_id);
       setIo({ busy: false, error: null });
     } catch (e) {
       setIo({ busy: false, error: errText(e) });
@@ -1682,7 +1686,7 @@ function Workbench({
                     가져오기
                     <input
                       type="file"
-                      accept=".step,.stp,.iges,.igs"
+                      accept=".step,.stp,.iges,.igs,.stl"
                       disabled={io.busy}
                       className="sr-only"
                       onChange={(e) => {

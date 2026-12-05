@@ -408,3 +408,59 @@ def test_stl_analysis_finds_a_plane(client, world):
     assert [g["kind"] for g in r.json()["data"]["regions"]] == ["PLANE"]
     bad = client.post("/api/reverse/stl-analysis", files={"file": ("p.txt", b"x")}, headers=h)
     assert bad.status_code == 422
+
+
+def _wave_stl(n=30, size=60.0):
+    import struct
+
+    import numpy as np
+
+    xs = np.linspace(0, size, n)
+    z = lambda x, y: 4 * np.sin(x / 12) * np.cos(y / 15)
+    pts = [[(x, y, z(x, y)) for y in xs] for x in xs]
+    tris = []
+    for i in range(n - 1):
+        for j in range(n - 1):
+            a, b, c, d = pts[i][j], pts[i + 1][j], pts[i + 1][j + 1], pts[i][j + 1]
+            tris += [(a, b, c), (a, c, d)]
+    raw = bytearray(80) + struct.pack("<I", len(tris))
+    for t in tris:
+        raw += struct.pack("<12fH", 0, 0, 0, *[float(x) for v in t for x in v], 0)
+    return bytes(raw)
+
+
+def test_stl_is_fitted_to_a_sheet_body_then_thickened(client, world):
+    """S9: the uploaded STL becomes a SURF_FIT_MESH feature (a B-spline sheet) that later
+    surface features can use; it cannot be edited by PATCH, and deleting it removes the file."""
+    h = world.h["designer"]
+    r = client.post(
+        f"/api/documents/{world.doc}/mesh-fits?nu=12&nv=12",
+        files={"file": ("wave.stl", _wave_stl())},
+        headers=h,
+    )
+    assert r.status_code == 200, r.text
+    f = r.json()["data"]
+    assert f["feature_type"] == "SURF_FIT_MESH" and f["status"] == "OK"
+    assert f["metrics"]["kind"] == "sheet"
+    assert f["metrics"]["fit"]["max_mm"] < 0.2
+    thick = make(
+        client,
+        world,
+        "SURF_THICKEN",
+        {"target_feature_id": f["feature_id"], "thickness": 2.0},
+    )
+    assert thick["metrics"]["kind"] == "solid"
+    assert (
+        client.patch(
+            f"/api/features/{f['feature_id']}", json={"params": f["params"]}, headers=h
+        ).status_code
+        == 409
+    )
+    # client JSON may not create it (the upload file would be missing / forged)
+    assert post(client, world, "SURF_FIT_MESH", f["params"]).status_code == 422
+    bad = client.post(
+        f"/api/documents/{world.doc}/mesh-fits",
+        files={"file": ("wave.txt", b"x")},
+        headers=h,
+    )
+    assert bad.status_code == 422
