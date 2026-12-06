@@ -1,0 +1,1 @@
+self.__SSG_MANIFEST=new Set(["\u002Fdocuments\u002F[documentId]","\u002Fdocuments\u002F[documentId]\u002Fbom","\u002Fmodel\u002F[documentId]","\u002Fprojects\u002F[projectId]","\u002Fprojects\u002F[projectId]\u002Fconstruction","\u002Fquotes\u002F[quoteId]","\u002Fviewer\u002F[revisionId]"]);self.__SSG_MANIFEST_CB&&self.__SSG_MANIFEST_CB()
