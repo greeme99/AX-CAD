@@ -44,6 +44,13 @@ ADMIN_READ_TOOLS = ("view_file", "list_directory", "find_file")
 ADMIN_WRITE_TOOLS = ("create_file", "edit_file")
 ADMIN_AGENT_TIMEOUT_S = 180.0
 READONLY_AGENT_TIMEOUT_S = 20.0
+# one attempt, 15 s per HTTP call: the SDK default (5 attempts honoring Retry-After) can hold a
+# request worker for minutes on 429/503; the model fallback loop is the retry
+GENAI_HTTP_OPTIONS: Any = {  # google.genai.types.HttpOptionsDict
+    "api_version": "v1beta",
+    "timeout": 15_000,  # milliseconds
+    "retry_options": {"attempts": 1},
+}
 
 
 class AgentConfigError(Exception):
@@ -256,7 +263,7 @@ async def run_user_agent(
         if context_summary
         else prompt
     )
-    client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
+    client = genai.Client(api_key=api_key, http_options=GENAI_HTTP_OPTIONS)
     models_to_try = [DEFAULT_GEMINI_MODEL] + [
         m for m in GEMINI_FALLBACK_MODELS if m != DEFAULT_GEMINI_MODEL
     ]
@@ -391,7 +398,7 @@ def call_gemini_sync(
             http_status=503,
         ) from exc
 
-    client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
+    client = genai.Client(api_key=api_key, http_options=GENAI_HTTP_OPTIONS)
     models_to_try = [model] + [m for m in GEMINI_FALLBACK_MODELS if m != model]
     last_exc: Exception | None = None
     for target_model in models_to_try:

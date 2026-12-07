@@ -22,6 +22,7 @@ PASSWORD = "correct-horse-1"
 load_env()
 TEST_URL = os.environ.get("TEST_DATABASE_URL")
 os.environ["DATABASE_URL"] = TEST_URL or ""  # tests must never fall back to the dev database
+os.environ["GEMINI_API_KEY"] = ""  # nor call Gemini/Antigravity with a real key from .env
 ALL_TABLES = (
     "users, user_roles, projects, project_members, documents, document_revisions, "
     "approvals, audit_logs"
