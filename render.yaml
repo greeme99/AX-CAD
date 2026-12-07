@@ -1,0 +1,20 @@
+# Render Blueprint: AX-CAD API on the free plan (demo only; production = deploy/compose.yaml).
+# DB: Neon Postgres (owner role, ?sslmode=require). Web UI: Vercel, AXCAD_API_ORIGIN = this service's URL.
+services:
+  - type: web
+    name: axcad-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./deploy/api.Dockerfile
+    dockerContext: .
+    # free plan has no pre-deploy step: migrate on start, then serve on Render's $PORT
+    dockerCommand: sh -c "alembic upgrade head && exec uvicorn backend.api.main:app --host 0.0.0.0 --port $PORT"
+    healthCheckPath: /api/health
+    autoDeploy: false
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false
