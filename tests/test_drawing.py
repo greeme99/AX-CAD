@@ -319,7 +319,9 @@ def test_stored_settings_are_checked_like_a_request(client, world):
     assert render(rid)["drawing"]["used_scale"] == 0.5
     r = client.post(url, json={"scale": None}, headers=dz)  # back to fitting the sheet
     assert render(r.json()["data"]["revision_id"])["drawing"]["used_scale"] == 2
-    src = (main_var(client) / "uploads" / f"{r.json()['data']['revision_id']}.dxf").read_text()
+    src = (main_var(client) / "uploads" / f"{r.json()['data']['revision_id']}.dxf").read_text(
+        encoding="utf-8"
+    )
     doc = ezdxf.read(io.StringIO(src))
     bad = {"sheet": "A9", "views": ["FRONT"] * 5000, "used_scale": "x", "projection": [1]}
     doc.header.custom_vars.replace(CONFIG_KEY, json.dumps(bad))
