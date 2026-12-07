@@ -4,7 +4,6 @@ import json
 
 import pytest
 
-from backend.api import routes_copilot
 from core.copilot import llm
 from tests.test_api_model import box_and_hole
 from tests.test_api_quote import estimator, plate_dxf  # noqa: F401 - fixture
@@ -114,7 +113,6 @@ def test_ask_commands_help_and_fallback(client, world, monkeypatch, tmp_path):
     assert a["source"] == "KB" and "F3" in a["answer"]
     a = ask(client, h, "점검해 줘", page="model3d", document_id=world.doc)
     assert a["source"] == "RULE" and "지적 사항이 없습니다" in a["answer"]
-    monkeypatch.delenv("AXCAD_EXAONE_API_KEY", raising=False)
     a = ask(client, h, "오늘 점심 뭐 먹지", page="home")
     assert a["source"] == "NONE" and a["related"]
     r = client.post("/api/copilot/ask", json={"message": "x" * 501}, headers=h)
@@ -127,63 +125,26 @@ def test_ask_commands_help_and_fallback(client, world, monkeypatch, tmp_path):
     assert t and all(set(x) == {"id", "q", "a"} for x in t)
 
 
-def test_settings_admin_only_and_key_hidden(client, world, monkeypatch):
-    monkeypatch.delenv("AXCAD_EXAONE_API_KEY", raising=False)
-    r = client.put("/api/copilot/settings", json={"llm_enabled": True}, headers=world.h["designer"])
+def test_settings_admin_only(client, world):
+    r = client.put(
+        "/api/copilot/settings", json={"ollama_enabled": True}, headers=world.h["designer"]
+    )
     assert r.status_code == 403
     admin = world.h["admin"]
-    r = client.put(
-        "/api/copilot/settings", json={"llm_enabled": True, "api_key": "exa-SECRET"}, headers=admin
-    )
-    assert r.status_code == 200 and "exa-SECRET" not in r.text
+    r = client.put("/api/copilot/settings", json={"ollama_enabled": True}, headers=admin)
+    assert r.status_code == 200
     got = client.get("/api/copilot/settings", headers=world.h["viewer"]).json()["data"]
-    assert got["llm_enabled"] and got["llm_configured"] and got["key_source"] == "saved"
-    r = client.put("/api/copilot/settings", json={"api_key": "bad key<script>"}, headers=admin)
-    assert r.status_code == 422
+    assert got["ollama_enabled"] is True and got["ollama_url"] == "http://localhost:11434/v1"
 
 
-def test_llm_fallback_sends_summary_only(client, world, monkeypatch):
-    monkeypatch.delenv("AXCAD_EXAONE_API_KEY", raising=False)
-    h = world.h["designer"]
-    box_and_hole(client, world)
-    seen = []
-
-    def post(url, data, headers, timeout=None):
-        seen.append(json.loads(data))
-        return 200, json.dumps({"choices": [{"message": {"content": "LLM 답"}}]}).encode()
-
-    monkeypatch.setattr(llm, "_post", post)
-    monkeypatch.setattr(llm, "LIMIT", llm.RateLimit(calls=1, window=60))
-    q = "밀링 가공비를 줄이는 일반적인 방법은"
-    a = ask(client, h, q, page="model3d", document_id=world.doc)
-    assert a["source"] == "NONE" and not seen  # LLM off by default: nothing leaves the PC
-    client.put(
-        "/api/copilot/settings",
-        json={"llm_enabled": True, "api_key": "K1"},
-        headers=world.h["admin"],
-    )
-    a = ask(client, h, q, page="model3d", document_id=world.doc)
-    assert a["source"] == "LLM" and a["answer"] == "LLM 답"
-    sent = seen[0]["messages"][1]["content"]
-    ctx = json.loads(sent.split("\n", 1)[1].split("\n\n[질문]")[0])
-    assert ctx["page"] == "model3d" and ctx["feature_counts"] == {"EXTRUDE": 2}
-    for secret in ("a.dxf", "40", "30", "DXF", "revision"):  # no file names, sizes, ids
-        assert secret not in json.dumps(ctx)
-    a = ask(client, h, q, page="model3d")
-    assert "너무 잦습니다" in a["answer"]  # rate limit
-    a = ask(client, world.h["viewer"], q, page="home")
-    assert a["source"] == "NONE" and len(seen) == 1  # viewers never spend the key
-
-
-def test_settings_change_is_audited(client, world, monkeypatch):
+def test_settings_change_is_audited(client, world):
     from sqlalchemy import text
 
     from backend.db.session import engine
 
-    monkeypatch.delenv("AXCAD_EXAONE_API_KEY", raising=False)
     client.put(
         "/api/copilot/settings",
-        json={"llm_enabled": True, "api_key": "K1"},
+        json={"ollama_enabled": True, "ollama_url": "http://127.0.0.1:11434/v1"},
         headers=world.h["admin"],
     )
     with engine().connect() as c:
@@ -191,13 +152,10 @@ def test_settings_change_is_audited(client, world, monkeypatch):
             text("SELECT new_value, user_id FROM audit_logs WHERE object_type = 'copilot_settings'")
         ).one()
     assert row.new_value == {
-        "llm_enabled": True,
-        "key_source": "saved",
-        "ollama_enabled": False,
-        "ollama_url": "http://localhost:11434/v1",
-        "key": "SET",
+        "ollama_enabled": True,
+        "ollama_url": "http://127.0.0.1:11434/v1",
     }
-    assert "K1" not in str(row.new_value) and row.user_id == world.ids["admin"]
+    assert row.user_id == world.ids["admin"]
     r = client.get("/api/audit-logs?object_type=copilot_settings", headers=world.h["reviewer"])
     assert r.status_code == 200 and r.json()["data"]["items"] == []  # admin-only log
 
@@ -205,12 +163,14 @@ def test_settings_change_is_audited(client, world, monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_real_network(monkeypatch):
     """Copilot tests never reach the internet, even if a key is in the environment."""
-    monkeypatch.setattr(routes_copilot.llm, "EXAONE_URL", "https://api.exaone.ai/test")
-    monkeypatch.delenv("EXAONE_API_KEY", raising=False)
+    from core.agent import runtime
+
+    monkeypatch.setattr(runtime, "get_api_key", lambda: "")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
 
 
-def test_ollama_on_this_pc_answers_when_exaone_is_off(client, world, monkeypatch):
-    monkeypatch.delenv("AXCAD_EXAONE_API_KEY", raising=False)
+def test_ollama_runs_only_when_explicitly_selected(client, world, monkeypatch):
     admin, h = world.h["admin"], world.h["designer"]
     put = lambda js: client.put("/api/copilot/settings", json=js, headers=admin)
     for bad in ("http://10.0.0.7:11434/v1", "https://api.example.com/v1"):
@@ -228,12 +188,28 @@ def test_ollama_on_this_pc_answers_when_exaone_is_off(client, world, monkeypatch
 
     monkeypatch.setattr(llm, "_post", post)
     monkeypatch.setattr(llm, "LIMIT", llm.RateLimit())
-    a = ask(client, h, "밀링 가공비를 줄이는 일반적인 방법은", page="home")
-    assert (
-        a["source"] == "LLM" and a["answer"] == "로컬 답" and a["model"] == "ollama/qwen3:4b-q4_K_M"
-    )
-    r = client.post("/api/copilot/draw", json={"text": "집 모양을 그려 줘"}, headers=h).json()[
-        "data"
-    ]
-    assert r["source"] == "LLM" and r["model"] == "ollama/qwen2.5-coder:7b-instruct-q4_K_M"
+
+    # 1. In 3-tier fallback ("auto"), Ollama is NOT called even when enabled
+    a_auto = client.post(
+        "/api/copilot/ask",
+        json={"message": "zzzzquantumxyz", "context": {"page": "home"}, "engine": "auto"},
+        headers=h,
+    ).json()["data"]
+    assert a_auto["source"] == "NONE" and not seen
+
+    # 2. When explicitly selected ("ollama"), Ollama runs for ask & draw & code
+    a_ol = client.post(
+        "/api/copilot/ask",
+        json={"message": "zzzzquantumxyz", "context": {"page": "home"}, "engine": "ollama"},
+        headers=h,
+    ).json()["data"]
+    assert a_ol["source"] == "OLLAMA" and a_ol["answer"] == "로컬 답"
+    assert a_ol["model"] == "qwen3:4b-q4_K_M"
+
+    r_draw = client.post(
+        "/api/copilot/draw",
+        json={"text": "집 모양을 그려 줘", "page": "cad2d", "engine": "ollama"},
+        headers=h,
+    ).json()["data"]
+    assert r_draw["source"] == "OLLAMA" and r_draw["model"] == "qwen2.5-coder:7b-instruct-q4_K_M"
     assert {u for u, _ in seen} == {"http://localhost:11434/v1/chat/completions"}

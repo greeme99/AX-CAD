@@ -11,7 +11,9 @@
 
 | 우선순위 | ID | 제목 | 담당 | 브랜치 | 허용 범위 | 상태 | 위험도 / 비고 |
 |---:|---|---|---|---|---|---|---|
-| **P2** | **TASK-016** | `CLAUDE-AUDITOR` 독립 감사 실행(`AUD-20261120-001~016`) 및 R3.1 릴리스 노트(`installer/release-notes/3.0.0.txt`) 준비 | antigravity / claude-auditor | `docs/antigravity-r3-release` | `docs/audit-reports/**`, `installer/release-notes/**` | `in-progress` | PR #99(`3.0.0.txt`, `AUD-20261120-INDEX.md`) 머지 완료 · `CLAUDE-AUDITOR` 실행 대기 |
+| **P1** | **TASK-038** | AI-assistant 3단 Fallback(Rulebase→Gemini→Antigravity SDK), Ollama 격리, EXAONE 제거, 500 방어 | antigravity / claude-auditor | `feat/antigravity-ai-agent-sdk` | `core/agent/**`, `core/copilot/**`, `backend/api/**`, `frontend/**` | `audit-pending` | 56개 전건 PASS (`AUD-20261123-001`) · `CLAUDE-AUDITOR` 검수 대기 |
+| **P2** | **TASK-035** | Antigravity Full Design Pipeline UI/UX 고도화 (토큰·테마·반응형) | antigravity / claude-auditor | `feat/antigravity-ui-design-pipeline` | `frontend/**` | `audit-pending` | `AUD-20261121-002` · `CLAUDE-AUDITOR` 검수 대기 |
+| **P2** | **TASK-016** | `CLAUDE-AUDITOR` 독립 감사 실행(`AUD-20261120-001~027`) 및 R3.1 릴리스 노트(`installer/release-notes/3.0.0.txt`) 준비 | antigravity / claude-auditor | `docs/antigravity-r3-release` | `docs/audit-reports/**`, `installer/release-notes/**` | `audit-pending` | PR #99 머지 완료 · `CLAUDE-AUDITOR` 실행 대기 |
 
 ---
 
