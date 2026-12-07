@@ -67,7 +67,6 @@ export function useUnderlays(a: Args) {
   const [files, setFiles] = useState<UnderlayFile[] | null>(null);
   const [vecs, setVecs] = useState<Vecs>({});
   const asked = useRef(new Set<string>());
-  const [hiddenPdf, setHiddenPdf] = useState<Record<string, string[]>>({});
   const [calibrated, setCalibrated] = useState<Set<string>>(new Set());
   const [pick, setPick] = useState<Pick | null>(null);
   const [measured, setMeasured] = useState<{ handle: string; mm: number; at: Pt } | null>(null);
@@ -112,8 +111,8 @@ export function useUnderlays(a: Args) {
     () =>
       uents
         .filter((e) => e.underlay.linked && e.underlay.file_id && e.underlay.size && !a.hidden.has(e.layer))
-        .map((e) => ({ handle: e.handle, g: e.underlay, size: e.underlay.size!, fileId: e.underlay.file_id!, hidden: hiddenPdf[e.handle] ?? [] })),
-    [uents, a.hidden, hiddenPdf],
+        .map((e) => ({ handle: e.handle, g: e.underlay, size: e.underlay.size!, fileId: e.underlay.file_id!, hidden: e.underlay.hidden_layers ?? [] })),
+    [uents, a.hidden],
   );
   const canvas = useMemo(
     () =>
@@ -134,13 +133,13 @@ export function useUnderlays(a: Args) {
       if (!snapOnFor(r) || a.hidden.has(e.layer) || a.locked.has(e.layer)) continue; // hidden: off; locked: shown but not snapped to
       const v = vecs[vkey(r)];
       if (typeof v !== "object") continue;
-      const off = new Set((hiddenPdf[e.handle] ?? []).map((n) => v.layers.indexOf(n)).filter((i) => i >= 0));
+      const off = new Set((r.hidden_layers ?? []).map((n) => v.layers.indexOf(n)).filter((i) => i >= 0));
       all.push(...snapEntities(v, r, e.handle, off));
     }
     if (!all.length) return null;
     return buildSnapIndex(all, Math.hypot(a.extents.max[0] - a.extents.min[0], a.extents.max[1] - a.extents.min[1]) / 200 || 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sig, vecs, hiddenPdf, sw, a.hidden, a.locked, a.extents]);
+  }, [sig, vecs, sw, a.hidden, a.locked, a.extents]);
 
   // --- editing ------------------------------------------------------------------------------------------
   const update = (handle: string, fn: (r: UnderlayRec) => UnderlayRec | string, why: string) => {
@@ -334,10 +333,10 @@ export function useUnderlays(a: Args) {
   const importVec = sel ? vecs[vkey(sel.underlay)] : undefined;
   const result = useMemo<ImportResult | null>(() => {
     if (dialog !== "import" || !sel || typeof importVec !== "object") return null;
-    const off = new Set((hiddenPdf[sel.handle] ?? []).map((n) => importVec.layers.indexOf(n)).filter((i) => i >= 0));
+    const off = new Set((sel.underlay.hidden_layers ?? []).map((n) => importVec.layers.indexOf(n)).filter((i) => i >= 0));
     const tol = Number(iui.tol);
     return importObjects(importVec, sel.underlay, { region: iui.region === "box" ? box : null, crossing: iui.crossing, hidden: off, tol: tol > 0 ? tol : 0.01, text: iui.text, fills: iui.fills });
-  }, [dialog, sel, importVec, iui, box, hiddenPdf]);
+  }, [dialog, sel, importVec, iui, box]);
   const doImport = () => {
     if (!result || result.error || !result.items.length) return;
     const name = a.ensureLayer(iui.layer.trim());
@@ -467,14 +466,20 @@ export function useUnderlays(a: Args) {
         files,
         vec,
         imageError: uview.error(sel.handle),
-        hiddenPdf: hiddenPdf[sel.handle] ?? [],
+        hiddenPdf: sel.underlay.hidden_layers ?? [],
         calibrated: calibrated.has(sel.handle),
         picking: pick && pick.handle === sel.handle && pick.kind !== "attach" && pick.kind !== "box" ? { kind: pick.kind, step: pick.pts.length } : null,
         measured: measured && measured.handle === sel.handle ? measured.mm : null,
         snapOn: snapOnFor(sel.underlay),
         onChange: (p) => change(sel, p),
         onLayer: (n) => moveLayer(sel.handle, n),
-        onTogglePdfLayer: (n) => setHiddenPdf((h) => ({ ...h, [sel.handle]: (h[sel.handle] ?? []).includes(n) ? (h[sel.handle] ?? []).filter((x) => x !== n) : [...(h[sel.handle] ?? []), n] })),
+        onTogglePdfLayer: (n) => {
+          const cur = sel.underlay.hidden_layers ?? [];
+          const next = cur.includes(n) ? cur.filter((x) => x !== n) : [...cur, n];
+          change(sel, { hidden_layers: next });
+        },
+        onShowAllLayers: () => change(sel, { hidden_layers: [] }),
+        onHideAllLayers: (names: string[]) => change(sel, { hidden_layers: names }),
         onReplace: (f) => replaceFile(sel, f),
         onPick: (k) => startPick(k, sel.handle),
         onCancelPick: () => cancel(),

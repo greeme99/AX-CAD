@@ -1,6 +1,7 @@
 "use client";
 
 import DesktopOnly from "@/components/DesktopOnly";
+import { ResizablePanel } from "@/components/ResizablePanel";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, use, useEffect, useMemo, useState } from "react";
@@ -954,12 +955,12 @@ function SketchWorkspace({ session, docId, meshes, others, onSaved, onCancel }: 
       <main className="min-w-0 flex-1">
         <ThreeViewport meshes={meshes} selectedId={null} onSelect={NOOP} overlays={overlays} sketchPlane={session.plane} onSketch={sk.onSketch} />
       </main>
-      <aside aria-label="스케치" className="w-80 shrink-0 space-y-3 overflow-y-auto border-l border-line bg-card p-3">
+      <ResizablePanel storageKey="ax-sketch-w" defaultWidth={320} edge="left" aria-label="스케치" className="space-y-3 border-l border-line bg-card p-3">
         {sk.panel}
         <button type="button" onClick={onCancel} className={`${btn2} w-full`}>
           취소 (변경 버림)
         </button>
-      </aside>
+      </ResizablePanel>
     </>
   );
 }
@@ -1596,7 +1597,7 @@ function Workbench({
       </header>
 
       <div className="flex min-h-0 flex-1">
-        <aside aria-label="3D Model 도구" className="w-64 shrink-0 space-y-3 overflow-y-auto border-r border-line bg-card p-3">
+        <ResizablePanel storageKey="ax-tools-w" defaultWidth={256} edge="right" aria-label="3D Model 도구" className="space-y-3 border-r border-line bg-card p-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-foreground">3D Model</h2>
             <span className="text-xs text-muted-foreground">Feature</span>
@@ -1713,7 +1714,7 @@ function Workbench({
           <Err text={io.error} />
           <Err text={(feats.error && errText(feats.error)) || (doc.error && errText(doc.error)) || meshError} />
           {!feats.data && !feats.error ? <Loading /> : <FeatureTree features={tree} selectedId={selectedId} onSelect={setSelectedId} bar={barAt} onBar={setBar} />}
-        </aside>
+        </ResizablePanel>
 
         {session ? (
           <SketchWorkspace key={session.featureId ?? "new"} session={session} docId={docId} meshes={shown} others={sketches} onSaved={done} onCancel={() => setSession(null)} />
@@ -1770,7 +1771,7 @@ function Workbench({
         )}
 
         {!session && (
-        <aside aria-label="속성" className="w-80 shrink-0 space-y-4 overflow-y-auto border-l border-line bg-card p-3">
+        <ResizablePanel storageKey="ax-props-w" defaultWidth={320} edge="left" aria-label="속성" className="space-y-4 border-l border-line bg-card p-3">
           {sel ? (
             <>
               <Properties
@@ -1807,7 +1808,7 @@ function Workbench({
           ) : (
             <p className="text-sm text-muted-foreground">Feature를 선택하세요.</p>
           )}
-        </aside>
+        </ResizablePanel>
         )}
       </div>
 

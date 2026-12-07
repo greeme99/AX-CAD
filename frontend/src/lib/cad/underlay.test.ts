@@ -80,7 +80,7 @@ describe("underlay edits", () => {
   });
   it("wire form drops everything but the record's own fields", () => {
     const x = { ...g0, linked: true, size: [1, 2], extra: 1 } as never;
-    expect(Object.keys(toWire(x)).sort()).toEqual(["clip", "contrast", "fade", "flags", "format", "insert", "name", "page", "rotation", "scale", "sha256"]);
+    expect(Object.keys(toWire(x)).sort()).toEqual(["clip", "contrast", "fade", "flags", "format", "hidden_layers", "insert", "name", "page", "rotation", "scale", "sha256"]);
     expect(sameGeom(g0, { ...g0, insert: [100, 50] })).toBe(true);
     expect(sameGeom(g0, moved(g0, [1, 0]))).toBe(false);
   });
