@@ -5,6 +5,7 @@ services:
     name: axcad-api
     runtime: docker
     plan: free
+    region: singapore  # same region as the Neon project (aws-ap-southeast-1)
     dockerfilePath: ./deploy/api.Dockerfile
     dockerContext: .
     # free plan has no pre-deploy step: migrate on start, then serve on Render's $PORT
