@@ -8,8 +8,9 @@ services:
     region: singapore  # same region as the Neon project (aws-ap-southeast-1)
     dockerfilePath: ./deploy/api.Dockerfile
     dockerContext: .
-    # free plan has no pre-deploy step: migrate on start, then serve on Render's $PORT
-    dockerCommand: sh -c "alembic upgrade head && exec uvicorn backend.api.main:app --host 0.0.0.0 --port $PORT"
+    # free plan has no pre-deploy step: migrate on start, then serve on Render's $PORT.
+    # Render passes everything after `-c` to the shell verbatim: no quotes (they would be literal)
+    dockerCommand: /bin/sh -c alembic upgrade head && exec uvicorn backend.api.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /api/health
     autoDeploy: false
     envVars:
