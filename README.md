@@ -5,7 +5,7 @@
 | 항목 | 내용 |
 |---|---|
 | 주요 사용자 | 설계·기술 엔지니어, 생산·품질 관리자, 영업·원가 견적 담당자 |
-| 현재 기준 | **`origin/main` (`121343f`, PR #128 머지 완료)** — R3.0/R3.1 기능 구현 완료, 사용자 PC 최종 확인 및 `TASK-016` 감사 대기 |
+| 현재 기준 | **`origin/main` (`7cc52fd`, PR #137 머지 완료)** — R3.0/R3.1 + CAM C11~C14 · 곡면 S9 · STL 역설계 · PMI/GD&T · 유사 견적 검색 반영 |
 | 운영 방식 | 서버 없이 **PC마다 Windows 설치**, 로그인·결재 없음(`127.0.0.1` 전용), 데이터는 해당 PC에만 저장 |
 
 ## 진행 현황 (2026-11-29)
@@ -16,7 +16,7 @@
 | Track 8 P1~P5 (2D 완성·3D 모델링·도면화·견적 연계·서명 패치/업데이트) | 기능 완료 (**TC-158** 사용자 PC 재검증 대기) |
 | Track 9~11 (`AI-assistant`·조립·판금·DWG·AX-LISP·Text to Draw) | 완료 |
 | 2D 자동화(A1~A5) · PDF/DWFx/이미지 언더레이(U1~U5 + PNG/JPG/SVG/WEBP/BMP 자동 트레이스) · 내장 DWG(`ezdwg`) | 완료 (PR #60~#88, #125) |
-| 판금 S1~S5 · 곡면 S6~S8 · 조립 A1~A7 · CAM C1~C10 · CAE E1~E10 · 공사 시뮬레이션 | 완료 (PR #75~#105, 마이그레이션 `0001~0045`) |
+| 판금 S1~S5 · 곡면 S6~S9 · 조립 A1~A7 · CAM C1~C14 · CAE E1~E10 · 공사 시뮬레이션 | 완료 (PR #75~#105, #130, #132, #137, 마이그레이션 `0001~0047`) |
 | UI/UX 1~4차 고도화 (디자인 토큰·듀얼 테마·시각 회귀·키보드 접근성·크로스 패널 동기화·WebGL 오류 복구) | 완료 (PR #119~#124, 콘솔/페이지 오류 0건) |
 | 결함 & 안정화 | BUG-01~64 Fixed + 런처/프록시 500·Hydration Mismatch 해소(PR #120) + `ezdxf` CRLF 파싱 수정(PR #126) |
 | 개발 거버넌스 & 토큰 최적화 | `COLLAB-02 rev` (`ANTIGRAVITY-PM` + `CLAUDE-PARTNER`/`AUDITOR`) 및 Cost Engineering v2.1 적용 (PR #127~#128) |
@@ -27,15 +27,15 @@
 ## 주요 기능
 
 - **캐드 메뉴**: 홈·"캐드 메뉴"에서 프로젝트 없이 바로 새 도면을 그리거나 DXF·DWG를 열어 본다(공용 "빠른 도면" 프로젝트에 보관)
-- **2D 제도**: DXF/DWG(`ezdwg` 내장 및 변환기 선택) 읽기, 선·원·호·폴리라인·해치·치수·블록·지시선, 인터랙티브 블록 팔레트(`Ctrl+3`, 실시간 미리보기·연속 배치·단축키), 레이어·선종류, 스냅(끝점·중점·중심·교점·사분점·수직·근접), 편집 도구, 측정, PDF 출력
+- **2D 제도**: DXF/DWG(`ezdwg` 내장 및 변환기 선택) 읽기, 선·원·호·폴리라인·해치·치수·블록·동적 블록·2D 기하 구속(`Constraint2D`)·지시선, 인터랙티브 블록 팔레트(`Ctrl+3`, 실시간 미리보기·연속 배치·단축키), 레이어·선종류, 스냅(끝점·중점·중심·교점·사분점·수직·근접), 편집 도구, 측정, PDF 출력
 - **3D 모델링**: 구속 스케치, 돌출·회전·포켓·스윕·로프트·구배·두께, 불리언, 필렛·챔퍼·구멍(KS/ISO 마법사), 모서리·면 직접 선택, 억제·순서·롤백, 3D 측정, STEP(AP242)/IGES/STL/BREP 교환
-- **곡면(Surface, S6~S8)**: 곡면 로프트·스윕·경계·채움·오프셋·연장·자르기·분할·꿰매기·두께·면 삭제, 곡률·G0/G1/G2 연속성·구배/언더컷·제브라 분석
+- **곡면(Surface, S6~S9) · 역설계**: 곡면 로프트·스윕·경계·채움·오프셋·연장·자르기·분할·꿰매기·두께·면 삭제, NURBS 제어점 편집(`SURF_POLES`), 곡률·G0/G1/G2/G3 연속성·구배/언더컷·제브라 분석, STL 역설계 1차(평면·원기둥·구 RANSAC 인식 및 편차 분석)
 - **판금(Sheet Metal, S1~S5)**: 베이스·모서리·다단·헴·조그·옆면 플랜지, K-factor 해석 전개, 전개·컷·재절곡(`FoldMap`), 성형 6종(엠보스·딤플·리브·브릿지·루버·랜스), 원판 네스팅(`NEST`), 레이저/절곡 견적
 - **조립(Assembly, A1~A7)**: 12종 메이트·DOF·과구속 판정, 패턴·미러·계층·교체, 간섭·여유·기구학 모션, 분해도(2D DXF·풍선·다단 BOM), 대형 어셈블리 BVH/LOD, STEP AP242 XDE 다단 라운드트립
-- **CAM (C1~C10)**: 2.5D 윤곽/포켓/드릴, 3축 자유곡면·2축 선반·3+2 인덱싱·동시 5축 RTCP, 덱셀 스톡 시뮬레이션, Fanuc/Siemens/Heidenhain/레이저 후처리, G코드 역파싱/한계 검증, `CAM_TOOLPATH` 견적 연계
+- **CAM (C1~C14)**: 2.5D 윤곽/포켓/드릴, 3축 자유곡면·HSM 고속가공·2축 선반·3+2 인덱싱·동시 5축 RTCP, 덱셀 스톡 시뮬레이션, Fanuc/Siemens/Heidenhain/레이저 후처리, G코드 역파싱/한계 검증, `CAM_TOOLPATH` 견적 연계
 - **CAE (E1~E10)**: Tet4/Tet10 메셔, 선형 정적 FEA·모달·좌굴·정상/과도 열전달·열응력, 다물체 접촉·비선형 J2 탄소성, PDF 해석 보고서
 - **제작도면**: 3D에서 투상도(제3각/제1각)·단면도·상세도·치수·구멍 지시·주석·표제란을 DXF로 생성, 다시 생성, 시트 그대로 PDF
-- **견적 & BOM**: 도면 형상·3D 가공 계측 기반 재료비·가공비·경비 산출, 원천 객체 → 공정/규칙 → 단가 → 견적 라인 추적성(`calculated_*`/`override_*` 분리), 견적서 PDF/Excel, BOM 집계·ERP 업로드 파일(Excel)
+- **견적 & BOM**: 도면 형상·3D 가공·PMI/GD&T 품질 원가 계측 기반 재료비·가공비·경비 산출, 유사 견적 검색, 원천 객체 → 공정/규칙 → 단가 → 견적 라인 추적성(`calculated_*`/`override_*` 분리), 견적서 PDF/Excel, BOM 집계·ERP 업로드 파일(Excel)
 - **공사 견적 & 시뮬레이션**: 철거/신설/유지 수량산출, 공종 단가·표준품셈 일위대가(고시·페이지·SHA-256 출처), 지역·시점 보정, 시나리오 비교, 공사원가계산서·내역서, Revit/IFC 수량 JSON 가져오기
 - **AI-assistant (`Ctrl+.`) · AX-LISP · Text to Draw**: 모든 화면 우측 패널에서 설계 점검(DFM)·견적 조언·자연어 도면 생성 실행, AutoLISP 안전한 부분집합 해석기 및 PC 라이브러리 지원(규칙 기반 기본, LLM은 K-EXAONE 2.5 → 로컬 Ollama 선택)
 - **자동화**: 2D 파라미터 블록(내장 6종 + 회사 템플릿), 명령 스크립트(`.axs`)·저널, 화면 내 AX-LISP·VBA 매크로, Python SDK(`sdk/axcad.py`) · `.NET C# SDK`(`sdk/dotnet`)
@@ -47,7 +47,7 @@
 ```text
 클라이언트(웹 UI) ↔ CAD 엔진(기하·DXF·견적·CAM·CAE) ↔ PostgreSQL
 core/        geometry(OCCT) · dxf(ezdxf) · quote_engine · bom · cam · cae · underlay · construction_sim · copilot · photo3d
-backend/     FastAPI api(routes_*) · db(Alembic 마이그레이션 0001~0045) · config
+backend/     FastAPI api(routes_*) · db(Alembic 마이그레이션 0001~0047) · config
 frontend/    Next.js 15 · React 19 · TypeScript · Tailwind CSS v4 · Three.js · Canvas 2D
 sdk/         Python SDK(표준 라이브러리) · .NET C# SDK(`sdk/dotnet`) · 예제
 installer/   Windows 설치본 · 서명 패치(patcher.py) · 릴리스 노트(`1.0.0`~`3.0.0`)
