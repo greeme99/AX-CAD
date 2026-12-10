@@ -87,21 +87,30 @@ PAGE = f"""<?xml version="1.0" encoding="utf-8"?>
 </FixedPage>"""
 
 
+def _put(z: zipfile.ZipFile, name: str, data: str | bytes) -> None:
+    """writestr with a fixed timestamp: the same sample must hash the same (dedup tests)."""
+    zi = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+    zi.compress_type = z.compression
+    z.writestr(zi, data)
+
+
 def dwfx(page: str = PAGE, extra: dict[str, bytes] | None = None) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr(
+        _put(
+            z,
             "FixedDocumentSequence.fdseq",
             f'<FixedDocumentSequence xmlns="{XPS}"><DocumentReference '
             'Source="Documents/1/FixedDocument.fdoc"/></FixedDocumentSequence>',
         )
-        z.writestr(
+        _put(
+            z,
             "Documents/1/FixedDocument.fdoc",
             f'<FixedDocument xmlns="{XPS}"><PageContent Source="Pages/1.fpage"/></FixedDocument>',
         )
-        z.writestr("Documents/1/Pages/1.fpage", page)
+        _put(z, "Documents/1/Pages/1.fpage", page)
         for name, data in (extra or {}).items():
-            z.writestr(name, data)
+            _put(z, name, data)
     return buf.getvalue()
 
 
@@ -113,6 +122,6 @@ def dwf_package() -> bytes:
     """A DWF 6 package: a zip with manifest.xml and a .w2d stream."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
-        z.writestr("manifest.xml", "<manifest/>")
-        z.writestr("sections/1/graphics.w2d", classic_dwf())
+        _put(z, "manifest.xml", "<manifest/>")
+        _put(z, "sections/1/graphics.w2d", classic_dwf())
     return buf.getvalue()

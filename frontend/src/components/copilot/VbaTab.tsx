@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { btn2, btnPrimary, field } from "@/components/ui";
 import { api, errText } from "@/lib/api";
 import { macros, parse, VBA_LIMITS, VbaError } from "@/lib/cad/vba";
-import type { LispRun } from "@/lib/copilot";
+import { SOURCE_LABEL, type AnswerSource, type CopilotEngine, type LispRun } from "@/lib/copilot";
 import { useApi } from "@/lib/useApi";
 import { useCopilot } from "./CopilotProvider";
 
@@ -82,15 +82,38 @@ End Sub
 
 type LibFile = { name: string; source: string };
 
-export default function VbaTab() {
+type CodeGenRes = { source: AnswerSource; code?: string | null; summary?: string | null; model?: string | null; fallback_chain?: string[]; error?: string | null };
+
+export default function VbaTab({ engine }: { engine: CopilotEngine }) {
   const cp = useCopilot()!;
   const [src, setSrc] = useState(SAMPLES.draw[1]);
+  const [aiPrompt, setAiPrompt] = useState("");
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiMeta, setAiMeta] = useState<CodeGenRes | null>(null);
   const [macro, setMacro] = useState("");
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<LispRun | null>(null);
   const [name, setName] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const run = cp.handlers.current?.vba;
+  const genVba = async () => {
+    const q = aiPrompt.trim();
+    if (!q || aiBusy) return;
+    setAiBusy(true);
+    setAiMeta(null);
+    try {
+      const r = await api<CodeGenRes>("/copilot/code", {
+        method: "POST",
+        json: { lang: "vba", text: q, page: "cad2d", current_code: src, engine },
+      });
+      setAiMeta(r);
+      if (r.code) setSrc(r.code);
+    } catch (e) {
+      setAiMeta({ source: "NONE", error: errText(e) });
+    } finally {
+      setAiBusy(false);
+    }
+  };
   const lib = useApi<{ items: LibFile[] }>("/lisp");
   const files = (lib.data?.items ?? []).filter((f) => f.name.toLowerCase().endsWith(".bas"));
 
@@ -149,6 +172,36 @@ export default function VbaTab() {
   return (
     <div className="space-y-2 p-3 text-sm">
       <p className="text-xs text-muted-foreground">AutoCAD VBA 문법(Sub·Dim·For·If·With)과 ThisDrawing 객체(ModelSpace.AddLine·Layers·Utility.GetPoint…)로 그립니다. 파일·네트워크·외부 프로그램에는 접근하지 않고, 한 번 실행한 결과는 실행 취소 한 번으로 되돌립니다.</p>
+      <form
+        className="flex gap-1.5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void genVba();
+        }}
+      >
+        <label htmlFor="vba-ai-prompt" className="sr-only">
+          AI로 VBA 생성/수정
+        </label>
+        <input
+          id="vba-ai-prompt"
+          value={aiPrompt}
+          maxLength={500}
+          onChange={(e) => setAiPrompt(e.target.value)}
+          placeholder="AI로 VBA 생성/수정 (예: 200x100 사각형)"
+          className={`${field} text-xs`}
+          autoComplete="off"
+        />
+        <button type="submit" className={`${btn2} shrink-0 whitespace-nowrap`} disabled={aiBusy || !aiPrompt.trim()}>
+          {aiBusy ? "생성 중…" : "AI 생성"}
+        </button>
+      </form>
+      {aiMeta && (
+        <p className={`text-xs ${aiMeta.error ? "text-red-600" : "text-muted-foreground"}`}>
+          {aiMeta.error
+            ? aiMeta.error
+            : `${SOURCE_LABEL[aiMeta.source]}${aiMeta.model ? ` · ${aiMeta.model}` : ""}${aiMeta.fallback_chain && aiMeta.fallback_chain.length > 1 ? ` (${aiMeta.fallback_chain.join("→")})` : ""}: ${aiMeta.summary ?? "생성 완료"}`}
+        </p>
+      )}
       <label className="flex items-center gap-2 text-xs">
         예제
         <select className={`${field} w-auto py-1 text-xs`} defaultValue="" onChange={(e) => e.target.value && setSrc(SAMPLES[e.target.value][1])}>

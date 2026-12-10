@@ -376,7 +376,7 @@ def test_underlay_units_follow_the_drawing(client, world):
     new = r.json()["data"]["revision_id"]
     _, (u,) = underlays_of(client, new, d)
     assert u["underlay"]["insert"] == [25.4, 50.8] and u["underlay"]["scale"] == 25.4  # back in mm
-    raw = (routes_underlay._dir().parent / "uploads" / f"{new}.dxf").read_text()
+    raw = (routes_underlay._dir().parent / "uploads" / f"{new}.dxf").read_text(encoding="utf-8")
     out = ezdxf.read(io.StringIO(raw))
     (e,) = [x for x in out.modelspace() if x.dxftype() == "PDFUNDERLAY"]
     assert tuple(e.dxf.insert)[:2] == pytest.approx((1.0, 2.0), abs=1e-6)  # inches

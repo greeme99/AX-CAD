@@ -121,6 +121,58 @@ def _cad2d(text: str) -> dict[str, Any] | None:
             "inputs": ["T", origin, _fmt(h) if _ok(h) else "", m.group(1)],  # type: ignore[arg-type]
             "summary": f"문자 '{m.group(1)}' (위치 {origin})",
         }
+    if re.search(r"(?:언더레이|오버레이|이미지\s*올리기|배경\s*도면|도면\s*깔기)", text):
+        return {
+            "kind": "dialog",
+            "dialog": "UNDERLAY",
+            "values": {},
+            "summary": "언더레이 창을 엽니다. PDF 또는 이미지(PNG/JPG/SVG/WEBP/BMP)를 선택하세요",
+        }
+    if re.search(r"(?:따라그리기|외곽선\s*추출|트레이스|자동\s*트레이스)", text):
+        return {
+            "kind": "dialog",
+            "dialog": "AUTOTRACE",
+            "values": {},
+            "summary": "언더레이 이미지에서 외곽선 자동 따라그리기(Auto-trace)를 실행합니다",
+        }
+    if re.search(r"(?:자동\s*치수|치수\s*자동|외곽\s*치수\s*기입)", text):
+        return {
+            "kind": "dialog",
+            "dialog": "AUTODIM",
+            "values": {},
+            "summary": "도면 객체에 자동 치수 기입(Auto-dimensioning)을 실행합니다",
+        }
+    if re.search(r"(?:레이어|도면층)", text) and re.search(r"(?:창|관리|설정|목록)", text):
+        return {
+            "kind": "dialog",
+            "dialog": "LAYERS",
+            "values": {},
+            "summary": "레이어 관리 패널을 엽니다",
+        }
+    if re.search(r"(?:치수|선형\s*치수|가로\s*치수|세로\s*치수|\bDLI\b)", text, re.IGNORECASE):
+        if len(pts) >= 2:
+            p1, p2 = pts[0], pts[1]
+            p3 = pts[2] if len(pts) >= 3 else ((p1[0] + p2[0]) / 2, max(p1[1], p2[1]) + 15)
+            return {
+                "kind": "cad2d",
+                "inputs": [
+                    "DLI",
+                    f"{_fmt(p1[0])},{_fmt(p1[1])}",
+                    f"{_fmt(p2[0])},{_fmt(p2[1])}",
+                    f"{_fmt(p3[0])},{_fmt(p3[1])}",
+                ],
+                "summary": f"선형 치수 ({_fmt(p1[0])},{_fmt(p1[1])} → {_fmt(p2[0])},{_fmt(p2[1])})",
+            }
+        return {"error": "치수는 '(0,0)에서 (100,0)까지 치수'처럼 두 점 좌표를 알려 주세요"}
+    if re.search(r"(?:호(?!형|원|가|선)|아크|\bARC\b)", text, re.IGNORECASE):
+        if len(pts) >= 3:
+            ins = ["A", *(f"{_fmt(x)},{_fmt(y)}" for x, y in pts[:3])]
+            return {
+                "kind": "cad2d",
+                "inputs": ins,
+                "summary": f"3점 호 ({' → '.join(ins[1:])})",
+            }
+        return {"error": "호는 '(0,0), (50,30), (100,0) 호'처럼 세 점 좌표를 알려 주세요"}
     return None
 
 
@@ -186,6 +238,48 @@ def _model3d(text: str) -> dict[str, Any] | None:
             "dialog": "HOLE",
             "values": values,
             "summary": "구멍 마법사를 값을 채워 엽니다. 몸체와 위치를 화면에서 지정하세요",
+        }
+    if re.search(r"(?:탑뷰|평면도|top\s*view)", text, re.IGNORECASE):
+        return {
+            "kind": "dialog",
+            "dialog": "VIEWCUBE",
+            "values": {"view": "TOP"},
+            "summary": "뷰큐브를 평면도(Top View)로 전환합니다",
+        }
+    if re.search(r"(?:정면도|정면\s*보기|front\s*view)", text, re.IGNORECASE):
+        return {
+            "kind": "dialog",
+            "dialog": "VIEWCUBE",
+            "values": {"view": "FRONT"},
+            "summary": "뷰큐브를 정면도(Front View)로 전환합니다",
+        }
+    if re.search(r"(?:우측면도|우측\s*보기|right\s*view)", text, re.IGNORECASE):
+        return {
+            "kind": "dialog",
+            "dialog": "VIEWCUBE",
+            "values": {"view": "RIGHT"},
+            "summary": "뷰큐브를 우측면도(Right View)로 전환합니다",
+        }
+    if re.search(r"(?:등각투영|아이소|기본\s*시점|홈\s*뷰|iso)", text, re.IGNORECASE):
+        return {
+            "kind": "dialog",
+            "dialog": "VIEWCUBE",
+            "values": {"view": "ISOMETRIC"},
+            "summary": "뷰큐브를 기본 등각투영(Isometric) 시점으로 전환합니다",
+        }
+    if re.search(r"(?:바운딩\s*박스|외곽\s*크기|외곽\s*치수|bbox)", text, re.IGNORECASE):
+        return {
+            "kind": "dialog",
+            "dialog": "BBOX",
+            "values": {},
+            "summary": "3D 몸체의 외곽 바운딩 박스(L×W×H) 및 부피를 확인합니다",
+        }
+    if re.search(r"(?:간섭|간섭\s*체크|간섭\s*검사|어셈블리\s*점검)", text):
+        return {
+            "kind": "dialog",
+            "dialog": "INTERFERENCE",
+            "values": {},
+            "summary": "어셈블리 부품 간 간섭 및 메이트 결합을 점검합니다",
         }
     if re.search(r"(?:상자|박스|직육면체|블록|BOX)", text, re.IGNORECASE):
         m = DIMS3.search(text)
