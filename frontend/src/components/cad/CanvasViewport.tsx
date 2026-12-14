@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { entityPaths, entityText, type Geom } from "@/lib/cad/geom";
 import { buildSnapIndex, effectiveGridStep, querySnap, type SnapHit, type SnapIndex, type SnapKind } from "@/lib/cad/snap";
+import type { GripPoint } from "@/lib/cad/grips";
 import type { UnderlayRec } from "@/lib/cad/underlay";
 import { fitExtents, screenToWorld, worldToScreen, zoomAt, type Extents, type Pt, type View } from "@/lib/cad/view";
 
@@ -65,6 +66,9 @@ type Props = {
   underlay?: { version: number; draw: (ctx: CanvasRenderingContext2D, view: View, dark: boolean) => void; onView: (view: View, viewport: { w: number; h: number }) => void };
   snapExtra?: SnapIndex | null; // snap candidates of the underlays (UOSNAP)
   onScreenCursor?: (screen: { x: number; y: number } | null) => void;
+  grips?: GripPoint[];
+  hotGripIndex?: number;
+  onGripClick?: (grip: GripPoint) => void;
 };
 
 const DRAG_PX = 4; // smaller moves are a click
@@ -126,7 +130,7 @@ const MARKER: Record<SnapKind, readonly [string, string]> = {
   GRID: ["", "그리드"],
 };
 
-export default function CanvasViewport({ entities, extents, hidden, onCursor, onZoom, selected, preview, onPick, snapOn, snapKinds, snapFrom, gridStep, showGrid, markers = NO_MARKERS, sheet, onBox, onRightClick, underlay, snapExtra, onScreenCursor }: Props) {
+export default function CanvasViewport({ entities, extents, hidden, onCursor, onZoom, selected, preview, onPick, snapOn, snapKinds, snapFrom, gridStep, showGrid, markers = NO_MARKERS, sheet, onBox, onRightClick, underlay, snapExtra, onScreenCursor, grips, hotGripIndex, onGripClick }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -315,6 +319,19 @@ export default function CanvasViewport({ entities, extents, hidden, onCursor, on
         ctx.lineTo(sx + 5, sy - 5);
         ctx.stroke();
       }
+      if (grips && grips.length > 0) {
+        const GRIP_SZ = 4;
+        for (let gi = 0; gi < grips.length; gi++) {
+          const g = grips[gi];
+          const [sx, sy] = worldToScreen(view, g.pos[0], g.pos[1]);
+          const isHot = hotGripIndex === gi;
+          ctx.fillStyle = isHot ? "#ef4444" : "#3b82f6";
+          ctx.strokeStyle = isHot ? "#b91c1c" : "#1d4ed8";
+          ctx.lineWidth = 1;
+          ctx.fillRect(sx - GRIP_SZ, sy - GRIP_SZ, GRIP_SZ * 2, GRIP_SZ * 2);
+          ctx.strokeRect(sx - GRIP_SZ, sy - GRIP_SZ, GRIP_SZ * 2, GRIP_SZ * 2);
+        }
+      }
       if (snapOn && snap) {
         const [sx, sy] = worldToScreen(view, snap.x, snap.y);
         const [color, label] = MARKER[snap.kind];
@@ -381,7 +398,7 @@ export default function CanvasViewport({ entities, extents, hidden, onCursor, on
       }
     });
     return () => cancelAnimationFrame(id);
-  }, [view, size, entities, hidden, selected, preview, snap, snapOn, showGrid, gridStep, markers, sheet, box, underlay]);
+  }, [view, size, entities, hidden, selected, preview, snap, snapOn, showGrid, gridStep, markers, sheet, box, underlay, grips, hotGripIndex]);
 
   // the underlay asks the server for the images this view needs (a coarse one, a window when zoomed in)
   useEffect(() => {
@@ -447,7 +464,19 @@ export default function CanvasViewport({ entities, extents, hidden, onCursor, on
           setBox(null);
           if (onBox && Math.hypot(p.x - from.x, p.y - from.y) > DRAG_PX)
             onBox(screenToWorld(view, from.x, from.y), screenToWorld(view, p.x, p.y), p.x < from.x, from.shift);
-          else onPick(screenToWorld(view, from.x, from.y), from.shift, view.scale, screenToWorld(view, from.x, from.y));
+          else {
+            if (onGripClick && grips && grips.length > 0) {
+              const GRIP_HIT = 6;
+              for (const g of grips) {
+                const [gx, gy] = worldToScreen(view, g.pos[0], g.pos[1]);
+                if (Math.hypot(p.x - gx, p.y - gy) <= GRIP_HIT) {
+                  onGripClick(g);
+                  return;
+                }
+              }
+            }
+            onPick(screenToWorld(view, from.x, from.y), from.shift, view.scale, screenToWorld(view, from.x, from.y));
+          }
         }}
         onPointerLeave={() => {
           mouseScreen.current = null;

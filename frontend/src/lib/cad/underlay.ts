@@ -18,6 +18,7 @@ export type UnderlayGeom = {
   contrast: number; // 0..100
   fade: number; // 0..80
   clip: UClip | null;
+  hidden_layers: string[]; // PDF layer names switched off (persisted in DXF XDATA)
 };
 /** What the server reports about an underlay entity (see core/dxf/underlay.py), plus the file it links to. */
 export type UnderlayRec = UnderlayGeom & {
@@ -138,6 +139,7 @@ export const defaultGeom = (file: { format: "pdf" | "dwf"; sha256: string; name:
   contrast: 50,
   fade: 0,
   clip: null,
+  hidden_layers: [],
 });
 
 /** The edit request item for the server (see backend UnderlayGeom): only its own fields. */
@@ -153,6 +155,7 @@ export const toWire = (g: UnderlayGeom): UnderlayGeom => ({
   contrast: g.contrast,
   fade: g.fade,
   clip: g.clip ? { kind: g.clip.kind, points: g.clip.points.map((p): Pt => [p[0], p[1]]) } : null,
+  hidden_layers: [...(g.hidden_layers ?? [])],
 });
 
 export const sameGeom = (a: UnderlayGeom, b: UnderlayGeom) => JSON.stringify(toWire(a)) === JSON.stringify(toWire(b));

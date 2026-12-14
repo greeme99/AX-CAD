@@ -25,6 +25,8 @@ export type PanelCtl = {
   onChange: (patch: Partial<UnderlayGeom>) => void;
   onLayer: (name: string) => void;
   onTogglePdfLayer: (name: string) => void;
+  onShowAllLayers: () => void;
+  onHideAllLayers: (names: string[]) => void;
   onReplace: (file: UnderlayFile) => void;
   onPick: (kind: PickKind) => void;
   onCancelPick: () => void;
@@ -230,10 +232,14 @@ export default function UnderlayPanel({ ctl }: { ctl: PanelCtl }) {
             )}
             {vec && vec.layers.length > 0 && (
               <fieldset className="space-y-1">
-                <legend className="text-sm text-muted-foreground">PDF 레이어 (이 화면에서만)</legend>
+                <legend className="flex items-center gap-2 text-sm text-muted-foreground">
+                  PDF 레이어
+                  <button type="button" className="text-xs text-accent hover:underline" disabled={readOnly} onClick={ctl.onShowAllLayers}>전체 켜기</button>
+                  <button type="button" className="text-xs text-accent hover:underline" disabled={readOnly} onClick={() => ctl.onHideAllLayers(vec.layers)}>전체 끄기</button>
+                </legend>
                 {vec.layers.map((n) => (
                   <label key={n} className="flex items-center gap-2 text-sm">
-                    <input type="checkbox" checked={!ctl.hiddenPdf.includes(n)} onChange={() => ctl.onTogglePdfLayer(n)} />
+                    <input type="checkbox" checked={!ctl.hiddenPdf.includes(n)} onChange={() => ctl.onTogglePdfLayer(n)} disabled={readOnly} />
                     <span className="break-all">{n}</span>
                   </label>
                 ))}

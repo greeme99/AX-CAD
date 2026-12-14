@@ -105,7 +105,37 @@ def read(e: Any, s: float) -> dict[str, Any]:
         "contrast": max(0, min(100, int(d.get("contrast", 50)))),
         "fade": max(0, min(80, int(d.get("fade", 0)))),
         "clip": clip,
+        "hidden_layers": _read_hidden_layers(e),
     }
+
+
+XDATA_APP = "AX_PDF_LAYERS"
+
+
+def _read_hidden_layers(e: Any) -> list[str]:
+    """Read hidden PDF layer names from XDATA (app AX_PDF_LAYERS, group code 1000)."""
+    try:
+        xdata = e.get_xdata(XDATA_APP)
+    except Exception:  # noqa: BLE001 - no XDATA or missing appid
+        return []
+    return [v for code, v in xdata if code == 1000 and isinstance(v, str) and 0 < len(v) <= 255][
+        :500
+    ]
+
+
+def _write_hidden_layers(e: Any, doc: Any, layers: list[str]) -> None:
+    """Write hidden PDF layer names as XDATA on the entity."""
+    if not layers:
+        try:
+            e.discard_xdata(XDATA_APP)
+        except Exception:  # noqa: BLE001, S110
+            pass
+        return
+    try:
+        doc.appids.get(XDATA_APP)
+    except Exception:  # noqa: BLE001
+        doc.appids.new(XDATA_APP)
+    e.set_xdata(XDATA_APP, [(1000, n) for n in layers[:500]])
 
 
 def flags_of(f: dict[str, bool], clip: bool) -> int:
@@ -161,6 +191,7 @@ def apply(e: Any, doc: Any, g: dict[str, Any], s: float) -> None:
     else:
         e.reset_boundary_path()
     e.dxf.flags = flags_of(g["flags"], bool(clip))
+    _write_hidden_layers(e, doc, g.get("hidden_layers", []))
     try:  # keep the definition's reactor list in step (ezdxf does it for add_underlay)
         definition.append_reactor_handle(e.dxf.handle)
     except Exception:  # noqa: BLE001, S110 - only AutoCAD's own bookkeeping

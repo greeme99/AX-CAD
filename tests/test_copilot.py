@@ -235,47 +235,19 @@ def fake_post(seen, status=200, payload=None):
     return post
 
 
-def test_llm_settings_and_summary(tmp_path, monkeypatch):
-    monkeypatch.delenv("AXCAD_EXAONE_API_KEY", raising=False)
-    monkeypatch.delenv("EXAONE_API_KEY", raising=False)
-    assert llm.provider(tmp_path) is None and llm.public(tmp_path)["llm_configured"] is False
-    llm.save(tmp_path, True, None)
-    assert llm.provider(tmp_path) is None  # on, but no key
-    llm.save(tmp_path, None, "exa-TEST.KEY_1")
-    chain = llm.provider(tmp_path)
-    assert isinstance(chain, llm.Chain) and [m.name for m in chain.members] == ["exaone"]
-    pub = llm.public(tmp_path)
-    assert pub == {
-        "llm_enabled": True,
-        "llm_configured": True,
-        "key_source": "saved",
-        "provider": "exaone",
-        "model": "k-exaone_v2.5",
-        "exaone_model": "k-exaone_v2.5",
+def test_ollama_settings_and_summary(tmp_path):
+    assert llm.ollama_provider(tmp_path) is None
+    assert llm.public(tmp_path) == {
         "ollama_enabled": False,
         "ollama_url": "http://localhost:11434/v1",
         "ollama_models": ["qwen3:4b-q4_K_M", "qwen2.5-coder:7b-instruct-q4_K_M"],
     }
-    assert "exa-TEST.KEY_1" not in json.dumps(pub)
-    monkeypatch.setenv("AXCAD_EXAONE_API_KEY", "ENVKEY")
-    assert llm.key_of(tmp_path) == ("ENVKEY", "env")
-    monkeypatch.setenv("AXCAD_EXAONE_API_KEY", "")
-    monkeypatch.setenv("EXAONE_API_KEY", "DOCKEY")  # the vendor docs' variable name works too
-    assert llm.key_of(tmp_path) == ("DOCKEY", "env")
-    monkeypatch.delenv("EXAONE_API_KEY")
-    llm.save(tmp_path, False, "")
-    assert llm.provider(tmp_path) is None and "exaone_api_key" not in llm.load(tmp_path)
-    # a key saved for the removed Gemini step is dropped on the next save, never used
-    (tmp_path / "copilot.json").write_text('{"llm_enabled": true, "gemini_api_key": "OLD"}')
-    assert llm.key_of(tmp_path) == (None, None)
-    llm.save(tmp_path, None, None)
-    assert "gemini_api_key" not in llm.load(tmp_path)
-    (tmp_path / "copilot.json").write_text('{"exaone_api_key": "bad key\\r\\nX: 1"}')
-    assert llm.key_of(tmp_path) == (None, None)  # a hand-edited saved key is checked too
-    # Ollama alone (no key, no internet): still a provider
-    llm.save(tmp_path, None, None, ollama_enabled=True, ollama_url="http://127.0.0.1:11434/v1")
-    chain = llm.provider(tmp_path)
-    assert isinstance(chain, llm.Chain) and [m.name for m in chain.members] == ["ollama"]
+    # unknown legacy keys are dropped on save
+    (tmp_path / "copilot.json").write_text('{"llm_enabled": true, "legacy_key": "OLD"}')
+    llm.save(tmp_path, ollama_enabled=True, ollama_url="http://127.0.0.1:11434/v1")
+    saved = llm.load(tmp_path)
+    assert set(saved) == {"ollama_enabled", "ollama_url"}
+    assert isinstance(llm.ollama_provider(tmp_path), llm.Ollama)
     for bad in (
         "http://192.168.0.5:11434/v1",
         "https://evil.example/v1",
@@ -284,7 +256,7 @@ def test_llm_settings_and_summary(tmp_path, monkeypatch):
         "file:///etc/passwd",
     ):
         with pytest.raises(ValueError):
-            llm.save(tmp_path, None, None, ollama_url=bad)
+            llm.save(tmp_path, ollama_url=bad)
         with pytest.raises(ValueError):
             llm.Ollama(bad)
 
@@ -300,57 +272,6 @@ def test_llm_settings_and_summary(tmp_path, monkeypatch):
         "feature_counts": {"EXTRUDE": 1, "HOLE": 2},
         "findings": ["WARN:DFM_HOLE_DEEP"],
     }
-
-
-def test_llm_exaone_call():
-    seen = []
-    g = llm.Exaone("K", post=fake_post(seen))
-    assert g.answer("질문", {"page": "home"}) == "답변입니다" and g.model == "k-exaone_v2.5"
-    req = seen[0]
-    assert req["url"] == "https://api.exaone.ai/v1/chat/completions"  # the one fixed address
-    assert req["headers"]["authorization"] == "Bearer K" and "K" not in req["url"]
-    assert req["timeout"] == llm.EXAONE_TIMEOUT_S
-    msgs = req["data"]["messages"]
-    assert [m["role"] for m in msgs] == ["system", "user"] and "질문" in msgs[1]["content"]
-    with pytest.raises(llm.LlmError, match="429"):
-        llm.Exaone("K", post=fake_post([], status=429)).answer("q", {})
-    with pytest.raises(llm.LlmError):  # no choices
-        llm.Exaone("K", post=fake_post([], payload={"choices": []})).answer("q", {})
-    # all tokens went to reasoning: content is null -> an empty answer, so the chain moves on
-    spent = {"choices": [{"finish_reason": "length", "message": {"content": None}}]}
-    with pytest.raises(llm.LlmError, match="빈 답"):
-        llm.Exaone("K", post=fake_post([], payload=spent)).answer("q", {})
-
-    def down(*_a, **_k):
-        raise OSError("connection refused")
-
-    with pytest.raises(llm.LlmError):
-        llm.Exaone("K", post=down).answer("q", {})
-    long = {"choices": [{"message": {"content": "가" * 9000}}]}
-    assert len(llm.Exaone("K", post=fake_post([], payload=long)).answer("q", {})) == llm.MAX_ANSWER
-
-
-def test_exaone_settings_follow_the_docs():
-    seen: list = []
-    llm.Exaone("K", post=fake_post(seen)).answer("q", {})
-    body = seen[0]["data"]
-    assert body["model"] == "k-exaone_v2.5" and body["stream"] is False
-    assert body["max_tokens"] == 4096 and (body["temperature"], body["top_p"]) == (1.0, 0.95)
-    assert body["reasoning_effort"] == "low"  # a question wants a fast answer
-    # LISP: thinks harder, and the answer is code only (no fences); reasoning is never read
-    code = {
-        "choices": [
-            {
-                "message": {
-                    "reasoning_content": '(command "X")는 안 된다',
-                    "content": '\n\n```lisp\n(command "C" (list 0 0) 5)\n```',
-                }
-            }
-        ]
-    }
-    seen.clear()
-    out = llm.Exaone("K", post=fake_post(seen, payload=code)).lisp("원")
-    assert out == '(command "C" (list 0 0) 5)' and seen[0]["data"]["reasoning_effort"] == "high"
 
 
 def ollama_post(seen, replies):
@@ -400,33 +321,11 @@ def test_ollama_models_and_think_block():
         llm.Ollama(post=down).answer("q", {})
 
 
-def test_chain_falls_back_and_runs_one_at_a_time():
-    class P:
-        def __init__(self, name, out=None):
-            self.name, self.out, self.model = name, out, None
-
-        def answer(self, q, c):
-            assert not llm._ONE_AT_A_TIME.acquire(blocking=False)  # held for this request
-            if self.out is None:
-                raise llm.LlmError("안 됨")
-            self.model = "m"
-            return self.out
-
-        lisp = lambda self, s: self.answer(s, {})
-
-    c = llm.Chain([P("exaone"), P("ollama", "로컬 답")])
-    assert c.answer("q", {}) == "로컬 답" and c.model == "ollama/m"
-    assert llm._ONE_AT_A_TIME.acquire(blocking=False)  # released again
-    llm._ONE_AT_A_TIME.release()
-    with pytest.raises(llm.LlmError, match="exaone: 안 됨; ollama: 안 됨"):
-        llm.Chain([P("exaone"), P("ollama")]).lisp("x")
-
-
 def test_no_redirects_and_stdlib_only():
     import ast
     import pathlib
 
-    src = pathlib.Path(llm.__file__).read_text()
+    src = pathlib.Path(llm.__file__).read_text(encoding="utf-8")
     mods = {n.names[0].name for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Import)}
     assert "httpx" not in mods  # dev-only package: the installed app must not import it
     assert llm._NoRedirect().redirect_request() is None
@@ -436,16 +335,12 @@ def test_rate_limit_per_user_and_daily():
     r = llm.RateLimit(calls=2, window=60, daily=3)
     assert r.take(1) and r.take(1) and not r.take(1)
     assert r.take(2)  # another user has their own window
-    assert not r.take(3)  # but the day's quota (the key's) is shared
+    assert not r.take(3)  # but the day's quota is shared
 
 
-def test_scrub_and_env_key(tmp_path, monkeypatch):
+def test_scrub():
     q = "견적 담당 kim@acme.co.kr 010-1234-5678 사업자 1234567890 두께 12.5 길이 1000"
     assert llm.scrub(q) == "견적 담당 *** *** 사업자 *** 두께 12.5 길이 1000"
-    monkeypatch.setenv("AXCAD_EXAONE_API_KEY", "bad key\u00e9")
-    assert llm.key_of(tmp_path) == (None, None)
-    monkeypatch.setenv("AXCAD_EXAONE_API_KEY", "ab.c~d+e/f=g-h_1")  # token characters stay usable
-    assert llm.key_of(tmp_path) == ("ab.c~d+e/f=g-h_1", "env")
 
 
 def test_nl_bounds():
@@ -479,3 +374,67 @@ def test_dfm_sheet_rules():
         {"edge": 2, "length": 20, "angle": 90, "up": True, "inset_start": 0, "inset_end": 0}
     ]
     assert dfm.check_sheet(9, spec) == []
+
+
+def test_extended_rulebase_nl_and_lisp():
+    from backend.api import routes_copilot
+    from core.copilot import text2lisp
+
+    # 1. 2D NL commands: Dimension, Image underlay, Auto-trace, Auto-dim
+    dim_cmd = nlcmd.parse("(0,0)에서 (100,0)까지 치수", "cad2d")
+    assert dim_cmd and dim_cmd["kind"] == "cad2d" and dim_cmd["inputs"][0] == "DLI"
+    assert "DLI" in dim_cmd["inputs"]
+
+    und_cmd = nlcmd.parse("이미지 언더레이", "cad2d")
+    assert und_cmd and und_cmd["kind"] == "dialog" and und_cmd["dialog"] == "UNDERLAY"
+
+    trace_cmd = nlcmd.parse("자동 따라그리기", "cad2d")
+    assert trace_cmd and trace_cmd["kind"] == "dialog" and trace_cmd["dialog"] == "AUTOTRACE"
+
+    autodim_cmd = nlcmd.parse("자동 치수 기입", "cad2d")
+    assert autodim_cmd and autodim_cmd["kind"] == "dialog" and autodim_cmd["dialog"] == "AUTODIM"
+
+    # 2. 3D NL commands: ViewCube Top view, Bounding box, Interference
+    top_cmd = nlcmd.parse("탑뷰", "model3d")
+    assert top_cmd and top_cmd["kind"] == "dialog" and top_cmd["values"]["view"] == "TOP"
+
+    bbox_cmd = nlcmd.parse("바운딩 박스", "model3d")
+    assert bbox_cmd and bbox_cmd["kind"] == "dialog" and bbox_cmd["dialog"] == "BBOX"
+
+    # 3. Text to LISP: Dimension and 3D Torus
+    dim_lisp = text2lisp.parse("(0,0)에서 (100,0)까지 치수")
+    assert dim_lisp and 'command "DLI"' in dim_lisp["lisp"]
+
+    box_dim_lisp = text2lisp.parse("100x50 사각형과 치수")
+    assert box_dim_lisp and 'command "DLI"' in box_dim_lisp["lisp"]
+
+    torus_lisp = text2lisp.parse3d("주반지름 40 관반지름 10 토러스")
+    assert torus_lisp and 'command "TORUS" 40 10' in torus_lisp["lisp"]
+
+    # 4. Extended Rulebase VBA
+    vba_plate = routes_copilot._rule_vba("200x120 판 구멍 10 모서리 15")
+    assert (
+        vba_plate
+        and "AddLightWeightPolyline" in vba_plate["code"]
+        and "AddCircle" in vba_plate["code"]
+    )
+
+    vba_dim = routes_copilot._rule_vba("선형 치수 기입")
+    assert vba_dim and "AddDimAligned" in vba_dim["code"]
+
+    vba_color = routes_copilot._rule_vba("도면 엔티티 색상 변경")
+    assert vba_color and "For Each e In ThisDrawing.ModelSpace" in vba_color["code"]
+
+    vba_txt = routes_copilot._rule_vba("문자 '승인도'")
+    assert vba_txt and 'AddText "승인도"' in vba_txt["code"]
+
+    # 5. New Knowledge Base articles
+    assert any(
+        "오버레이" in item["q"] or "따라그리기" in item["q"]
+        for item in kb.search("이미지", "cad2d")
+    )
+    assert any("뷰큐브" in item["q"] for item in kb.search("뷰큐브", "model3d"))
+    assert any("바운딩 박스" in item["q"] for item in kb.search("바운딩 박스", "model3d"))
+    assert any("3단 Fallback" in item["q"] for item in kb.search("Fallback", "cad2d"))
+    assert any("AI Agent" in item["q"] for item in kb.search("에이전트", "admin"))
+    assert any("심화 분석" in item["q"] for item in kb.search("설계점검", "cad2d"))

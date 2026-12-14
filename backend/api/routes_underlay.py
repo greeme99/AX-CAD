@@ -211,6 +211,18 @@ def _page(row: UnderlayFile, n: int) -> None:
         raise ApiError(404, "UNDERLAY_PAGE", "없는 페이지입니다")
 
 
+@router.get("/api/underlays/{underlay_id}/pages/{page}/layers")
+def layers(underlay_id: str, page: int, user: CurrentUser, db: Db) -> Any:
+    """The PDF optional-content layers on this page (name + default on/off)."""
+    row = get_underlay(db, user, underlay_id)
+    _page(row, page)
+    try:
+        result = worker.run(ops.layers, row.kind, _path(row), page, timeout_s=30)
+    except UnderlayError as exc:
+        raise _err(exc) from None
+    return body(result)
+
+
 @router.get("/api/underlays/{underlay_id}/pages/{page}/vectors")
 def vectors(underlay_id: str, page: int, user: CurrentUser, db: Db) -> Any:
     row = get_underlay(db, user, underlay_id)
