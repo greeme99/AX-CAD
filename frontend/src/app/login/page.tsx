@@ -6,6 +6,10 @@ import { api, errText, setTokens } from "@/lib/api";
 import { btnPrimary, card, Err, field, Field } from "@/components/ui";
 import { ThemeToggle } from "@/components/ThemeToggle";
 
+// public demo only (e.g. Vercel): "id:password" of a non-admin trial account, inlined at build time.
+// Unset in intranet/desktop builds, so no hint is shown there.
+const demo = process.env.NEXT_PUBLIC_DEMO_LOGIN?.split(":", 2);
+
 function LoginForm() {
   const router = useRouter();
   const next = useSearchParams().get("next");
@@ -56,6 +60,12 @@ function LoginForm() {
         <Field label="비밀번호">
           <input name="password" type="password" required autoComplete="current-password" className={field} placeholder="비밀번호 입력" />
         </Field>
+        {demo?.length === 2 && (
+          <p className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
+            체험용 계정 — 아이디: <code className="font-mono text-foreground">{demo[0]}</code> / 비밀번호:{" "}
+            <code className="font-mono text-foreground">{demo[1]}</code>
+          </p>
+        )}
         <Err text={error} />
         <button type="submit" disabled={busy} aria-busy={busy} className={`${btnPrimary} w-full py-2 text-base`}>
           {busy ? "로그인 중..." : "로그인"}

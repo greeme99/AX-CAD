@@ -22,6 +22,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend.api import (
     routes_admin,
+    routes_agent,
     routes_assembly,
     routes_blocks,
     routes_bom,
@@ -95,6 +96,7 @@ app.include_router(routes_quote.router)
 app.include_router(routes_bom.router)
 app.include_router(routes_system.router)
 app.include_router(routes_copilot.router)
+app.include_router(routes_agent.router)
 app.include_router(routes_assembly.router)
 app.include_router(routes_cam.router)
 app.include_router(routes_cae.router)

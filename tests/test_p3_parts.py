@@ -25,7 +25,9 @@ def test_production_drawing(client, world, name):
     r = client.post(f"/api/documents/{world.doc}/drawing", json=body, headers=dz)
     assert r.status_code == 200, r.text
     rid = r.json()["data"]["revision_id"]
-    doc = ezdxf.read(io.StringIO((main_var(client) / "uploads" / f"{rid}.dxf").read_text()))
+    doc = ezdxf.read(
+        io.StringIO((main_var(client) / "uploads" / f"{rid}.dxf").read_text(encoding="utf-8"))
+    )
     assert not doc.audit().has_errors
     msp = doc.modelspace()
     measured = [d.get_measurement() for d in msp.query("DIMENSION")]

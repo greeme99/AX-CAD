@@ -1,16 +1,10 @@
-"""Optional LLM fallback (off by default). Only questions the rules and the help base cannot answer
-go out, only when an administrator turned it on and a key is set, and only with a summary of the
-screen: page and document type, feature-type counts and finding codes. Drawing files, coordinates,
-names and quote amounts never leave the PC. The answer is shown as plain text; it never runs a
-command.
+"""Local Ollama provider (explicit selection only) and shared Copilot privacy/rate-limit helpers.
 
-Key: AXCAD_EXAONE_API_KEY (or EXAONE_API_KEY) in the environment wins over the one saved from the
-admin screen (<var>/copilot.json, never returned by the API).
-
-Fallback order (2026-11-08 AI Copilot API guide; 2nd step changed to K-EXAONE 2.5 on 2026-11-11):
-rules -> K-EXAONE 2.5 (EXAONE API, OpenAI-compatible) -> Ollama on this PC (OLLAMA_MODELS; code
-first for LISP). Standard library only: the installed app gets no openai package. EXAONE is reached
-at its one fixed address and Ollama on this PC only (localhost)."""
+3-Tier Fallback order is handled in routes_copilot.py:
+  Rulebase -> GEMINI_API_KEY (free tier) -> Antigravity-SDK.
+Ollama is completely independent of the 3-tier fallback and runs ONLY when explicitly selected
+(engine="ollama") on this PC (http://localhost...).
+"""
 
 import json
 import os
@@ -24,10 +18,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
-EXAONE_MODEL = "k-exaone_v2.5"
-EXAONE_URL = "https://api.exaone.ai/v1/chat/completions"  # fixed: the key header goes nowhere else
-EXAONE_MAX_TOKENS = 4096  # the model always reasons first and max_tokens counts the reasoning
-EXAONE_TIMEOUT_S = 60.0
 OLLAMA_MODELS = ("qwen3:4b-q4_K_M", "qwen2.5-coder:7b-instruct-q4_K_M")  # general, then code
 OLLAMA_URL = "http://localhost:11434/v1"
 OLLAMA_URL_RE = re.compile(
@@ -37,12 +27,11 @@ TEMPERATURE = 0.2
 MAX_TOKENS = 2048
 TIMEOUT_S = 20.0
 OLLAMA_TIMEOUT_S = 120.0  # a 7B model on a PC CPU is slow
-KEY_RE = re.compile(r"^[A-Za-z0-9_.~+/=\-]{1,200}$")  # RFC 6750 token chars: header-safe
 MAX_ANSWER = 4000
 MAX_QUESTION = 500
 MAX_RESPONSE = 1_000_000  # bytes read from the LLM
 RATE = (10, 60.0)  # calls per window seconds, per user
-DAILY = 200  # calls per day, all users of this server process together (the key's quota)
+DAILY = 200  # calls per day, all users of this server process together
 SECRET_RE = re.compile(
     r"[\w.+-]+@[\w-]+\.[\w.-]+|\d[\d-]{6,}\d"
 )  # e-mails, phone / account numbers
@@ -52,9 +41,7 @@ SYSTEM = (
     "기계 설계·제조 공정·원가 견적(재료비·노무비·경비)의 일반 지식은 답해도 됩니다."
 )
 
-
-# Track 11: Text to Draw when the rules cannot — the LLM writes AX-LISP, which the screen's own
-# interpreter then checks and runs (no other code path); only the sentence goes out
+# Track 11: Text to Draw — AX-LISP system prompt
 LISP_SYSTEM = (
     "당신은 AX-CAD의 AX-LISP(AutoLISP 부분집합) 작성기입니다. 사용자 문장을 2D 도면으로 그리는 "
     "AX-LISP 코드만 출력하세요(설명·마크다운 없이). 단위 mm, 원점 (0 0). 쓸 수 있는 것: defun setq if cond "
@@ -79,19 +66,21 @@ class Provider(Protocol):
 
     def lisp(self, sentence: str) -> str: ...
 
+    def code(self, system: str, prompt: str) -> str: ...
+
 
 Post = Callable[..., tuple[int, bytes]]
 
 
 def _code(text: str) -> str:
-    """LISP from a model's answer: no fences, no qwen3 <think> block."""
+    """Code from a model's answer: no fences, no qwen3 <think> block."""
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
     return re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", text.strip())[:MAX_LISP]
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args: Any, **kwargs: Any) -> None:
-        return None  # the key header must never follow a redirect to another host
+        return None
 
 
 _OPENER = urllib.request.build_opener(_NoRedirect)
@@ -109,59 +98,11 @@ def _post(
         return e.code, b""
 
 
-class Exaone:
-    """K-EXAONE 2.5 through the EXAONE API (OpenAI-compatible). It cannot skip reasoning, so a
-    question gets reasoning_effort "low" (fast) and LISP "high" (code); the reasoning itself
-    (message.reasoning_content) is never read, kept or shown. Sampling is the vendor's recommendation
-    (temperature 1.0, top_p 0.95)."""
-
-    name = "exaone"
-
-    def __init__(self, key: str, post: Post | None = None):
-        self._key, self._post = key, post or _post
-        self.model: str | None = None
-
-    def answer(self, question: str, context: dict[str, Any]) -> str:
-        prompt = f"[화면 요약]\n{json.dumps(context, ensure_ascii=False)}\n\n[질문]\n{question}"
-        return self._chat(SYSTEM, prompt, "low")[:MAX_ANSWER]
-
-    def lisp(self, sentence: str) -> str:
-        return _code(self._chat(LISP_SYSTEM, sentence, "high"))
-
-    def _chat(self, system: str, prompt: str, effort: str) -> str:
-        payload = {
-            "model": EXAONE_MODEL,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": prompt},
-            ],
-            "max_tokens": EXAONE_MAX_TOKENS,
-            "temperature": 1.0,
-            "top_p": 0.95,
-            "reasoning_effort": effort,
-            "stream": False,
-        }
-        headers = {"content-type": "application/json", "authorization": f"Bearer {self._key}"}
-        try:
-            status, raw = self._post(
-                EXAONE_URL, json.dumps(payload).encode(), headers, EXAONE_TIMEOUT_S
-            )
-        except (OSError, ValueError):  # URLError, timeouts, TLS, bad header values
-            raise LlmError("LLM 서버에 연결하지 못했습니다") from None
-        if status != 200:
-            raise LlmError(f"LLM 응답 오류 ({status})")
-        try:
-            text = json.loads(raw)["choices"][0]["message"]["content"]
-        except (KeyError, IndexError, TypeError, ValueError):
-            raise LlmError("LLM 응답을 읽지 못했습니다") from None
-        if not isinstance(text, str) or not text.strip():  # also: all tokens spent on reasoning
-            raise LlmError("LLM이 빈 답을 보냈습니다")
-        self.model = EXAONE_MODEL
-        return text.strip()
+_ONE_AT_A_TIME = threading.Semaphore(1)  # one local Ollama request at a time on this PC
 
 
 class Ollama:
-    """Models on this PC through Ollama's OpenAI-compatible API (the key is ignored by Ollama)."""
+    """Models on this PC through Ollama's OpenAI-compatible API (explicit selection only)."""
 
     name = "ollama"
 
@@ -174,12 +115,26 @@ class Ollama:
     def answer(self, question: str, context: dict[str, Any]) -> str:
         prompt = f"[화면 요약]\n{json.dumps(context, ensure_ascii=False)}\n\n[질문]\n{question}"
         text = re.sub(
-            r"<think>.*?</think>", "", self._chat(SYSTEM, prompt, OLLAMA_MODELS), flags=re.DOTALL
+            r"<think>.*?</think>",
+            "",
+            self._chat_locked(SYSTEM, prompt, OLLAMA_MODELS),
+            flags=re.DOTALL,
         )
         return text.strip()[:MAX_ANSWER]
 
     def lisp(self, sentence: str) -> str:
-        return _code(self._chat(LISP_SYSTEM, sentence, OLLAMA_MODELS[::-1]))  # the code model first
+        return self.code(LISP_SYSTEM, sentence)
+
+    def code(self, system: str, prompt: str) -> str:
+        return _code(self._chat_locked(system, prompt, OLLAMA_MODELS[::-1]))  # code model first
+
+    def _chat_locked(self, system: str, prompt: str, models: tuple[str, ...]) -> str:
+        if not _ONE_AT_A_TIME.acquire(timeout=OLLAMA_TIMEOUT_S):
+            raise LlmError("다른 Ollama 요청을 처리하고 있습니다. 잠시 뒤 다시 시도하세요")
+        try:
+            return self._chat(system, prompt, models)
+        finally:
+            _ONE_AT_A_TIME.release()
 
     def _chat(self, system: str, prompt: str, models: tuple[str, ...]) -> str:
         headers = {"content-type": "application/json", "authorization": "Bearer ollama"}
@@ -213,41 +168,6 @@ class Ollama:
         raise error
 
 
-_ONE_AT_A_TIME = threading.Semaphore(1)  # one LLM request at a time on this PC
-
-
-class Chain:
-    """EXAONE, then Ollama: the first that answers; one request at a time."""
-
-    def __init__(self, members: list[Provider]):
-        self.members = members
-        self.name = "+".join(m.name for m in members)
-        self.model: str | None = None
-
-    def answer(self, question: str, context: dict[str, Any]) -> str:
-        return self._first(lambda m: m.answer(question, context))
-
-    def lisp(self, sentence: str) -> str:
-        return self._first(lambda m: m.lisp(sentence))
-
-    def _first(self, ask: Callable[[Provider], str]) -> str:
-        if not _ONE_AT_A_TIME.acquire(timeout=OLLAMA_TIMEOUT_S):
-            raise LlmError("다른 LLM 요청을 처리하고 있습니다. 잠시 뒤 다시 시도하세요")
-        try:
-            errors = []
-            for m in self.members:
-                try:
-                    out = ask(m)
-                except LlmError as e:
-                    errors.append(f"{m.name}: {e}")
-                    continue
-                self.model = f"{m.name}/{m.model}"
-                return out
-            raise LlmError("모든 LLM이 응답하지 못했습니다 — " + "; ".join(errors))
-        finally:
-            _ONE_AT_A_TIME.release()
-
-
 # --- settings ----------------------------------------------------------------------------------
 
 _lock = threading.Lock()
@@ -267,64 +187,32 @@ def load(var_dir: Path) -> dict[str, Any]:
 
 def save(
     var_dir: Path,
-    enabled: bool | None,
-    key: str | None,
     ollama_enabled: bool | None = None,
     ollama_url: str | None = None,
 ) -> dict[str, Any]:
-    """Update the saved settings; key "" clears it, None keeps it."""
+    """Update saved Ollama settings (localhost only)."""
     if ollama_url is not None and not OLLAMA_URL_RE.fullmatch(ollama_url):
         raise ValueError("Ollama is reached on this PC only (http://localhost...)")
     with _lock:
-        data = load(var_dir)
-        if enabled is not None:
-            data["llm_enabled"] = enabled
+        prev = load(var_dir)
+        data: dict[str, Any] = {
+            "ollama_enabled": bool(prev.get("ollama_enabled")),
+            "ollama_url": _ollama_url(var_dir),
+        }
         if ollama_enabled is not None:
             data["ollama_enabled"] = ollama_enabled
         if ollama_url is not None:
             data["ollama_url"] = ollama_url
-        data.pop("gemini_api_key", None)  # the Gemini step is gone: drop a key saved for it
-        if key is not None:
-            if key:
-                data["exaone_api_key"] = key
-            else:
-                data.pop("exaone_api_key", None)
         p = _path(var_dir)
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(".tmp")
-        # owner only on POSIX; on Windows the per-user data folder (%LOCALAPPDATA%) protects it
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         if hasattr(os, "fchmod"):
-            os.fchmod(fd, 0o600)  # a stale .tmp keeps its old mode through O_CREAT
+            os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(data, fh)
         os.replace(tmp, p)
         return data
-
-
-def key_of(var_dir: Path) -> tuple[str | None, str | None]:
-    """(key, where it comes from: "env" | "saved" | None)."""
-    env = (os.environ.get("AXCAD_EXAONE_API_KEY") or os.environ.get("EXAONE_API_KEY") or "").strip()
-    if env:
-        return (env, "env") if KEY_RE.fullmatch(env) else (None, None)
-    saved = load(var_dir).get("exaone_api_key")  # a hand-edited file gets the same check
-    return (saved, "saved") if isinstance(saved, str) and KEY_RE.fullmatch(saved) else (None, None)
-
-
-def public(var_dir: Path) -> dict[str, Any]:
-    """Settings as the API shows them: never the key itself."""
-    key, src = key_of(var_dir)
-    return {
-        "llm_enabled": bool(load(var_dir).get("llm_enabled")),
-        "llm_configured": key is not None,
-        "key_source": src,
-        "provider": "exaone",
-        "model": EXAONE_MODEL,
-        "exaone_model": EXAONE_MODEL,  # absent from older servers: the screen warns (BUG-61)
-        "ollama_enabled": bool(load(var_dir).get("ollama_enabled")),
-        "ollama_url": _ollama_url(var_dir),
-        "ollama_models": list(OLLAMA_MODELS),
-    }
 
 
 def _ollama_url(var_dir: Path) -> str:
@@ -332,15 +220,20 @@ def _ollama_url(var_dir: Path) -> str:
     return url if isinstance(url, str) and OLLAMA_URL_RE.fullmatch(url) else OLLAMA_URL
 
 
-def provider(var_dir: Path) -> Provider | None:
-    """EXAONE (on and keyed), then Ollama (on), as one chain; None when neither is."""
-    data, (key, _) = load(var_dir), key_of(var_dir)
-    members: list[Provider] = []
-    if data.get("llm_enabled") and key:
-        members.append(Exaone(key))
-    if data.get("ollama_enabled"):
-        members.append(Ollama(_ollama_url(var_dir)))
-    return Chain(members) if members else None
+def public(var_dir: Path) -> dict[str, Any]:
+    """Ollama settings as the API shows them."""
+    return {
+        "ollama_enabled": bool(load(var_dir).get("ollama_enabled")),
+        "ollama_url": _ollama_url(var_dir),
+        "ollama_models": list(OLLAMA_MODELS),
+    }
+
+
+def ollama_provider(var_dir: Path) -> Ollama | None:
+    """Return local Ollama provider when enabled by admin; None otherwise."""
+    if not load(var_dir).get("ollama_enabled"):
+        return None
+    return Ollama(_ollama_url(var_dir))
 
 
 class RateLimit:
@@ -379,7 +272,7 @@ LIMIT = RateLimit()
 def summary(
     page: str, doc_type: str | None, features: list[dict[str, Any]], findings: list[dict[str, Any]]
 ) -> dict[str, Any]:
-    """What the LLM may see: counts and codes only (no names, coordinates, files or amounts)."""
+    """What the AI may see: counts and codes only (no names, coordinates, files or amounts)."""
     counts: dict[str, int] = {}
     for f in features:
         counts[f["feature_type"]] = counts.get(f["feature_type"], 0) + 1

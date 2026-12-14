@@ -213,6 +213,10 @@ async function fail(res: Response): Promise<never> {
 }
 
 export async function api<T>(path: string, init: Init = {}): Promise<T> {
+  if (process.env.NEXT_PUBLIC_STATIC_DEMO === "1") {
+    const { staticDemoApi } = await import("./staticDemo");
+    return staticDemoApi<T>(path, init);
+  }
   let res: Response;
   try {
     res = await request(path, init);
@@ -226,6 +230,9 @@ export async function api<T>(path: string, init: Init = {}): Promise<T> {
 
 // an authenticated binary (a page image of an underlay): <img src> cannot send the Bearer header
 export async function apiBlob(path: string, init: Init = {}): Promise<Blob> {
+  if (process.env.NEXT_PUBLIC_STATIC_DEMO === "1") {
+    return new Blob([], { type: "application/octet-stream" });
+  }
   const res = await request(path, init);
   if (!res.ok) return fail(res);
   return res.blob();

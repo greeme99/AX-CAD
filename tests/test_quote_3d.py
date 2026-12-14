@@ -267,7 +267,9 @@ def test_quote_of_a_drawing_made_from_3d(client, world, estimator):  # noqa: F81
         headers=world.h["designer"],
     )
     rid = r.json()["data"]["revision_id"]
-    doc = ezdxf.read(io.StringIO((main_var(client) / "uploads" / f"{rid}.dxf").read_text()))
+    doc = ezdxf.read(
+        io.StringIO((main_var(client) / "uploads" / f"{rid}.dxf").read_text(encoding="utf-8"))
+    )
     (callout,) = [m.dxf.handle for m in doc.modelspace().query("MULTILEADER")]
     resp = client.post("/api/quotes", json={"revision_id": rid, "qty": 1}, headers=estimator)
     assert resp.status_code == 200, resp.text

@@ -10,10 +10,12 @@
       "도우미",
       "무엇",
       "뭘",
-      "기능"
+      "기능",
+      "ai",
+      "assistant"
     ],
-    "q": "Copilot은 무엇을 하나요?",
-    "a": "Copilot은 두 탭입니다. Drawing 탭의 '문장으로 그리기'는 '100x50 사각형', '지름 30 높이 50 원통', 'M8 탭 구멍 4개' 같은 문장으로 명령을 만들고(미리보기 후 실행), 'LISP'는 AutoLISP 문법(defun·command·polar…)으로 그립니다. Support 탭의 '설계 점검'(견적 화면은 '견적 조언')은 지금 문서의 문제와 고칠 방법을, '질문'은 사용법 답변을, '도움말'은 화면별 안내를 보여 줍니다. 패널은 오른쪽 위 Copilot 버튼이나 Ctrl+. 로 열고 닫습니다."
+    "q": "AI-assistant는 무엇을 하나요?",
+    "a": "AI-assistant는 세 개의 메인 탭으로 구성됩니다. ① Drawing 탭: '문장으로 그리기'(2D/3D 자연어로 그리기 및 LISP/피처 생성), 'LISP'(AutoLISP/Visual LISP 문법 실행 및 AI 자동 생성), 'VBA'(AutoCAD 호환 VBA 매크로 실행 및 AI 자동 생성). ② Support 탭: '설계 점검'(DFM 규칙 점검 및 AI 심화 분석), '견적 조언'(견적 검증 결과와 원가 절감 방안), '질문'(도면/견적/가공 질의응답), '도움말'(화면별 단축키와 가이드). ③ AI Agent 탭: 일반 사용자의 실시간 대화 지원(Gemini API) 및 관리자(Admin) 전용 소스코드 분석·수정 자율 에이전트(Antigravity SDK). 상단에서 3단 Fallback(Rulebase → Gemini API → Antigravity-SDK) 또는 특정 모델(Rulebase, Gemini API, Antigravity-SDK, Ollama)을 선택할 수 있으며, 패널은 Ctrl+. 또는 Esc로 여닫습니다."
   },
   {
     "id": "nl-examples",
@@ -27,10 +29,11 @@
       "예문",
       "문장",
       "말로",
-      "자연어"
+      "자연어",
+      "그리기"
     ],
     "q": "어떤 문장을 명령으로 바꿀 수 있나요?",
-    "a": "2D: '100x50 사각형 (10,20)', '정사각형 50', '반지름 20 원 (0,0)', '(0,0)에서 (100,0)까지 선', '길이 100 각도 30 선', '육각형 반지름 30', \"문자 '품번 A-01' (0,-20)\". 3D: '100x50x20 상자', '지름 30 높이 50 원통', '반지름 20 구', 'M8 탭 구멍 4개 깊이 15', 'M10x30 볼트 8개', 'M10 너트 8개'. 실행 전 미리보기가 나오고, 2D 명령은 Ctrl+Z로 되돌릴 수 있습니다."
+    "a": "2D: '100x50 사각형 (10,20)', '정사각형 50', '반지름 20 원 (0,0)', '(0,0)에서 (100,0)까지 선', '길이 100 각도 30 선', '육각형 반지름 30', \"문자 '품번 A-01' (0,-20)\", '가로 치수 (0,0)에서 (100,0)', '이미지 언더레이', '자동 따라그리기', '자동 치수 기입'. 3D: '100x50x20 상자', '지름 30 높이 50 원통', '반지름 20 구', 'M8 탭 구멍 4개 깊이 15', 'M10x30 볼트 8개', 'M10 너트 8개', '두께 2 판금', '탑뷰 보기', '바운딩 박스'. 실행 전 미리보기가 나오며 2D 명령은 Ctrl+Z로 되돌릴 수 있습니다."
   },
   {
     "id": "snap",
@@ -496,8 +499,9 @@
     ],
     "keywords": [
       "llm",
-      "exaone",
-      "엑사원",
+      "gemini",
+      "antigravity",
+      "fallback",
       "ai",
       "인공지능",
       "챗",
@@ -506,8 +510,8 @@
       "올라마",
       "로컬"
     ],
-    "q": "LLM(EXAONE·Ollama) 연결",
-    "a": "Copilot은 규칙 → K-EXAONE 2.5(EXAONE API) → 이 PC의 Ollama(qwen3:4b, LISP는 qwen2.5-coder:7b 먼저) 순서로 답합니다. 관리자가 Support 탭 LLM 설정에서 EXAONE 키(환경변수 EXAONE_API_KEY 권장, PC 설치본은 axcad.env에도 가능)나 Ollama 사용을 켜야 하며(기본 꺼짐), Ollama는 이 PC(http://localhost:11434/v1)만 연결합니다. 도면 원본·좌표·이름은 보내지 않고 질문 문장(가림 처리)·화면 종류·점검 결과 코드만 보내며, LLM이 만든 LISP는 미리보기 후 사용자가 실행합니다. Ollama 준비: ollama pull qwen3:4b-q4_K_M, ollama pull qwen2.5-coder:7b-instruct-q4_K_M."
+    "q": "AI-assistant 3단 Fallback 및 Ollama 지정 연결",
+    "a": "AI-assistant는 기본으로 3단 Fallback(1단 Rulebase → 2단 GEMINI_API_KEY(무료) → 3단 Antigravity-SDK) 순서로 답하며, 상단 엔진 선택에서 특정 모델(Rulebase, Gemini API, Antigravity-SDK, Ollama)을 직접 지정할 수 있습니다. Ollama는 3단 Fallback과 무관하게 '지정 · Ollama (로컬 PC)' 선택 시에만 동작하며, 관리자가 Support 도움말 탭의 Ollama 설정에서 활성화(http://localhost:11434/v1)해야 합니다. Ollama 준비: ollama pull qwen3:4b-q4_K_M, ollama pull qwen2.5-coder:7b-instruct-q4_K_M."
   },
   {
     "id": "shortcut",
@@ -668,7 +672,202 @@
       "스캔",
       "배경 도면"
     ],
-    "q": "PDF나 DWF 도면을 깔고 그 위에 그릴 수 있나요?",
-    "a": "2D 도면 화면의 '언더레이' 패널(또는 명령행 PDFATTACH)로 PDF·DWFx 파일을 올리면 도면 아래에 깔립니다(고전 DWF는 지원하지 않음). 삽입점·축척·회전·페이지·페이드·대비·흑백·클립을 조정하고, UALIGN(두 점 정렬)·ULENGTH(실제 길이로 축척)·UCLIP(클립)을 쓸 수 있으며, 벡터 PDF는 끝점·중심 등에 스냅됩니다(UOSNAP, PDFOSNAP, DWFOSNAP으로 끔). PDFIMPORT는 벡터 선·호·원·문자를 일반 도면 객체로 가져옵니다(스캔본은 불가). PDF 출력에도 같은 배치로 인쇄되고, 같은 파일은 프로젝트에 한 번만 저장되며 수정은 되돌리기가 됩니다."
+    "q": "PDF, 이미지, DWF 도면을 깔고 그 위에 그릴 수 있나요?",
+    "a": "2D 도면 화면의 '언더레이' 패널(또는 명령행 PDFATTACH)로 PDF·DWFx뿐 아니라 이미지(PNG, JPG, JPEG, SVG, WEBP, BMP) 파일도 올려 도면 아래에 오버레이할 수 있습니다. 이미지는 자동으로 1페이지 PDF 언더레이로 변환되어 즉시 표시되며, 삽입점·축척·회전·페이드·대비를 조절할 수 있습니다. 특히 업로드된 이미지에서 '자동 따라그리기(Auto-trace)'를 실행하면 외곽선 LWPOLYLINE/원/호가 자동 생성되고, '자동 치수 기입(Auto-dimensioning)'을 통해 가로/세로 주요 치수가 도면에 즉시 생성됩니다."
+  },
+  {
+    "id": "image-overlay-trace",
+    "pages": [
+      "cad2d"
+    ],
+    "keywords": [
+      "이미지",
+      "오버레이",
+      "언더레이",
+      "png",
+      "jpg",
+      "svg",
+      "사진",
+      "스캔",
+      "따라그리기",
+      "자동",
+      "외곽선",
+      "트레이스",
+      "trace",
+      "치수",
+      "치수 기입"
+    ],
+    "q": "이미지(PNG·JPG·SVG) 업로드, 자동 따라그리기, 치수 기입은 어떻게 쓰나요?",
+    "a": "2D 도면 좌측/상단 도구 모음의 '이미지/PDF 언더레이' 버튼이나 명령행 IMAGEATTACH로 이미지(PNG, JPG, SVG, WEBP, BMP)를 선택하면 도면 배경에 오버레이됩니다. 언더레이 패널에서 ① '자동 따라그리기(Auto-trace)'를 누르면 이미지 윤곽선을 감지하여 닫힌 폴리라인과 원·호 형상으로 자동 변환합니다. ② '자동 치수 기입'을 누르면 추출된 윤곽의 최대 폭·높이 및 주요 피처에 선형 치수(DLI)와 반지름 치수가 자동으로 배치됩니다. 또한 Drawing 탭에서 '이미지 따라그리기', '외곽선 추출', '자동 치수 기입'이라고 입력해도 실행할 수 있습니다."
+  },
+  {
+    "id": "viewcube-3d",
+    "pages": [
+      "model3d"
+    ],
+    "keywords": [
+      "뷰큐브",
+      "viewcube",
+      "시점",
+      "카메라",
+      "탑뷰",
+      "정면도",
+      "우측면도",
+      "등각",
+      "아이소",
+      "방향"
+    ],
+    "q": "3D 뷰큐브(ViewCube)와 시점 전환은 어떻게 쓰나요?",
+    "a": "3D 화면 우측 상단에 뷰큐브(ViewCube)가 상시 표시됩니다. 정면(Front), 평면(Top), 우측면(Right), 배면(Back), 저면(Bottom), 좌측면(Left) 및 각 모서리/꼭짓점을 클릭하면 26개 시점으로 즉시 부드럽게 전환됩니다. 키보드 방향키와 Tab으로 뷰큐브 면을 포커스 탐색할 수 있으며, Esc를 누르면 렌더 모드 팝업이 닫히거나 기본 등각투영(Isometric)으로 복귀합니다. 큐브 위의 '홈' 버튼으로 기본 뷰로 돌아갈 수 있고 투영 모드(원근 투영/직교 투영)를 전환할 수 있습니다."
+  },
+  {
+    "id": "bounding-box-3d",
+    "pages": [
+      "model3d"
+    ],
+    "keywords": [
+      "바운딩 박스",
+      "바운딩박스",
+      "bounding box",
+      "외곽",
+      "크기",
+      "호버",
+      "하이라이트",
+      "치수",
+      "부피"
+    ],
+    "q": "3D 모델의 마우스 호버 및 바운딩 박스(Bounding Box) 확인 방법은?",
+    "a": "3D 뷰포트에서 마우스 커서를 솔리드 몸체 위에 올리면 해당 파트가 즉시 하이라이트되며 외곽 바운딩 박스(Bounding Box) 와이어프레임과 가로×세로×높이(L×W×H mm) 치수 라벨이 반투명 오버레이로 표시됩니다. 파트를 클릭하면 좌측 피처 트리와 속성창에 해당 몸체가 선택되고 재질, 표면적, 부피, 무게 정보가 동기화되어 표시됩니다."
+  },
+  {
+    "id": "layers-cross-sync",
+    "pages": [
+      "cad2d"
+    ],
+    "keywords": [
+      "레이어",
+      "눈",
+      "자물쇠",
+      "잠금",
+      "숨기기",
+      "동기화",
+      "layer",
+      "eye",
+      "lock"
+    ],
+    "q": "2D 레이어 눈(Eye)/자물쇠(Lock) 아이콘과 4방향 동기화는 어떻게 작동하나요?",
+    "a": "2D 도면 좌측 레이어 목록의 각 항목 옆에 눈(보이기/숨기기)과 자물쇠(잠금/해제) SVG 아이콘이 제공됩니다. 눈 아이콘을 끄면 해당 레이어의 모든 객체가 뷰포트에서 즉시 숨겨지며 속성창, 작업 내역, 상태표시줄의 활성 요소와 4방향으로 동기화됩니다. 자물쇠 아이콘을 켜면 해당 레이어의 객체는 선택 및 편집이 금지되며, 실수로 편집을 시도할 경우 상단에 '잠긴 레이어 복구 배너'가 나타나 원클릭으로 잠금을 해제할 수 있습니다."
+  },
+  {
+    "id": "ai-fallback-engines",
+    "pages": [
+      "*"
+    ],
+    "keywords": [
+      "ai",
+      "fallback",
+      "폴백",
+      "3단",
+      "엔진",
+      "gemini",
+      "antigravity",
+      "ollama",
+      "모델",
+      "선택"
+    ],
+    "q": "AI-assistant의 3단 Fallback과 모델 지정 선택은 어떻게 쓰나요?",
+    "a": "AI-assistant 패널 상단 엔진 선택에서 원하는 동작 방식을 고를 수 있습니다. ① '자동 · 3단 Fallback': 1단 Rulebase(빠르고 비용 없는 로컬 규칙) → 2단 GEMINI_API_KEY(무료 티어 빠른 답변) → 3단 Antigravity-SDK(심층 추론) 순서로 자동 전환됩니다. ② '지정 · Rulebase': 로컬 규칙만 사용(외부 네트워크 차단). ③ '지정 · GEMINI_API_KEY (무료)': Google AI Studio 무료 키로 직접 호출. ④ '지정 · Antigravity-SDK': SDK 직접 호출. ⑤ '지정 · Ollama (로컬 PC)': 이 PC에서 실행 중인 Ollama(qwen3/qwen2.5-coder)로 인터넷 연결 없이 실행. 선택된 엔진은 로컬 스토리지에 자동 저장됩니다."
+  },
+  {
+    "id": "ai-agent-tab",
+    "pages": [
+      "*"
+    ],
+    "keywords": [
+      "agent",
+      "에이전트",
+      "ai agent",
+      "관리자",
+      "admin",
+      "코드",
+      "수정",
+      "자율"
+    ],
+    "q": "AI Agent 탭에서 일반 질의응답과 Admin 코드 수정은 어떻게 쓰나요?",
+    "a": "AI-assistant 세 번째 탭인 'AI Agent'는 사용자의 권한에 따라 안전하게 동작합니다. 일반 사용자(DESIGNER, ESTIMATOR, REVIEWER 등)는 '일반 실시간 대응' 모드로 도면 작도, 모델링, 견적 질문을 멀티턴 대화로 실시간 답변받습니다(서버 파일 접근 불가). ADMIN 권한 사용자는 'Admin 코드 수정' 토글을 켜서 AX-CAD 프로그램 소스코드 분석 및 수정을 자율 에이전트(Antigravity SDK)에 요청할 수 있습니다. Admin 수정은 frontend/src, backend/api, core 디렉터리로 엄격히 제한되며, .env/시크릿/셸 실행은 차단되고 모든 수정 내역은 AuditLog에 영구 기록됩니다."
+  },
+  {
+    "id": "lisp-ai-generation",
+    "pages": [
+      "cad2d",
+      "model3d"
+    ],
+    "keywords": [
+      "lisp",
+      "autolisp",
+      "visual lisp",
+      "ai lisp",
+      "생성",
+      "대화상자",
+      "dcl",
+      "reactor"
+    ],
+    "q": "LISP 탭에서 코드를 작성·실행하고 AI로 자동 생성하려면?",
+    "a": "Drawing 탭의 'LISP' 하위 메뉴는 AutoLISP/Visual LISP 문법을 완벽히 지원합니다. command, entmake, vla-, DCL 대화상자(new_dialog, action_tile), vlr- 반응자를 모두 이 화면에서 바로 실행할 수 있습니다. 코드 에디터 상단의 'AI로 LISP 생성/수정' 입력창에 '120x80 판에 모서리 구멍 4개' 또는 'DCL 대화상자로 치수 묻기'처럼 입력하고 [AI 생성]을 누르면 3단 Fallback 또는 선택한 모델이 LISP 코드를 완성해 주며, [실행] 버튼으로 도면에 원클릭 반영됩니다."
+  },
+  {
+    "id": "vba-automation",
+    "pages": [
+      "cad2d"
+    ],
+    "keywords": [
+      "vba",
+      "매크로",
+      "macro",
+      "vbarun",
+      "thisdrawing",
+      "modelspace",
+      "ai vba"
+    ],
+    "q": "VBA 탭에서 AutoCAD 호환 매크로를 작성·실행하거나 AI로 생성하려면?",
+    "a": "Drawing 탭의 'VBA' 하위 메뉴는 AutoCAD VBA 문법(Sub Main(), Dim, For Each, ThisDrawing.ModelSpace)을 지원합니다. 선·원 그리기, 판과 구멍, 사용자 입력 받기, 색상 일괄 변경 등 예제가 내장되어 있고, 상단의 'AI로 VBA 생성/수정' 입력창에 원하는 자동화 작업을 입력하면 규칙 기반 또는 AI 모델이 VBA 코드를 자동 작성합니다. [실행]을 누르면 2D 도면에 즉시 적용되고 실행 취소(Ctrl+Z) 1회로 원상 복구됩니다. 작성한 매크로는 .bas로 내보내거나 PC 라이브러리에 저장해 명령행에서 VBARUN 매크로명으로 실행할 수 있습니다."
+  },
+  {
+    "id": "webgl-recovery",
+    "pages": [
+      "cad2d",
+      "model3d"
+    ],
+    "keywords": [
+      "webgl",
+      "그래픽",
+      "멈춤",
+      "복구",
+      "컨텍스트",
+      "context lost",
+      "화면 깨짐"
+    ],
+    "q": "3D/2D 그래픽 화면이 멈추거나 WebGL 오류가 발생하면 어떻게 복구하나요?",
+    "a": "GPU 절전 모드 복귀나 대용량 렌더링으로 브라우저의 WebGL 컨텍스트가 유실될 경우 화면 중앙에 '그래픽 렌더링 복구 오버레이'가 자동으로 나타납니다. [그래픽 화면 복구] 버튼을 누르면 작업 중이던 도면이나 3D 모델의 변경사항 손실 없이 WebGL 컨텍스트와 셰이더를 안전하게 재초기화하고 화면을 즉시 복원합니다."
+  },
+  {
+    "id": "dfm-ai-analysis",
+    "pages": [
+      "model3d",
+      "cad2d",
+      "quote"
+    ],
+    "keywords": [
+      "dfm",
+      "설계점검",
+      "견적조언",
+      "ai 분석",
+      "오류",
+      "경고",
+      "수정",
+      "심화분석"
+    ],
+    "q": "설계 점검(DFM)과 견적 조언에서 AI 심화 분석을 받으려면?",
+    "a": "Support 탭의 '설계 점검'(견적 화면은 '견적 조언')에서는 피처 실패, 얇은 몸체(두께 < 0.5mm), 깊은 드릴 구멍(L/D > 10), 열린 셸, 어셈블리 간섭, 2D 미폐합 윤곽선 등의 제조 문제점을 실시간 검출합니다. 상단의 [AI 심화 분석] 버튼을 클릭하면 현재 검출된 문제점의 가공 리스크와 우선 개선 권장사항, 구체적인 수정 가이드를 3단 Fallback 또는 선택한 AI 엔진이 심층 요약하여 제공합니다."
   }
 ]

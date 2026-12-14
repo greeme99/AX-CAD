@@ -68,7 +68,7 @@ ERRORS = [
     ("플랜지 외경 100 구멍 10 4개 PCD 120", "치수가 맞지 않습니다"),
     ("장공 길이 10 폭 20", "길이 > 폭"),
     ("문자 높이 5", "따옴표"),
-    ("치수", "먼저 그려"),
+    ("치수", "먼저 그리거나"),
     ("선택한 것 이동", "방향과 거리"),
     ("지름 10 원 500개", "1~360"),
     ("기둥 4개 배치", "기둥 크기"),
@@ -152,29 +152,29 @@ def test_draw_api(client, world, monkeypatch):
     assert r["source"] == "RULE" and '(command "REC"' in r["lisp"] and r["error"] is None
     r = post("지름 원").json()["data"]
     assert r["source"] == "RULE" and r["lisp"] is None and "지름" in r["error"]
-    monkeypatch.setattr(llm, "provider", lambda var: None)
-    r = post("집 모양을 그려 줘").json()["data"]
-    assert r["source"] == "NONE" and "LLM을 켜면" in r["error"]
+    from core.agent import runtime
 
     sent: list[str] = []
 
-    class Fake:
-        name, model = "fake", "m1"
+    def fake_gemini(prompt, *, system_instruction, **kw):
+        sent.append(prompt)
+        if "실패" in prompt:
+            raise ConnectionError("upstream detail that must not leak")
+        return '(command "L" (list 0 0) (list 50 50) "")', "m1"
 
-        def lisp(self, sentence):
-            sent.append(sentence)
-            if "실패" in sentence:
-                raise llm.LlmError("LLM 서버에 연결하지 못했습니다")
-            return '(command "L" (list 0 0) (list 50 50) "")'
+    def no_antigravity(prompt, *, system_instruction):
+        raise ConnectionError("antigravity down")
 
-    monkeypatch.setattr(llm, "provider", lambda var: Fake())
+    monkeypatch.setattr(runtime, "call_gemini_sync", fake_gemini)
+    monkeypatch.setattr(runtime, "call_antigravity_readonly_sync", no_antigravity)
     monkeypatch.setattr(llm, "LIMIT", llm.RateLimit())
     r = post("집 모양을\n그려 줘 a@b.com").json()["data"]
-    assert r["source"] == "LLM" and r["lisp"].startswith('(command "L"') and r["model"] == "m1"
+    assert r["source"] == "GEMINI" and r["lisp"].startswith('(command "L"') and r["model"] == "m1"
     assert sent == ["집 모양을 그려 줘 ***"]  # one line, the e-mail address scrubbed
-    r = post("실패하는 문장").json()["data"]
-    assert r["source"] == "NONE" and "연결하지 못했습니다" in r["error"]
-    # the LLM spends the administrator's key: a viewer gets the rules only
+    r = post("실패하는 문장").json()["data"]  # both AI tiers fail -> rule hint, no raw error
+    assert r["source"] == "NONE" and r["fallback_chain"] == ["RULE", "GEMINI", "ANTIGRAVITY"]
+    assert "GEMINI_API_KEY" in r["error"] and "upstream detail" not in r["error"]
+    # the AI tiers spend the server's key: a viewer gets the rules only
     r = post("집 모양을 그려 줘", world.h["viewer"]).json()["data"]
     assert r["source"] == "NONE" and len(sent) == 2
     assert routes_copilot.text2lisp.MAX_TEXT == 500
