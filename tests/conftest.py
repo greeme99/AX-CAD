@@ -22,6 +22,7 @@ PASSWORD = "correct-horse-1"
 load_env()
 TEST_URL = os.environ.get("TEST_DATABASE_URL")
 os.environ["DATABASE_URL"] = TEST_URL or ""  # tests must never fall back to the dev database
+os.environ["GEMINI_API_KEY"] = ""  # nor call Gemini/Antigravity with a real key from .env
 ALL_TABLES = (
     "users, user_roles, projects, project_members, documents, document_revisions, "
     "approvals, audit_logs"
@@ -40,7 +41,7 @@ def _schema():
     cfg.set_main_option("script_location", str(ROOT / "backend" / "db" / "migrations"))
     with engine().begin() as conn:  # leftover rows of newer feature types would block downgrades
         if conn.scalar(text("SELECT to_regclass('features')")) is not None:
-            conn.execute(text("TRUNCATE features"))
+            conn.execute(text("TRUNCATE features CASCADE"))
         if conn.scalar(text("SELECT to_regclass('quote_headers')")) is not None:
             conn.execute(text("TRUNCATE quote_headers CASCADE"))  # 0008 refuses approval history
         if conn.scalar(text("SELECT to_regclass('master_versions')")) is not None:

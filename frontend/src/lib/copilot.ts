@@ -11,18 +11,21 @@ export type Action =
   | { kind: "cad2d"; inputs: string[]; summary: string }
   | { kind: "feature"; feature_type: string; params: Record<string, unknown>; summary: string }
   | { kind: "dialog"; dialog: string; values: Record<string, unknown>; summary: string };
-export type Answer = { answer: string; source: "RULE" | "KB" | "LLM" | "NONE"; model?: string | null; actions: Action[]; findings: Finding[]; related: Topic[] };
+export type CopilotEngine = "auto" | "rule" | "gemini" | "antigravity" | "ollama";
+export type AnswerSource = "RULE" | "KB" | "GEMINI" | "ANTIGRAVITY" | "OLLAMA" | "NONE";
+export type Answer = {
+  answer: string;
+  source: AnswerSource;
+  model?: string | null;
+  fallback_chain?: string[];
+  actions: Action[];
+  findings: Finding[];
+  related: Topic[];
+};
 export type Settings = {
-  llm_enabled: boolean;
-  llm_configured: boolean;
-  key_source: "env" | "saved" | null;
-  provider: string;
-  model: string;
-  // absent while an older API (2.0.x) is still running after an update (BUG-61)
-  exaone_model?: string;
-  ollama_enabled?: boolean;
-  ollama_url?: string;
-  ollama_models?: string[];
+  ollama_enabled: boolean;
+  ollama_url: string;
+  ollama_models: string[];
 };
 
 /** What a page can do with a proposal; a page that cannot run a kind leaves it out. */
@@ -39,8 +42,41 @@ export type Handlers = {
 export type LispRun = { error: string | null; log: string[]; commands: string[]; applied: number };
 
 export const OPEN_KEY = "axcad.copilot.open";
-export const SOURCE_LABEL: Record<Answer["source"], string> = { RULE: "규칙", KB: "도움말", LLM: "LLM", NONE: "답 없음" };
+export const ENGINE_KEY = "axcad.copilot.engine";
+export const ENGINE_OPTIONS: { value: CopilotEngine; label: string; short: string }[] = [
+  { value: "auto", label: "자동 · 3단 Fallback (Rule → Gemini → Antigravity)", short: "3단 Fallback" },
+  { value: "rule", label: "지정 · Rulebase (로컬 규칙 전용)", short: "Rulebase" },
+  { value: "gemini", label: "지정 · GEMINI_API_KEY (무료)", short: "Gemini API" },
+  { value: "antigravity", label: "지정 · Antigravity-SDK", short: "Antigravity-SDK" },
+  { value: "ollama", label: "지정 · Ollama (로컬 PC)", short: "Ollama" },
+];
+export const SOURCE_LABEL: Record<AnswerSource, string> = {
+  RULE: "규칙(Rulebase)",
+  KB: "도움말(KB)",
+  GEMINI: "Gemini API",
+  ANTIGRAVITY: "Antigravity-SDK",
+  OLLAMA: "Ollama",
+  NONE: "답 없음",
+};
 export const SEVERITY_LABEL: Record<Severity, string> = { ERROR: "오류", WARN: "경고", INFO: "참고" };
+
+export function loadEngine(store: Pick<Storage, "getItem"> | undefined): CopilotEngine {
+  try {
+    const v = store?.getItem(ENGINE_KEY);
+    if (v === "auto" || v === "rule" || v === "gemini" || v === "antigravity" || v === "ollama") return v;
+    return "auto";
+  } catch {
+    return "auto";
+  }
+}
+
+export function saveEngine(store: Pick<Storage, "setItem"> | undefined, engine: CopilotEngine) {
+  try {
+    store?.setItem(ENGINE_KEY, engine);
+  } catch {
+    // convenience only
+  }
+}
 
 /** Saved open state; storage can be blocked (private window, previews): default closed. */
 export function loadOpen(store: Pick<Storage, "getItem"> | undefined): boolean {

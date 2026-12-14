@@ -3,13 +3,17 @@
 import { useEffect, useRef, useState } from "react";
 import { api, can, errText, type User } from "@/lib/api";
 import {
+  ENGINE_OPTIONS,
   findingsPath,
+  loadEngine,
   runnable,
+  saveEngine,
   SEVERITY_LABEL,
   SOURCE_LABEL,
   whereToRun,
   type Action,
   type Answer,
+  type CopilotEngine,
   type Finding,
   type Findings,
   type Settings,
@@ -18,13 +22,29 @@ import {
 import { useApi } from "@/lib/useApi";
 import { btn2, btnPrimary, field } from "@/components/ui";
 import { useCopilot } from "./CopilotProvider";
+import AgentTab from "./AgentTab";
 import DrawTab from "./DrawTab";
 import LispTab from "./LispTab";
 import VbaTab from "./VbaTab";
 
-type Tab = "drawing" | "support";
-type Sub = "text" | "lisp" | "vba" | "check" | "chat" | "help";
-type Msg = { role: "user" | "bot"; text: string; source?: Answer["source"]; model?: string | null; actions?: Action[]; related?: Topic[]; done?: string };
+type Tab = "drawing" | "support" | "agent";
+type Sub = "text" | "lisp" | "vba" | "check" | "chat" | "help" | "agent";
+type Msg = {
+  role: "user" | "bot";
+  text: string;
+  source?: Answer["source"];
+  model?: string | null;
+  fallback_chain?: string[];
+  actions?: Action[];
+  related?: Topic[];
+  done?: string;
+};
+type AgentStatusLite = {
+  genai_sdk_installed: boolean;
+  antigravity_sdk_installed: boolean;
+  api_key_configured: boolean;
+  api_key_help_url: string;
+};
 const MAX_MSGS = 40;
 const SEV_STYLE: Record<Finding["severity"], string> = {
   ERROR: "border-red-500/60 bg-red-500/10 text-red-700 dark:text-red-300",
@@ -37,15 +57,25 @@ export default function CopilotPanel() {
   const drawable = cp.context.page === "cad2d" || cp.context.page === "model3d";
   // Track 11: Drawing (text to draw, AX-LISP) and Support (checks, questions, help)
   const [tab, setTab] = useState<Tab>(drawable ? "drawing" : "support");
-  const [sub, setSub] = useState<Record<Tab, Sub>>({ drawing: "text", support: "check" });
+  const [sub, setSub] = useState<Record<Tab, Sub>>({ drawing: "text", support: "check", agent: "agent" });
+  const [engine, setEngine] = useState<CopilotEngine>(() =>
+    loadEngine(typeof window === "undefined" ? undefined : window.localStorage),
+  );
+  const agentStatus = useApi<AgentStatusLite>("/agent/status");
   const closeRef = useRef<HTMLButtonElement>(null);
   useEffect(() => { closeRef.current?.focus(); }, []);
-  const tabs: [Tab, string][] = [["drawing", "Drawing"], ["support", "Support"]];
+  const onEngineChange = (next: CopilotEngine) => {
+    setEngine(next);
+    saveEngine(typeof window === "undefined" ? undefined : window.localStorage, next);
+  };
+  const tabs: [Tab, string][] = [["drawing", "Drawing"], ["support", "Support"], ["agent", "AI Agent"]];
   const subs: Record<Tab, [Sub, string][]> = {
     drawing: cp.context.page === "model3d" ? [["text", "문장으로 그리기"], ["lisp", "LISP"]] : [["text", "문장으로 그리기"], ["lisp", "LISP"], ["vba", "VBA"]],
     support: [["check", cp.context.page === "quote" ? "견적 조언" : "설계 점검"], ["chat", "질문"], ["help", "도움말"]],
+    agent: [],
   };
   const cur = sub[tab];
+  const apiKeyReady = agentStatus.data?.api_key_configured ?? false;
   return (
     <aside
       id="copilot-panel"
@@ -55,7 +85,7 @@ export default function CopilotPanel() {
     >
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3">
         <span className="font-semibold text-foreground">AI-assistant</span>
-        <span className="rounded bg-[var(--color-bg-subtle)] px-1.5 py-0.5 text-xs text-muted-foreground">규칙 기반</span>
+        <span className="rounded bg-[var(--color-primary-light)] px-1.5 py-0.5 text-xs font-medium text-[var(--color-primary-hover)]">3단 Fallback</span>
         <span className="flex-1" />
         <button
           ref={closeRef}
@@ -82,42 +112,107 @@ export default function CopilotPanel() {
           </button>
         ))}
       </div>
-      <div role="tablist" aria-label={`${tab === "drawing" ? "Drawing" : "Support"} 하위 메뉴`} className="flex shrink-0 gap-1 border-b border-line px-2 py-1">
-        {subs[tab].map(([t, label]) => (
-          <button
-            key={t}
-            type="button"
-            role="tab"
-            aria-selected={cur === t}
-            onClick={() => setSub((x) => ({ ...x, [tab]: t }))}
-            className={`rounded px-2 py-0.5 text-xs focus-visible:outline-2 focus-visible:outline-ring ${cur === t ? "bg-[var(--color-bg-subtle)] font-medium text-foreground" : "text-muted-foreground hover:bg-hover"}`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      {tab !== "agent" && (
+        <div className="shrink-0 space-y-1 border-b border-line bg-[var(--color-bg-subtle)]/60 px-2.5 py-1.5">
+          <div className="flex items-center gap-1.5">
+            <label htmlFor="copilot-engine" className="shrink-0 text-[11px] font-medium text-muted-foreground">
+              엔진
+            </label>
+            <select
+              id="copilot-engine"
+              aria-label="AI 엔진 및 모델 선택"
+              value={engine}
+              onChange={(e) => onEngineChange(e.target.value as CopilotEngine)}
+              className={`${field} py-1 text-xs`}
+            >
+              {ENGINE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          {agentStatus.data && !apiKeyReady && (engine === "gemini" || engine === "antigravity") && (
+            <p className="text-[11px] text-amber-700 dark:text-amber-300">
+              GEMINI_API_KEY 미설정 —{" "}
+              <a
+                href={agentStatus.data.api_key_help_url}
+                target="_blank"
+                rel="noreferrer"
+                className="underline"
+              >
+                무료 키 발급
+              </a>{" "}
+              후 .env에 등록하세요.
+            </p>
+          )}
+        </div>
+      )}
+      {subs[tab].length > 0 && (
+        <div role="tablist" aria-label={`${tab === "drawing" ? "Drawing" : "Support"} 하위 메뉴`} className="flex shrink-0 gap-1 border-b border-line px-2 py-1">
+          {subs[tab].map(([t, label]) => (
+            <button
+              key={t}
+              type="button"
+              role="tab"
+              aria-selected={cur === t}
+              onClick={() => setSub((x) => ({ ...x, [tab]: t }))}
+              className={`rounded px-2 py-0.5 text-xs focus-visible:outline-2 focus-visible:outline-ring ${cur === t ? "bg-[var(--color-bg-subtle)] font-medium text-foreground" : "text-muted-foreground hover:bg-hover"}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
       <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto">
-        {cur === "text" && (drawable ? <DrawTab /> : <ChatTab key="draw" mode="draw" />)}
-        {cur === "lisp" && <LispTab />}
-        {cur === "vba" && <VbaTab />}
-        {cur === "check" && <CheckTab />}
-        {cur === "chat" && <ChatTab key="ask" mode="ask" />}
-        {cur === "help" && <HelpTab />}
+        {cur === "agent" && <AgentTab />}
+        {cur === "text" && (drawable ? <DrawTab engine={engine} /> : <ChatTab key="draw" mode="draw" engine={engine} />)}
+        {cur === "lisp" && <LispTab engine={engine} />}
+        {cur === "vba" && <VbaTab engine={engine} />}
+        {cur === "check" && <CheckTab engine={engine} />}
+        {cur === "chat" && <ChatTab key="ask" mode="ask" engine={engine} />}
+        {cur === "help" && <HelpTab engine={engine} />}
       </div>
     </aside>
   );
 }
 
-function CheckTab() {
+function CheckTab({ engine }: { engine: CopilotEngine }) {
   const cp = useCopilot()!;
   const path = findingsPath(cp.context);
   const res = useApi<Findings>(path);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiAdv, setAiAdv] = useState<Answer | null>(null);
+  const [aiErr, setAiErr] = useState<string | null>(null);
   if (!path)
     return <p className="p-4 text-sm text-muted-foreground">도면·3D 모델·견적 화면에서 열면 지금 문서의 설계 문제(DFM)와 견적 검증 결과를 고칠 방법과 함께 보여 줍니다.</p>;
   const jump = cp.handlers.current?.target;
+  const runAiAdvice = async () => {
+    if (aiBusy) return;
+    setAiBusy(true);
+    setAiErr(null);
+    try {
+      const a = await api<Answer>("/copilot/ask", {
+        method: "POST",
+        json: {
+          message:
+            cp.context.page === "quote"
+              ? "현재 견적 검증 결과를 바탕으로 원가·공정 리스크와 우선 개선 항목을 요약해 줘."
+              : "현재 설계 점검(DFM) 결과를 바탕으로 우선순위와 구체적인 수정 방법을 요약해 줘.",
+          context: cp.context,
+          engine: engine === "rule" ? "rule" : engine,
+        },
+      });
+      setAiAdv(a);
+    } catch (e) {
+      setAiErr(errText(e));
+    } finally {
+      setAiBusy(false);
+    }
+  };
   return (
     <div className="space-y-3 p-3">
-      <div className="flex items-center gap-2 text-sm">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
         {res.data && (
           <span className="text-body">
             오류 <b>{res.data.counts.ERROR}</b> · 경고 <b>{res.data.counts.WARN}</b> · 참고 <b>{res.data.counts.INFO}</b>
@@ -127,7 +222,21 @@ function CheckTab() {
         <button type="button" className={btn2} onClick={res.reload}>
           다시 점검
         </button>
+        <button type="button" className={btnPrimary} disabled={aiBusy} onClick={() => void runAiAdvice()}>
+          {aiBusy ? "분석 중…" : "AI 심화 분석"}
+        </button>
       </div>
+      {aiErr && <p className="text-xs text-red-600">{aiErr}</p>}
+      {aiAdv && (
+        <div className="space-y-1 rounded-md border border-[var(--color-primary)]/40 bg-[var(--color-primary-light)]/40 p-2.5 text-xs">
+          <p className="font-medium text-foreground">
+            {SOURCE_LABEL[aiAdv.source]}
+            {aiAdv.model ? ` · ${aiAdv.model}` : ""}
+            {aiAdv.fallback_chain && aiAdv.fallback_chain.length > 1 ? ` (${aiAdv.fallback_chain.join("→")})` : ""}
+          </p>
+          <p className="whitespace-pre-wrap text-body">{aiAdv.answer}</p>
+        </div>
+      )}
       {res.error && <p className="text-sm text-red-600">{errText(res.error)}</p>}
       {!res.data && !res.error && <p className="text-sm text-muted-foreground">점검 중…</p>}
       {res.data && !res.data.findings.length && <p className="text-sm text-[var(--color-success-text)]">지적 사항이 없습니다.</p>}
@@ -151,18 +260,18 @@ function CheckTab() {
   );
 }
 
-function ChatTab({ mode }: { mode: "draw" | "ask" }) {
+function ChatTab({ mode, engine }: { mode: "draw" | "ask"; engine: CopilotEngine }) {
   const cp = useCopilot()!;
   const [msgs, setMsgs] = useState<Msg[]>([
     {
       role: "bot",
       text:
         mode === "ask"
-          ? "사용법·단축키·견적 규칙을 묻거나 '점검해 줘'라고 해 보세요."
+          ? "사용법·단축키·견적 규칙을 묻거나 '점검해 줘', '이미지 언더레이 방법', '자동 치수 기입'처럼 물어보세요."
           : cp.context.page === "cad2d"
-          ? "무엇을 그릴까요? 예: '100x50 사각형 (10,20)', '반지름 20 원', '육각형 반지름 30'"
+          ? "무엇을 그릴까요? 예: '100x50 사각형과 치수', '이미지 언더레이', '자동 따라그리기', '반지름 20 원', '육각형 반지름 30'"
           : cp.context.page === "model3d"
-            ? "예: '100x50x20 상자', '지름 30 높이 50 원통', 'M8 탭 구멍 4개', 'M10x30 볼트 8개', '점검해 줘'"
+            ? "예: '100x50x20 상자', '지름 30 높이 50 원통', 'M8 탭 구멍 4개', 'M10x30 볼트 8개', '탑뷰 보기', '바운딩 박스', '점검해 줘'"
             : "도면(2D) 또는 3D 모델 화면에서 문장으로 그릴 수 있습니다.",
     },
   ]);
@@ -179,8 +288,8 @@ function ChatTab({ mode }: { mode: "draw" | "ask" }) {
     push({ role: "user", text: q });
     setBusy(true);
     try {
-      const a = await api<Answer>("/copilot/ask", { method: "POST", json: { message: q, context: cp.context } });
-      push({ role: "bot", text: a.answer, source: a.source, model: a.model, actions: a.actions, related: a.related });
+      const a = await api<Answer>("/copilot/ask", { method: "POST", json: { message: q, context: cp.context, engine } });
+      push({ role: "bot", text: a.answer, source: a.source, model: a.model, fallback_chain: a.fallback_chain, actions: a.actions, related: a.related });
     } catch (e) {
       push({ role: "bot", text: errText(e) });
     } finally {
@@ -206,7 +315,13 @@ function ChatTab({ mode }: { mode: "draw" | "ask" }) {
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3" aria-live="polite">
         {msgs.map((m, i) => (
           <div key={i} className={m.role === "user" ? "ml-8 rounded-lg bg-[var(--color-primary-light)] p-2 text-sm text-foreground" : "mr-4 rounded-lg border border-line p-2 text-sm text-body"}>
-            {m.source && <span className="mb-1 block text-xs text-muted-foreground">{SOURCE_LABEL[m.source]}{m.model ? ` · ${m.model}` : ""}</span>}
+            {m.source && (
+              <span className="mb-1 block text-xs text-muted-foreground">
+                {SOURCE_LABEL[m.source]}
+                {m.model ? ` · ${m.model}` : ""}
+                {m.fallback_chain && m.fallback_chain.length > 1 ? ` (${m.fallback_chain.join("→")})` : ""}
+              </span>
+            )}
             <p className="whitespace-pre-wrap break-words">{m.text}</p>
             {m.actions?.map((a, k) => (
               <div key={k} className="mt-2 rounded-md bg-[var(--color-bg-subtle)] p-2">
@@ -260,13 +375,68 @@ function ChatTab({ mode }: { mode: "draw" | "ask" }) {
   );
 }
 
-function HelpTab() {
+function HelpTab({ engine }: { engine: CopilotEngine }) {
   const cp = useCopilot()!;
   const topics = useApi<{ topics: Topic[] }>(`/copilot/help?page=${cp.context.page}`);
   const me = useApi<User>("/auth/me");
+  const [q, setQ] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [ans, setAns] = useState<Answer | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const askHelp = async () => {
+    const trimmed = q.trim();
+    if (!trimmed || busy) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const a = await api<Answer>("/copilot/ask", {
+        method: "POST",
+        json: { message: trimmed, context: cp.context, engine },
+      });
+      setAns(a);
+    } catch (e) {
+      setErr(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <div className="space-y-3 p-3 text-sm">
       <p className="text-muted-foreground">단축키: Ctrl+. 패널 보이기/감추기 · Esc 닫기</p>
+      <form
+        className="flex gap-1.5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void askHelp();
+        }}
+      >
+        <label htmlFor="help-ai-q" className="sr-only">
+          도움말 AI 질문
+        </label>
+        <input
+          id="help-ai-q"
+          value={q}
+          maxLength={500}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="도움말 검색 / AI 질문…"
+          className={`${field} text-xs`}
+          autoComplete="off"
+        />
+        <button type="submit" className={`${btnPrimary} shrink-0 whitespace-nowrap`} disabled={busy || !q.trim()}>
+          {busy ? "검색 중…" : "질문"}
+        </button>
+      </form>
+      {err && <p className="text-xs text-red-600">{err}</p>}
+      {ans && (
+        <div className="space-y-1 rounded-md border border-line bg-[var(--color-bg-subtle)] p-2 text-xs">
+          <p className="font-medium text-muted-foreground">
+            {SOURCE_LABEL[ans.source]}
+            {ans.model ? ` · ${ans.model}` : ""}
+            {ans.fallback_chain && ans.fallback_chain.length > 1 ? ` (${ans.fallback_chain.join("→")})` : ""}
+          </p>
+          <p className="whitespace-pre-wrap text-body">{ans.answer}</p>
+        </div>
+      )}
       <ul className="space-y-2">
         {topics.data?.topics.map((t) => (
           <li key={t.id} className="rounded-md border border-line p-2">
@@ -277,20 +447,18 @@ function HelpTab() {
           </li>
         ))}
       </ul>
-      {me.data && can(me.data, "ADMIN") && <LlmSettings />}
+      {me.data && can(me.data, "ADMIN") && <OllamaSettings />}
     </div>
   );
 }
 
-function LlmSettings() {
+function OllamaSettings() {
   const s = useApi<Settings>("/copilot/settings");
-  const [key, setKey] = useState("");
   const [url, setUrl] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const save = (json: { llm_enabled?: boolean; api_key?: string; ollama_enabled?: boolean; ollama_url?: string }) =>
+  const save = (json: { ollama_enabled?: boolean; ollama_url?: string }) =>
     api<Settings>("/copilot/settings", { method: "PUT", json }).then(
       () => {
-        setKey("");
         setUrl(null);
         setNote("저장했습니다");
         s.reload();
@@ -299,38 +467,12 @@ function LlmSettings() {
     );
   if (!s.data) return null;
   return (
-    <section className="space-y-2 rounded-md border border-line p-2" aria-label="LLM 설정">
-      <h2 className="font-medium text-foreground">LLM 연결 (관리자)</h2>
-      {!s.data.exaone_model && (
-        <p role="alert" className="text-xs text-red-600 dark:text-red-400">
-          서버가 이전 버전으로 실행 중입니다. AX-CAD를 종료한 뒤 다시 시작하세요(안 되면 PC 재시작).
-        </p>
-      )}
+    <section className="space-y-2 rounded-md border border-line p-2" aria-label="Ollama 설정">
+      <h2 className="font-medium text-foreground">Ollama 연결 (관리자 · 지정 선택 전용)</h2>
       <p className="text-xs text-muted-foreground">
-        순서: 규칙 → EXAONE({s.data.exaone_model ?? s.data.model}) → 이 PC의 Ollama({(s.data.ollama_models ?? []).join(" → ")}). 규칙으로 답하지 못한 질문만 보냅니다. 입력한 질문 문장(이메일·긴 숫자는 가림)과 화면 종류·피처 개수·점검 결과 코드가 전송되고, 도면 파일·좌표·견적 금액은 보내지 않습니다. 키는 환경변수 EXAONE_API_KEY(또는 AXCAD_EXAONE_API_KEY)로 두는 것을 권장합니다. 요청은 한 번에 하나씩 처리합니다.
+        3단 Fallback(Rulebase → GEMINI_API_KEY → Antigravity-SDK)과 무관하게 상단 엔진에서{" "}
+        <b>지정 · Ollama (로컬 PC)</b>를 선택한 경우에만 이 PC의 Ollama({(s.data.ollama_models ?? []).join(" / ")})로 실행합니다. 도면 파일·좌표·견적 금액은 전송하지 않습니다.
       </p>
-      <label className="flex items-center gap-2">
-        <input type="checkbox" checked={s.data.llm_enabled} onChange={(e) => save({ llm_enabled: e.target.checked })} />
-        EXAONE 사용 (인터넷)
-      </label>
-      <p className="text-xs text-body">
-        API 키: {s.data.llm_configured ? (s.data.key_source === "env" ? "환경변수로 설정됨" : "저장됨") : "없음"}
-      </p>
-      <form
-        className="flex gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void save({ api_key: key.trim() });
-        }}
-      >
-        <label htmlFor="copilot-key" className="sr-only">
-          EXAONE API 키
-        </label>
-        <input id="copilot-key" type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="EXAONE API 키 (비우면 삭제)" className={field} autoComplete="off" />
-        <button type="submit" className={`${btn2} shrink-0 whitespace-nowrap`}>
-          저장
-        </button>
-      </form>
       <label className="flex items-center gap-2">
         <input type="checkbox" checked={!!s.data.ollama_enabled} onChange={(e) => save({ ollama_enabled: e.target.checked })} />
         Ollama 사용 (이 PC, 인터넷 없이)
