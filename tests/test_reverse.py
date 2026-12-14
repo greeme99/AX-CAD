@@ -6,7 +6,13 @@ import numpy as np
 import pytest
 
 from core.geometry.errors import GeomError
-from core.geometry.reverse import analyze, analyze_stl_job, read_stl
+from core.geometry.reverse import (
+    analyze,
+    analyze_points_job,
+    analyze_stl_job,
+    read_points,
+    read_stl,
+)
 
 
 def _quad_grid(origin, du, dv, nu=12, nv=12):
@@ -127,3 +133,82 @@ def test_tolerance_must_be_positive():
     tris = _quad_grid(np.zeros(3), np.array([1.0, 0, 0]), np.array([0, 1.0, 0]), 2, 2)
     with pytest.raises(GeomError, match="tolerance"):
         analyze_stl_job(_binary_stl(tris), tol_mm=0)
+
+
+# ── point clouds ──────────────────────────────────────────────────────────────────────────
+
+
+def _cloud_sphere(r=10.0, n=3000, seed=0):
+    rng = np.random.default_rng(seed)
+    v = rng.normal(size=(n, 3))
+    return r * v / np.linalg.norm(v, axis=1, keepdims=True) + np.array([1.0, 2.0, 3.0])
+
+
+def _xyz(pts, sep=" ") -> bytes:
+    return ("# x y z\n" + "\n".join(sep.join(f"{c:.6f}" for c in p) for p in pts)).encode()
+
+
+def _ply(pts, fmt="binary_little_endian", extra=False) -> bytes:
+    props = "property float x\nproperty float y\nproperty float z\n"
+    if extra:
+        props += "property uchar red\n"
+    head = f"ply\nformat {fmt} 1.0\nelement vertex {len(pts)}\n{props}end_header\n"
+    if fmt == "ascii":
+        return (
+            head + "\n".join(" ".join(f"{c:.6f}" for c in p) + (" 7" if extra else "") for p in pts)
+        ).encode()
+    dt = [("x", "<f4"), ("y", "<f4"), ("z", "<f4")] + ([("red", "u1")] if extra else [])
+    rec = np.zeros(len(pts), dtype=dt)
+    for i, k in enumerate("xyz"):
+        rec[k] = pts[:, i]
+    return head.encode() + rec.tobytes()
+
+
+@pytest.mark.parametrize("sep", [" ", ",", ";", "\t"])
+def test_xyz_reads_any_separator_and_ignores_extra_columns(sep):
+    pts = _cloud_sphere(n=50)
+    assert read_points(_xyz(pts, sep), "XYZ") == pytest.approx(pts, abs=1e-5)
+    extra = _xyz(np.hstack([pts, np.ones((50, 1))]), sep)
+    assert read_points(extra, "XYZ").shape == (50, 3)
+
+
+@pytest.mark.parametrize(
+    ("fmt", "extra"),
+    [
+        ("binary_little_endian", False),
+        ("binary_little_endian", True),
+        ("ascii", False),
+        ("ascii", True),
+    ],
+)
+def test_ply_ascii_and_binary_agree(fmt, extra):
+    pts = _cloud_sphere(n=50)
+    assert read_points(_ply(pts, fmt, extra), "PLY") == pytest.approx(pts, abs=1e-4)
+
+
+def test_bad_point_files_are_refused():
+    with pytest.raises(GeomError):
+        read_points(b"hello world", "XYZ")
+    with pytest.raises(GeomError):
+        read_points(b"ply\nformat ascii 1.0\nelement face 3\nend_header\n", "PLY")
+    with pytest.raises(GeomError):
+        read_points(b"nothing", "PLY")
+
+
+def test_sphere_cloud_is_recognised():
+    out = analyze_points_job(_xyz(_cloud_sphere()), "XYZ", tol_mm=0.2)
+    top = out["regions"][0]
+    assert top["kind"] == "SPHERE" and top["radius"] == pytest.approx(10.0, abs=0.05)
+    assert top["center"] == pytest.approx([1, 2, 3], abs=0.05)
+    assert out["points"] == 3000 and out["coverage_pct"] > 90
+
+
+def test_cylinder_and_plane_cloud():
+    rng = np.random.default_rng(3)
+    a, z = rng.uniform(0, 2 * np.pi, 3000), rng.uniform(0, 20, 3000)
+    cyl = np.column_stack([5 * np.cos(a), 5 * np.sin(a), z])
+    xy = rng.uniform(-15, 15, (3000, 2))
+    plane = np.column_stack([xy + [30, 0], np.zeros(3000)])
+    out = analyze_points_job(_ply(np.vstack([cyl, plane])), "PLY", tol_mm=0.1)
+    kinds = sorted(r["kind"] for r in out["regions"][:2])
+    assert kinds == ["CYLINDER", "PLANE"]
