@@ -323,8 +323,20 @@ def text(c: Ctx, t: str) -> bool:
 
 
 def dims(c: Ctx, t: str) -> bool:
+    pairs = [(float(a), float(b)) for a, b in PAIR.findall(t)]
+    if len(pairs) >= 2:
+        p1, p2 = pairs[0], pairs[1]
+        o = num(rf"(?:간격|떨어져)\s*({N})", t) or 10.0
+        p3 = pairs[2] if len(pairs) >= 3 else ((p1[0] + p2[0]) / 2, max(p1[1], p2[1]) + o)
+        c.emit(
+            f"치수 ({f(p1[0])},{f(p1[1])} → {f(p2[0])},{f(p2[1])})",
+            f'(command "DLI" {p(p1[0], p1[1])} {p(p2[0], p2[1])} {p(p3[0], p3[1])})',
+        )
+        return True
     if not c.box:
-        raise Fail("치수를 넣을 도형을 먼저 그려 주세요 (예: 100x50 사각형과 치수)")
+        raise Fail(
+            "치수를 넣을 도형을 먼저 그리거나 좌표를 지정해 주세요 (예: 100x50 사각형과 치수, (0,0)에서 (100,0)까지 치수)"
+        )
     x0, y0, x1, y1 = c.box
     o = num(rf"(?:간격|떨어져)\s*({N})", t) or 10.0
     out = []
@@ -506,6 +518,15 @@ def solid(t: str, top: float | None) -> tuple[str, str, float]:
             raise Fail("구는 지름(반지름)을 적어 주세요 (예: 반지름 20 구)")
         assert d is not None
         return f"구 Φ{f(d)}", f'(command "SPHERE" {f(d / 2)} {at})', z + d / 2
+    if re.search(r"토러스|도넛|도너츠|환형체", t):
+        r1 = num(rf"(?:주반지름|중심\s*반지름|R1)\s*({N})", t) or num(rf"(?:반지름|R)\s*({N})", t)
+        r2 = num(rf"(?:관반지름|단면\s*반지름|두께\s*반지름|R2)\s*({N})", t) or 5.0
+        if not ok(r1, r2):
+            raise Fail(
+                "토러스는 주반지름과 관반지름을 적어 주세요 (예: 주반지름 40 관반지름 10 토러스)"
+            )
+        assert r1 is not None and r2 is not None
+        return f"토러스 R{f(r1)}/r{f(r2)}", f'(command "TORUS" {f(r1)} {f(r2)} {at})', z + r2
     raise Fail(f"'{t}'을(를) 이해하지 못했습니다")
 
 
@@ -513,7 +534,8 @@ def parse3d(text: str) -> dict[str, Any] | None:
     """3D sentence -> {lisp, summary} | {error} | None (not primitives: the 3D proposals)."""
     t = " ".join(text.split())[:MAX_TEXT]
     if not t or not re.search(
-        r"상자|박스|직육면체|블록|원통|원기둥|실린더|원뿔|(?<![원])구(?!멍)|구체", t
+        r"상자|박스|직육면체|블록|원통|원기둥|실린더|원뿔|(?<![원])구(?!멍)|구체|토러스|도넛|환형체",
+        t,
     ):
         return None
     lines, said, top = [f"; {t}"], [], None
