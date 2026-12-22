@@ -16,7 +16,7 @@
 | Track 8 P1~P5 (2D 완성·3D 모델링·도면화·견적 연계·서명 패치/업데이트) | 기능 완료 (**TC-158** 사용자 PC 재검증 대기) |
 | Track 9~11 (`AI-assistant`·조립·판금·DWG·AX-LISP·Text to Draw) | 완료 |
 | 2D 자동화(A1~A5) · PDF/DWFx/이미지 언더레이(U1~U5 + PNG/JPG/SVG/WEBP/BMP 자동 트레이스) · 내장 DWG(`ezdwg`) | 완료 (PR #60~#88, #125) |
-| 판금 S1~S5 · 곡면 S6~S9 · 조립 A1~A7 · CAM C1~C14 · CAE E1~E10 · 공사 시뮬레이션 | 완료 (PR #75~#105, #130, #132, #137, 마이그레이션 `0001~0047`) |
+| 판금 S1~S5 · 곡면 S6~S9 · 조립 A1~A7 · CAM C1~C14 · CAE E1~E10 · 공사 시뮬레이션 | 완료 (PR #75~#105, #130, #132, #137, 마이그레이션 `0001~0048`) |
 | UI/UX 1~4차 고도화 (디자인 토큰·듀얼 테마·시각 회귀·키보드 접근성·크로스 패널 동기화·WebGL 오류 복구) | 완료 (PR #119~#124, 콘솔/페이지 오류 0건) |
 | 결함 & 안정화 | BUG-01~64 Fixed + 런처/프록시 500·Hydration Mismatch 해소(PR #120) + `ezdxf` CRLF 파싱 수정(PR #126) |
 | 개발 거버넌스 & 토큰 최적화 | `COLLAB-02 rev` (`ANTIGRAVITY-PM` + `CLAUDE-PARTNER`/`AUDITOR`) 및 Cost Engineering v2.1 적용 (PR #127~#128) |
@@ -47,7 +47,7 @@
 ```text
 클라이언트(웹 UI) ↔ CAD 엔진(기하·DXF·견적·CAM·CAE) ↔ PostgreSQL
 core/        geometry(OCCT) · dxf(ezdxf) · quote_engine · bom · cam · cae · underlay · construction_sim · copilot · photo3d
-backend/     FastAPI api(routes_*) · db(Alembic 마이그레이션 0001~0047) · config
+backend/     FastAPI api(routes_*) · db(Alembic 마이그레이션 0001~0048) · config
 frontend/    Next.js 15 · React 19 · TypeScript · Tailwind CSS v4 · Three.js · Canvas 2D
 sdk/         Python SDK(표준 라이브러리) · .NET C# SDK(`sdk/dotnet`) · 예제
 installer/   Windows 설치본 · 서명 패치(patcher.py) · 릴리스 노트(`1.0.0`~`3.0.0`)
