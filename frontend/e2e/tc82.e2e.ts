@@ -3,7 +3,8 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext } from "@playwright/test";
+import { apiToken, uiLogin } from "./helpers"; // both wait out the proxy's login rate limit (429)
 
 const ADMIN = process.env.E2E_ADMIN_LOGIN ?? "e2e";
 const ADMIN_PW = process.env.E2E_ADMIN_PASSWORD ?? (process.env.E2E_ADMIN_PASSWORD_FILE ? readFileSync(process.env.E2E_ADMIN_PASSWORD_FILE, "utf8").trim() : "");
@@ -11,29 +12,15 @@ const run = Date.now().toString(36);
 // CI sets E2E_REQUIRE: a missing prerequisite fails the run instead of skipping it quietly
 const need = (ok: boolean, why: string) => (process.env.E2E_REQUIRE ? expect(ok, why).toBeTruthy() : test.skip(!ok, why));
 
-async function token(api: APIRequestContext, login: string, password: string) {
-  const r = await api.post("/api/auth/login", { data: { login_id: login, password } });
-  expect(r.ok(), `login ${login}`).toBeTruthy();
-  return (await r.json()).data.access_token as string;
-}
-
 async function call(api: APIRequestContext, tok: string, method: "GET" | "POST", path: string, data?: unknown) {
   const r = await api.fetch(path, { method, data, headers: { Authorization: `Bearer ${tok}` } });
   expect(r.ok(), `${method} ${path}: ${await r.text()}`).toBeTruthy();
   return (await r.json()).data;
 }
 
-async function login(page: Page, id: string, password: string) {
-  await page.goto("/login");
-  await page.fill("input[name=login_id]", id);
-  await page.fill("input[name=password]", password);
-  await page.click("button[type=submit]");
-  await page.waitForURL((u) => !u.pathname.startsWith("/login"));
-}
-
 test("TC-82 quote: create, adjust, validate, PDF", async ({ browser, request, baseURL }) => {
   need(!!ADMIN_PW, "set E2E_ADMIN_PASSWORD or E2E_ADMIN_PASSWORD_FILE");
-  const admin = await token(request, ADMIN, ADMIN_PW);
+  const admin = await apiToken(request, ADMIN, ADMIN_PW);
   const master = await request.get("/api/master-versions/current", { headers: { Authorization: `Bearer ${admin}` } });
   need(master.ok(), "needs an ACTIVE master data version (기준정보)");
 
@@ -57,7 +44,7 @@ test("TC-82 quote: create, adjust, validate, PDF", async ({ browser, request, ba
   // the CSP (nginx on the server, next.config on the per-PC bundle) must not break any page
   const blocked: string[] = [];
   page.on("console", (m) => m.text().includes("Content Security Policy") && blocked.push(m.text()));
-  await login(page, `est-${run}`, pw.est);
+  await uiLogin(page, `est-${run}`, pw.est);
   await page.goto(`/viewer/${revisionId}?doc=${doc.document_id}`);
   await page.getByRole("button", { name: "견적 메트릭" }).click();
   const form = page.locator("form[aria-label='견적 생성']");
@@ -93,7 +80,7 @@ test("TC-82 quote: create, adjust, validate, PDF", async ({ browser, request, ba
   expect(pdf.suggestedFilename()).toMatch(/^Q-\d{8}-\d{6}\.pdf$/);
   expect(readFileSync((await pdf.path())!).subarray(0, 5).toString()).toBe("%PDF-");
 
-  const estTok = await token(request, `est-${run}`, pw.est);
+  const estTok = await apiToken(request, `est-${run}`, pw.est);
   const q = await call(request, estTok, "GET", `/api/quotes/${quoteId}`);
   expect(q.status).toBe("DRAFT");
   expect(blocked, "CSP violations").toEqual([]);
