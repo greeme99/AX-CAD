@@ -93,7 +93,9 @@ pnpm --dir frontend typecheck && pnpm --dir frontend lint && pnpm --dir frontend
 | [`docs/PC_설치_가이드.md`](docs/PC_설치_가이드.md) | 설치·백업·복구·패치·릴리스·리허설 체크리스트 |
 | [`docs/UAT_가이드.md`](docs/UAT_가이드.md) · [`docs/사내_검증_가이드.md`](docs/사내_검증_가이드.md) | UAT·사내 검증 절차 |
 | [`CLAUDE.md`](CLAUDE.md) · [`GEMINI.md`](GEMINI.md) · [`HARNESS.md`](HARNESS.md) · [`DESIGN.md`](DESIGN.md) | 에이전트 규칙·하네스·디자인 토큰 |
-| [`manual.html`](manual.html) | 사용자 매뉴얼 |
+| 앱 상단 **사용설명서**(`/manual`) · **플레이북**(`/playbooks`) | 화면별 사용법·용어·지식, 현장 사례별 화면 경로·샘플 도면 (`frontend/src/lib/guides/`) |
+| [`docs/E2E_시나리오북.md`](docs/E2E_시나리오북.md) | 기능 흐름별 E2E 시나리오와 자동·수동 검증 현황 |
+| [`manual.html`](manual.html) | 이전 제품(SkCAD) 매뉴얼. AX-CAD 내용이 아니므로 앱의 사용설명서를 본다 |
 
 ## 보안과 기밀
 

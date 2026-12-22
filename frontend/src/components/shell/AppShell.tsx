@@ -10,6 +10,11 @@ import { CopilotToggle } from "@/components/copilot/CopilotProvider";
 import { ThemeToggle } from "@/components/ThemeToggle";
 
 const Ctx = createContext<User | null>(null);
+// Top-right guide menus, kept apart: field cases (playbooks) and per-screen help (manual)
+export const GUIDE_LINKS: [string, string][] = [
+  ["/playbooks", "플레이북"],
+  ["/manual", "사용설명서"],
+];
 export const useMe = () => useContext(Ctx)!;
 
 // Business-page shell (wireframe §0.1). Guards the route: api() redirects to /login on 401.
@@ -45,6 +50,20 @@ export default function AppShell({ title, children }: { title: string; children:
           <span className="text-base font-semibold">AX-CAD</span>
         </Link>
         <span className="flex-1" />
+        <nav aria-label="안내" className="flex items-center gap-1">
+          {GUIDE_LINKS.map(([href, label]) => (
+            <Link
+              key={href}
+              href={href}
+              aria-current={path.startsWith(href) ? "page" : undefined}
+              className={`rounded-md px-2.5 py-1 text-xs whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-ring md:text-sm ${
+                path.startsWith(href) ? "bg-[var(--color-primary-light)] font-medium text-[var(--color-primary-hover)]" : "text-body hover:bg-hover"
+              }`}
+            >
+              {label}
+            </Link>
+          ))}
+        </nav>
         <ThemeToggle />
         <CopilotToggle />
         {user && !user.local && (
