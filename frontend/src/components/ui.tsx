@@ -1,6 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useId, useRef } from "react";
+import { ApiError, errText } from "@/lib/api";
 
 const b = "rounded-lg px-3 py-1.5 text-sm font-medium transition-all duration-150 active:translate-y-px focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50";
 export const btnPrimary = `${b} bg-[var(--color-primary-solid)] text-white shadow-xs hover:bg-[var(--color-primary-solid-hover)]`;
@@ -14,11 +16,12 @@ export const link = "text-[var(--color-primary)] hover:underline focus-visible:o
 
 export const fmt = (s: string) => new Date(s).toLocaleString("ko-KR", { hour12: false });
 
-export function Field({ label, children }: { label: string; children: React.ReactNode }) {
+export function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <label className="block text-sm">
       <span className="mb-1 block font-medium text-foreground">{label}</span>
       {children}
+      {hint && <span className="mt-1 block text-xs text-muted-foreground">{hint}</span>}
     </label>
   );
 }
@@ -28,6 +31,19 @@ export const Err = ({ text }: { text?: string | null }) =>
     <p role="alert" className="text-sm font-medium text-red-600 dark:text-red-400">
       {text}
     </p>
+  ) : null;
+
+/** A failed quote: with no prices yet, the message leads to the screen that fixes it. */
+export const QuoteErr = ({ error }: { error: unknown }) =>
+  error ? (
+    <div className="space-y-1">
+      <Err text={errText(error)} />
+      {error instanceof ApiError && error.code === "MASTER_NOT_ACTIVE" && (
+        <Link href="/admin/master-data" className={`text-sm ${link}`}>
+          기준정보 화면 열기 →
+        </Link>
+      )}
+    </div>
   ) : null;
 
 export const Loading = () => (

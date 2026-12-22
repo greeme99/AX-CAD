@@ -116,3 +116,90 @@ def test_errors_block_real_documents(client, world, estimator, active, supplier,
     assert r.status_code == 409 and r.json()["error"]["code"] == "QUOTE_HAS_ERRORS"
     supplier.write_text(json.dumps({**REAL, "_sample": True}, ensure_ascii=False), encoding="utf-8")
     assert client.get(url, headers=estimator).status_code == 200  # a watermarked draft still prints
+
+
+def test_sample_master_gives_marked_quotes(client, world, estimator, supplier):  # noqa: F811
+    """I1: a new PC can try a quote at once, and nothing from sample prices looks official."""
+    url, admin = "/api/master-data/sample", world.h["admin"]
+    assert client.post(url, headers=estimator).status_code == 403
+    r = client.post(url, headers=admin)
+    assert r.status_code == 200, r.text
+    v = r.json()["data"]
+    assert v["version_code"] == "SAMPLE" and v["status"] == "ACTIVE"
+    r = client.post(url, headers=admin)  # never next to existing master data
+    assert r.status_code == 409 and r.json()["error"]["code"] == "MASTER_EXISTS"
+    copy = {"version_code": "REAL", "effective_from": "2026-01-01", "copy_from": v["version_id"]}
+    r = client.post("/api/master-versions", json=copy, headers=admin)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "MASTER_SAMPLE_COPY"
+    q = new_quote(client, world, estimator, **BODY)
+    assert not q["has_errors"] and D(q["total_amount"]) > 0
+    logs = client.post(f"/api/quotes/{q['quote_id']}/validate", headers=estimator).json()["data"]
+    assert "QUOTE_MASTER_SAMPLE" in {x["code"] for x in logs["logs"]}
+    pdf = client.get(f"/api/quotes/{q['quote_id']}/report", headers=estimator)
+    assert "샘플 단가" in pdf_text(pdf.content)  # though the supplier is real
+
+
+def test_confirmed_quote_document_is_locked(client, world, estimator, active, supplier):  # noqa: F811
+    """S3: after 확정 the amounts behind a quote number cannot change."""
+    q = new_quote(client, world, estimator, **BODY)
+    url, line = f"/api/quotes/{q['quote_id']}", q["lines"][0]["quote_line_id"]
+    assert "초안" in pdf_text(client.get(f"{url}/report", headers=estimator).content)
+    assert client.post(f"{url}/confirm", headers=world.h["reviewer"]).status_code == 403
+    r = client.post(f"{url}/confirm", headers=estimator)
+    assert r.status_code == 200 and r.json()["data"]["status"] == "CONFIRMED", r.text
+    assert "초안" not in pdf_text(client.get(f"{url}/report", headers=estimator).content)
+    adj = {"field": "amount", "value": "9000", "reason": WHY}
+    for r in (
+        client.patch(f"/api/quote-lines/{line}", json=adj, headers=estimator),
+        client.post(f"{url}/confirm", headers=estimator),
+    ):
+        assert r.status_code == 409 and r.json()["error"]["code"] == "QUOTE_CONFIRMED"
+
+
+def test_confirm_refuses_errors(client, world, estimator, active, monkeypatch):  # noqa: F811
+    q = new_quote(client, world, estimator, **BODY)
+    err = {"severity": "ERROR", "code": "QUOTE_PRICE_MISSING", "message": "x", "line_no": 1}
+    monkeypatch.setattr(routes_quote, "_validation", lambda db, h: [err])
+    r = client.post(f"/api/quotes/{q['quote_id']}/confirm", headers=estimator)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "QUOTE_HAS_ERRORS"
+
+
+def test_recalculated_quotes_form_one_chain(client, world, estimator, active):  # noqa: F811
+    """S4: 재산출 links to the quote it replaces; a chain has one latest and one confirmed."""
+    a = new_quote(client, world, estimator, **BODY)
+    rev_b = upload(client, world)
+
+    def again(parent, **kw):
+        body = {"revision_id": rev_b, "parent_quote_id": parent, **BODY, **kw}
+        return client.post("/api/quotes", json=body, headers=estimator)
+
+    b = again(a["quote_id"]).json()["data"]
+    assert (b["revision_id"], b["parent_quote_id"], b["revision_no"]) == (rev_b, a["quote_id"], 1)
+    c = again(a["quote_id"]).json()["data"]  # from the old one again: still no branch
+    assert (c["parent_quote_id"], c["revision_no"]) == (b["quote_id"], 2)
+    got = client.get(f"/api/quotes/{a['quote_id']}", headers=estimator).json()["data"]
+    assert got["latest_quote_id"] == c["quote_id"] == c["latest_quote_id"]
+    rows = client.get(f"/api/documents/{world.doc}/quotes", headers=estimator).json()["data"]
+    assert [x["is_latest"] for x in rows["items"]] == [True, False, False]
+
+    for q in (a, c):
+        r = client.post(f"/api/quotes/{q['quote_id']}/confirm", headers=estimator)
+        assert r.status_code == 200, r.text
+    got = client.get(f"/api/quotes/{a['quote_id']}", headers=estimator).json()["data"]
+    assert got["status"] == "SUPERSEDED"
+    # an older draft never takes the place of a newer confirmed quote
+    r = client.post(f"/api/quotes/{b['quote_id']}/confirm", headers=estimator)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "QUOTE_NEWER_CONFIRMED"
+
+    assert again(999999).status_code == 404
+    other = client.post(
+        f"/api/projects/{world.pid}/documents",
+        json={"doc_no": "D2", "doc_type": "DRAWING", "title": "T2"},
+        headers=world.h["designer"],
+    ).json()["data"]["document_id"]
+    r = client.post(
+        "/api/quotes",
+        json={"document_id": other, "qty": 1, "parent_quote_id": a["quote_id"]},
+        headers=estimator,
+    )
+    assert r.status_code == 422 and r.json()["error"]["code"] == "QUOTE_PARENT_INVALID"

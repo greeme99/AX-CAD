@@ -6,7 +6,7 @@ import { use, useEffect, useState } from "react";
 import { BatchImport } from "@/components/cad/DwgTools";
 import AppShell, { useMe } from "@/components/shell/AppShell";
 import { btn2, btnPrimary, card, Err, field, Field, fmt, link, Loading, Modal, StatusBadge, td, th } from "@/components/ui";
-import { api, can, errText, qs, type Doc, type List, type Project, type User } from "@/lib/api";
+import { api, can, CODE_HINT, CODE_PATTERN, errText, qs, type Doc, type List, type Project, type User } from "@/lib/api";
 import { SHEETS, startBlank, TEMPLATE_LABELS, TEMPLATES, type Sheet, type TemplateCode } from "@/lib/blank";
 import { useApi } from "@/lib/useApi";
 
@@ -25,6 +25,8 @@ function NewDoc({ projectId, onClose, onDone }: { projectId: string; onClose: ()
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [start, setStart] = useState<Start>("BLANK");
+  const [made, setMade] = useState<Doc | null>(null); // registered, but its first sheet failed: a retry goes on from here
+  const close = made ? onDone : onClose; // the list must show a document that was registered
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
@@ -32,9 +34,11 @@ function NewDoc({ projectId, onClose, onDone }: { projectId: string; onClose: ()
     const title = String(f.get("title")).trim();
     if (!doc_no || !title) return setError("도면번호와 제목은 필수입니다");
     setBusy(true);
+    setError(null);
+    let d = made; // its number, title and type are read-only by now
     try {
-      const d = await api<Doc>(`/projects/${projectId}/documents`, { method: "POST", json: { doc_no, title, doc_type: f.get("doc_type") } });
-      onDone();
+      d ??= await api<Doc>(`/projects/${projectId}/documents`, { method: "POST", json: { doc_no, title, doc_type: f.get("doc_type") } });
+      setMade(d);
       const tpl = (f.get("template") as TemplateCode | null) ?? "COMPANY_INTERNAL";
       const sheet = (f.get("sheet") as Sheet | null) ?? "A3";
       const portrait = f.get("portrait") === "on";
@@ -43,29 +47,29 @@ function NewDoc({ projectId, onClose, onDone }: { projectId: string; onClose: ()
         router.push(`/viewer/${rev}?doc=${d.document_id}`);
       } else if (start === "MODEL") {
         // Initialize linked 2D company/domain template revision so 3D Model <-> 2D Draft share the same template
-        await startBlank(d.document_id, sheet, portrait, tpl).catch(() => {});
+        await startBlank(d.document_id, sheet, portrait, tpl);
         router.push(`/model/${d.document_id}`);
       } else router.push(`/documents/${d.document_id}`);
     } catch (err) {
-      setError(errText(err));
+      setError(d ? `도면 ${d.doc_no}은(는) 등록했지만 시작 도면을 만들지 못했습니다: ${errText(err)} — '생성'을 다시 누르면 이어서 진행합니다` : errText(err));
       setBusy(false);
     }
   }
   return (
-    <Modal title="새 도면" onClose={onClose}>
+    <Modal title="새 도면" onClose={close}>
       <form onSubmit={submit} className="space-y-3">
-        <Field label="도면번호">
-          <input name="doc_no" required className={field} />
+        <Field label="도면번호" hint={CODE_HINT}>
+          <input name="doc_no" readOnly={!!made} required pattern={CODE_PATTERN} title={CODE_HINT} className={field} />
         </Field>
         <Field label="유형">
-          <select name="doc_type" className={field}>
+          <select name="doc_type" disabled={!!made} className={field}>
             <option value="DRAWING">DRAWING</option>
             <option value="PART">PART</option>
             <option value="ASSEMBLY">ASSEMBLY</option>
           </select>
         </Field>
         <Field label="제목">
-          <input name="title" required className={field} />
+          <input name="title" readOnly={!!made} required className={field} />
         </Field>
         <fieldset className="space-y-2">
           <legend className="mb-1 text-sm font-medium text-foreground">시작 방법</legend>
@@ -82,7 +86,7 @@ function NewDoc({ projectId, onClose, onDone }: { projectId: string; onClose: ()
         {(start === "BLANK" || start === "MODEL") && <SheetFields />}
         <Err text={error} />
         <div className="flex justify-end gap-2">
-          <button type="button" onClick={onClose} className={btn2}>
+          <button type="button" onClick={close} className={btn2}>
             취소
           </button>
           <button type="submit" disabled={busy} className={btnPrimary}>

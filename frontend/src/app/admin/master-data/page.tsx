@@ -543,6 +543,16 @@ export default function MasterDataPage() {
     }
   }
 
+  async function sample() {
+    setMsg(null);
+    try {
+      await api("/master-data/sample", { method: "POST" });
+      list.reload();
+    } catch (err) {
+      setMsg(errText(err));
+    }
+  }
+
   return (
     <AppShell title="기준정보">
       {admin && (
@@ -577,7 +587,17 @@ export default function MasterDataPage() {
       {!list.data ? (
         !list.error && <Loading />
       ) : !list.data.items.length ? (
-        <p className="text-sm text-muted-foreground">기준정보 버전이 없습니다. 견적 메트릭은 기본 규칙으로 계산됩니다.</p>
+        <div className="space-y-2 text-sm text-muted-foreground">
+          <p>기준정보 버전이 없습니다. 도면 메트릭(절단길이·구멍 등)은 기본 규칙으로 보이지만, 견적은 단가가 든 버전을 활성화해야 낼 수 있습니다.</p>
+          {admin && (
+            <>
+              <button type="button" className={btn2} onClick={() => void sample()}>
+                샘플 단가로 시작
+              </button>
+              <p className="text-xs">가상 단가입니다. 견적 흐름을 확인할 때만 쓰세요. 견적서에 &quot;샘플 단가&quot;가 표시되고, 실제 버전을 활성화하면 그 버전이 쓰입니다.</p>
+            </>
+          )}
+        </div>
       ) : (
         <table className="w-full text-sm">
           <thead>

@@ -66,7 +66,11 @@ const CODE_MSG: Record<string, string> = {
   AUTH_FAILED: "아이디 또는 비밀번호가 올바르지 않습니다",
   AUTH_LOCKED: "계정이 잠겼습니다. 잠시 후 다시 시도하세요",
   LOCAL_ONLY: "시작 메뉴(또는 바탕화면)의 'AX-CAD'로 다시 여세요",
-  QUOTE_HAS_ERRORS: "검증 ERROR가 있어 견적서를 낼 수 없습니다. 검증 결과를 먼저 해결하세요",
+  QUOTE_HAS_ERRORS: "검증 ERROR가 있어 견적서를 내거나 확정할 수 없습니다. 검증 결과를 먼저 해결하세요",
+  QUOTE_CONFIRMED: "확정된 견적은 바꿀 수 없습니다. 재산출로 새 견적을 만드세요",
+  QUOTE_SUPERSEDED: "다른 견적으로 개정된 견적은 바꿀 수 없습니다. 최신 견적을 여세요",
+  QUOTE_QTY_REQUIRED: "도면 표제란에서 수량을 찾지 못했습니다. 수량을 입력하세요",
+  MASTER_NOT_ACTIVE: "적용 중인 기준정보(단가)가 없어 견적을 낼 수 없습니다. 기준정보를 먼저 활성화하세요",
   REVISION_NOT_CURRENT: "최신 리비전이 아닙니다. 최신 리비전을 열어 다시 시도하세요",
   EDIT_LAYER_EXISTS: "같은 이름의 레이어가 있습니다",
   DWG_CONVERTER_MISSING: "DWG 변환기를 쓸 수 없습니다. AX-CAD를 다시 설치하거나, DXF로 저장해 올리세요",
@@ -125,7 +129,41 @@ const CODE_MSG: Record<string, string> = {
   GEOM_KERNEL_CRASH: "형상 엔진 오류가 발생했습니다. 다시 시도하세요",
   GEOM_KERNEL_TIMEOUT: "형상 계산 시간이 초과되었습니다",
 };
-export const errText = (e: unknown) => (e instanceof ApiError ? (CODE_MSG[e.code] ?? e.message) : String(e));
+// REQUEST_INVALID names the refused fields (FN-08): the ones people type, in the words of the forms
+export const CODE_PATTERN = "[A-Za-z0-9._\\-]{1,64}"; // backend routes_admin.Code
+export const CODE_HINT = "영문·숫자·. - _ 만 (공백·한글 불가, 64자 이내)";
+const FIELD_LABEL: Record<string, string> = {
+  project_code: "프로젝트 코드",
+  project_name: "프로젝트 이름",
+  customer_name: "고객사",
+  doc_no: "도면번호",
+  title: "제목",
+  version_code: "버전 코드",
+  effective_from: "적용 시작일",
+  login_id: "로그인 ID",
+  user_name: "이름",
+  password: "비밀번호",
+  qty: "수량",
+  material_code: "재질",
+  thickness_mm: "두께",
+  part_no: "품번",
+};
+function invalidText(details: unknown) {
+  const rows = Array.isArray(details) ? (details as { field?: unknown; type?: unknown }[]) : [];
+  const names = rows.map((d) => {
+    const f = String(d.field ?? "");
+    const label = Object.hasOwn(FIELD_LABEL, f) ? FIELD_LABEL[f] : f;
+    return d.type === "string_pattern_mismatch" && ["project_code", "doc_no", "version_code"].includes(f) ? `${label}(${CODE_HINT})` : label;
+  });
+  const list = [...new Set(names.filter(Boolean))].join(", ");
+  return "입력값이 올바르지 않습니다" + (list ? `: ${list}` : "");
+}
+export const errText = (e: unknown) => {
+  if (!(e instanceof ApiError)) return e instanceof Error ? e.message : String(e);
+  // some endpoints send REQUEST_INVALID with their own sentence instead of a field list
+  if (e.code === "REQUEST_INVALID" && Array.isArray(e.details)) return invalidText(e.details);
+  return CODE_MSG[e.code] ?? e.message;
+};
 // DXF/metric warnings (core/dxf/reader.py, core/quote_engine/metrics2d.py) a user can act on,
 // in words ({n} = the count after ":"); the rest stay as their codes
 const UNITS = "도면 단위가 지정되지 않아 mm로 가정했습니다. 치수(축척)를 확인하세요";

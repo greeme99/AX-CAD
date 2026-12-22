@@ -33,7 +33,7 @@ import { runStartup } from "@/lib/cad/startup";
 import { fillOutline, useUnderlays } from "@/components/cad/useUnderlays";
 import { underlayOps } from "@/lib/cad/underlayEdits";
 import type { LispRun } from "@/lib/copilot";
-import { Modal } from "@/components/ui";
+import { btn2, btnDanger, btnPrimary, Modal } from "@/components/ui";
 import { api, ApiError, can, download, errText, is3dNotice, warnText, type Doc, type User } from "@/lib/api";
 import { useApi } from "@/lib/useApi";
 import { ACI_COLORS, BYLAYER, dashFor, diffEdits, entProps, isEmptyEdit, sameEntities, type BlockDef, type LayerOp } from "@/lib/cad/edits";
@@ -83,6 +83,8 @@ const layerBtn = "rounded border border-line px-1.5 py-0.5 text-xs text-foregrou
 const EMPTY_PATHS: Pt[][] = [];
 // ponytail: module variable carries the save note across the router.replace remount, move to a query param/toast if it must survive reloads
 let savedNote: string | null = null;
+type QuoteDialog = "METRICS" | "CONSTRUCTION";
+let openAfterSave: QuoteDialog | null = null; // "저장 후 견적": the dialog to open on the new revision
 
 export default function ViewerPage({ params }: { params: Promise<{ revisionId: string }> }) {
   const { revisionId } = use(params);
@@ -107,11 +109,20 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
   const doc = useApi<Doc>(docId ? `/documents/${encodeURIComponent(docId)}` : null).data;
   const [sheetName, setSheetName] = useState<string | null>(null); // null = model space
   // read-only until the role is known (the server enforces DESIGNER/ADMIN anyway); sheets are view-only
-  const canEdit = !!me && can(me, "DESIGNER") && sheetName === null;
+  const mayEdit = !!me && can(me, "DESIGNER");
+  const canEdit = mayEdit && sheetName === null;
   const canMetrics = !!me && can(me, "DESIGNER", "ESTIMATOR");
   const [metrics, setMetrics] = useState(false);
   const [cleanup, setCleanup] = useState(false); // B-4: drawing clean-up suggestions
   const [construction, setConstruction] = useState(false);
+  const [leaving, setLeaving] = useState<string | null>(null); // where a link goes, while unsaved edits wait for an answer
+  const [quoting, setQuoting] = useState<QuoteDialog | null>(null);
+  useEffect(() => {
+    const which = openAfterSave;
+    openAfterSave = null;
+    if (which === "METRICS") setMetrics(true);
+    if (which === "CONSTRUCTION") setConstruction(true);
+  }, []);
   const [data, setData] = useState<RenderData | null>(null);
   const [hist, setHist] = useState<History<RenderEntity[]> | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -261,17 +272,18 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
   const ulOps = useMemo(() => underlayOps(data?.entities ?? EMPTY_ENTS, ents), [data, ents]);
   // AX-LISP / VBA changes to tables, layers, dictionaries, blocks, groups and layouts are unsaved edits too
   const dirty = !isEmptyEdit(diff) || ulOps.length > 0 || pendingTables.length > 0 || pendingLayerOps.length > 0 || pendingDicts.length > 0 || w6Pending > 0;
+  const unsaved = dirty || newLayers.length > 0;
   const previewPaths = useMemo(() => {
     if (cursor && blockCursor) return ghostPathsForBlock(blockCursor.block.geoms, cursor, blockCursor.opts);
     return cursor && ts.tool !== "SELECT" ? preview(ts, cursor, selEdit) : EMPTY_PATHS;
   }, [ts, cursor, selEdit, blockCursor]);
 
   useEffect(() => {
-    if (!dirty) return;
+    if (!unsaved) return;
     const h = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener("beforeunload", h);
     return () => window.removeEventListener("beforeunload", h);
-  }, [dirty]);
+  }, [unsaved]);
 
   const commit = (next: RenderEntity[]) => setHist((h) => h && push(h, next, sameEntities));
 
@@ -725,9 +737,8 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
     setPrompt("속성을 적용했습니다");
   };
 
-  // layer changes save at once, together with any pending entity edits
-  const save = async (ops?: LayerOp[]) => {
-    if (!canEdit || (!dirty && !ops && !newLayers.length && !pendingTables.length && !pendingLayerOps.length && !pendingDicts.length && !w6Pending) || saving) return;
+  // Sends the pending edits as a new revision; null = refused (the reason is in the note)
+  const persist = async (ops?: LayerOp[], failed = "") => {
     setSaving(true);
     setNote(null);
     // layers made by AX-LISP (Layers.Add) go first, so the entities on them have their layer
@@ -735,43 +746,59 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
     const layers = newLayers.length || ops || later.length ? [...newLayers.map((name): LayerOp => ({ name, create: true })), ...later, ...(ops ?? [])] : undefined;
     try {
       const json = { ...diff, ...(layers ? { layers } : {}), ...(newBlocks.length || pendingW6.blocks.length ? { blocks: [...newBlocks, ...pendingW6.blocks] } : {}), ...(pendingW6.groups.length ? { groups: pendingW6.groups } : {}), ...(pendingW6.layouts.length ? { layouts: pendingW6.layouts } : {}), ...(ulOps.length ? { underlays: ulOps } : {}), ...(pendingTables.length ? { tables: pendingTables } : {}), ...(pendingDicts.length ? { dictionaries: pendingDicts } : {}) };
-      const d = await api<{ revision_id: number; revision_no: number; entity_count: number; warnings: string[] }>(`/revisions/${encodeURIComponent(revisionId)}/edits`, { method: "POST", json });
-      savedNote = `새 리비전 ${d.revision_no} 저장됨 · 엔티티 ${d.entity_count}` + (d.warnings.length ? ` · 경고 ${d.warnings.length}` : "");
-      router.replace("/viewer/" + encodeURIComponent(d.revision_id) + (docId ? `?doc=${encodeURIComponent(docId)}` : ""));
+      return await api<{ revision_id: string; revision_no: string; entity_count: number; warnings: string[] }>(`/revisions/${encodeURIComponent(revisionId)}/edits`, { method: "POST", json });
     } catch (e) {
       // 409 REVISION_NOT_CURRENT gets its own message via errText
-      setNote({ ok: false, text: errText(e) });
+      setNote({ ok: false, text: failed + errText(e) });
+      return null;
     } finally {
       setSaving(false);
     }
   };
 
+  // layer changes save at once, together with any pending entity edits
+  const save = async (ops?: LayerOp[], then: QuoteDialog | null = null) => {
+    if (!mayEdit || (!canEdit && !then) || (!unsaved && !ops) || saving) return;
+    const d = await persist(ops);
+    if (!d) return;
+    savedNote = `새 리비전 ${d.revision_no} 저장됨 · 엔티티 ${d.entity_count}` + (d.warnings.length ? ` · 경고 ${d.warnings.length}` : "");
+    openAfterSave = then;
+    router.replace("/viewer/" + encodeURIComponent(d.revision_id) + (docId ? `?doc=${encodeURIComponent(docId)}` : ""));
+  };
+
   const sendTo3dModel = async () => {
     if (!docId || saving) return;
     let targetRevId: string | number = revisionId;
-    const hasUnsaved = dirty || newLayers.length > 0 || pendingTables.length > 0 || pendingLayerOps.length > 0 || pendingDicts.length > 0 || w6Pending > 0;
     const pickedHandles = selEntities
       .filter((e) => !!e.geom && PROFILE_GEOM_TYPES.has(e.geom.type))
       .map((e) => e.handle);
-
-    if (canEdit && hasUnsaved) {
-      setSaving(true);
-      setNote(null);
-      const later = pendingLayerOps.map((o): LayerOp => o);
-      const layers = newLayers.length || later.length ? [...newLayers.map((name): LayerOp => ({ name, create: true })), ...later] : undefined;
-      try {
-        const json = { ...diff, ...(layers ? { layers } : {}), ...(newBlocks.length || pendingW6.blocks.length ? { blocks: [...newBlocks, ...pendingW6.blocks] } : {}), ...(pendingW6.groups.length ? { groups: pendingW6.groups } : {}), ...(pendingW6.layouts.length ? { layouts: pendingW6.layouts } : {}), ...(ulOps.length ? { underlays: ulOps } : {}), ...(pendingTables.length ? { tables: pendingTables } : {}), ...(pendingDicts.length ? { dictionaries: pendingDicts } : {}) };
-        const d = await api<{ revision_id: number; revision_no: number }>(`/revisions/${encodeURIComponent(revisionId)}/edits`, { method: "POST", json });
-        targetRevId = d.revision_id;
-      } catch (e) {
-        setNote({ ok: false, text: `3D Model로 보내기 전 자동 저장 실패: ${errText(e)}` });
-        setSaving(false);
-        return;
-      } finally {
-        setSaving(false);
-      }
+    if (mayEdit && unsaved) {
+      const d = await persist(undefined, "3D Model로 보내기 전 자동 저장 실패: ");
+      if (!d) return;
+      targetRevId = d.revision_id;
     }
     router.push(buildSendTo3dModelUrl(docId, targetRevId, { action: "extrude", handles: pickedHandles }));
+  };
+
+  // I2: links out of the editor ask first while something is unsaved (beforeunload only covers
+  // reload and tab close). A new tab leaves this one as it is.
+  const guard = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (!unsaved || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    setLeaving(e.currentTarget.getAttribute("href"));
+  };
+  const saveAndLeave = async () => {
+    const to = leaving;
+    if (!to || saving) return;
+    const d = await persist();
+    setLeaving(null); // a refused save shows its reason in the editor
+    if (d) router.push(to);
+  };
+  // I3: a quote is made from the saved revision, not from what is on the screen
+  const openQuote = (which: QuoteDialog) => {
+    if (unsaved) setQuoting(which);
+    else if (which === "METRICS") setMetrics(true);
+    else setConstruction(true);
   };
 
   const renameLayer = (name: string) => {
@@ -1132,7 +1159,7 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
     <div data-mode="drawing" className="flex h-screen flex-col bg-background">
       <header className="flex h-12 shrink-0 items-center gap-4 border-b border-line bg-card px-4 text-sm" style={{ borderBottomColor: "var(--color-mode-accent, var(--color-border))" }}>
         <span className="font-semibold text-foreground">AX-CAD</span>
-        <Link href={docId ? `/documents/${encodeURIComponent(docId)}` : "/projects"} className="text-[var(--color-primary)] hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+        <Link href={docId ? `/documents/${encodeURIComponent(docId)}` : "/projects"} onClick={guard} className="text-[var(--color-primary)] hover:underline focus-visible:outline-2 focus-visible:outline-ring">
           {docId ? "← 도면 상세" : "← 프로젝트"}
         </Link>
         {doc && (
@@ -1145,7 +1172,7 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
             <span aria-current="page" className="rounded-md bg-[var(--color-primary-light)] px-2.5 py-0.5 font-medium text-[var(--color-primary-hover)]">
               2D Draft
             </span>
-            <Link href={`/model/${encodeURIComponent(docId)}`} className="rounded-md px-2.5 py-0.5 text-body hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
+            <Link href={`/model/${encodeURIComponent(docId)}`} onClick={guard} className="rounded-md px-2.5 py-0.5 text-body hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
               3D Model
             </Link>
             <button
@@ -1186,12 +1213,12 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
           </button>
         )}
         {canMetrics && (
-          <button type="button" onClick={() => setMetrics(true)} className="rounded-md border border-[var(--color-border-strong)] px-2 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
+          <button type="button" onClick={() => openQuote("METRICS")} className="rounded-md border border-[var(--color-border-strong)] px-2 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
             견적 메트릭
           </button>
         )}
         {!!me && can(me, "ESTIMATOR") && (
-          <button type="button" onClick={() => setConstruction(true)} className="rounded-md border border-[var(--color-border-strong)] px-2 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
+          <button type="button" onClick={() => openQuote("CONSTRUCTION")} className="rounded-md border border-[var(--color-border-strong)] px-2 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
             공사 견적
           </button>
         )}
@@ -1219,6 +1246,43 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
             setPrompt(note);
           }}
         />
+      )}
+      {leaving && (
+        <Modal title="저장하지 않은 편집이 있습니다" onClose={() => setLeaving(null)}>
+          <p className="text-sm text-body">이 화면을 떠나면 저장하지 않은 편집이 사라집니다.</p>
+          <div className="mt-4 flex flex-wrap justify-end gap-2">
+            <button type="button" onClick={() => setLeaving(null)} className={btn2}>
+              취소
+            </button>
+            <button type="button" disabled={saving} onClick={() => router.push(leaving)} className={btnDanger}>
+              저장 안 하고 이동
+            </button>
+            <button type="button" disabled={saving} onClick={() => void saveAndLeave()} className={btnPrimary}>
+              {saving ? "저장 중..." : "저장 후 이동"}
+            </button>
+          </div>
+        </Modal>
+      )}
+      {quoting && (
+        <Modal title="저장하지 않은 편집이 있습니다" onClose={() => setQuoting(null)}>
+          <p className="text-sm text-body">견적은 저장된 도면으로 계산합니다. 지금 화면의 편집을 먼저 저장하세요.</p>
+          <div className="mt-4 flex flex-wrap justify-end gap-2">
+            <button type="button" onClick={() => setQuoting(null)} className={btn2}>
+              취소
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => {
+                setQuoting(null);
+                void save(undefined, quoting);
+              }}
+              className={btnPrimary}
+            >
+              저장 후 견적
+            </button>
+          </div>
+        </Modal>
       )}
       {metrics && (
         <MetricsDialog

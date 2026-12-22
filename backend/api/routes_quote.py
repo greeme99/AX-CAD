@@ -21,7 +21,7 @@ from sqlalchemy import func, select
 
 from backend.api.auth import CurrentUser, Db, get_document, need
 from backend.api.common import ApiError, body
-from backend.api.routes_master import KST, active_version
+from backend.api.routes_master import KST, SAMPLE_CODE, active_version
 from backend.db.models import (
     CostRatios,
     Document,
@@ -448,6 +448,7 @@ class QuoteCreate(BaseModel):
     scenario: ScenarioIn | None = None
     parts: Annotated[list[PartIn], Field(max_length=500)] = []  # 3D: per-body material / qty
     quantities: QuantitySetIn | None = None  # construction: Revit / IFC quantities (P4-6d)
+    parent_quote_id: Annotated[int, Field(ge=1)] | None = None  # 재산출: the quote this replaces
 
     @model_validator(mode="after")
     def _one_source(self) -> "QuoteCreate":
@@ -536,11 +537,33 @@ def _quote_out(db: Db, h: QuoteHeader) -> dict[str, Any]:
     effective = summarize(rows, _ratios(db, h.master_version_id), construction=_is_c(h))
     return {
         **head,
+        "latest_quote_id": _latest(db, h).quote_id,
         "lines": rows,
         # FN-19: header amounts stay what the engine computed; this is override ?? calculated
         "effective": None if effective is None else {k: _plain(v) for k, v in effective.items()},
         "logs": [{"severity": lg.severity, "code": lg.code, "message": lg.message} for lg in logs],
     }
+
+
+def _root(db: Db, h: QuoteHeader) -> QuoteHeader:
+    while h.parent_quote_id is not None:
+        parent = db.get(QuoteHeader, h.parent_quote_id)
+        assert parent is not None  # foreign key
+        h = parent
+    return h
+
+
+def _latest(db: Db, h: QuoteHeader) -> QuoteHeader:
+    """The newest quote of the 재산출 chain (ux_quote_revision: at most one live child each)."""
+    while (
+        child := db.scalar(
+            select(QuoteHeader).where(
+                QuoteHeader.parent_quote_id == h.quote_id, QuoteHeader.status != "ABANDONED"
+            )
+        )
+    ) is not None:
+        h = child
+    return h
 
 
 def _is_c(h: QuoteHeader) -> bool:
@@ -570,6 +593,16 @@ def _new_quote(
     from backend.api import main
     from backend.api.routes_master import _bundle
 
+    if req.parent_quote_id is not None:
+        parent = _visible_quote(db, user, req.parent_quote_id)
+        if req.revision_id:
+            target = main._revision(db, user, req.revision_id)[1].document_id
+        else:
+            target = req.document_id
+        if parent.document_id != target or _is_c(parent) != (req.kind == "CONSTRUCTION"):
+            raise ApiError(
+                422, "QUOTE_PARENT_INVALID", "재산출은 같은 도면·같은 종류의 견적에서만 됩니다"
+            )
     # one master version for the whole request: mapping rules and prices must agree (NFR-05)
     version = active_version(db, datetime.now(KST).date())
     if version is None:
@@ -604,7 +637,7 @@ def _new_quote(
             **req.adjust(),
         }
         snapshot = {k: v for k, v in qto.items() if k != "items"}  # handles live in the traces
-        return _store(db, user, doc, source, version, inputs, snapshot, result)
+        return _store(db, user, doc, source, version, inputs, snapshot, result, req.parent_quote_id)
     made: dict[str, Any] | None = None
     if req.revision_id:
         rev, doc = main._revision(db, user, req.revision_id)
@@ -691,7 +724,7 @@ def _new_quote(
             else ("TITLE_BLOCK" if thickness is not None else None),
         },
     }
-    return _store(db, user, doc, source, version, inputs, snapshot, result)
+    return _store(db, user, doc, source, version, inputs, snapshot, result, req.parent_quote_id)
 
 
 def _store(
@@ -703,7 +736,19 @@ def _store(
     inputs: dict[str, Any],
     snapshot: dict[str, Any],
     result: dict[str, Any],
+    parent_id: int | None = None,
 ) -> QuoteHeader:
+    link: dict[str, Any] = {}
+    if parent_id is not None:
+        first = db.get(QuoteHeader, parent_id)
+        assert first is not None  # checked by the caller; quotes are never deleted
+        # the chain's first quote is its lock: two 재산출 at once line up one after the other
+        last = _latest(db, _locked_quote(db, _root(db, first).quote_id))
+        link = {
+            "parent_quote_id": last.quote_id,
+            "revision_no": last.revision_no + 1,
+            "change_note": f"재산출 ({last.quote_no})",
+        }
     qid = db.scalar(select(func.nextval("quote_headers_quote_id_seq")))  # unique, no retry needed
     h = QuoteHeader(
         quote_id=qid,
@@ -717,6 +762,7 @@ def _store(
         metrics=snapshot,
         has_errors=result["has_errors"],
         created_by=user.user_id,
+        **link,
         **result["totals"],
     )
     db.add(h)
@@ -772,9 +818,12 @@ def list_quotes(document_id: int, user: CurrentUser, db: Db) -> Any:
         "total_amount",
         "created_at",
     )
-    return body(
-        {"items": [{c: _plain(getattr(h, c)) for c in cols} for h in rows], "total": len(rows)}
-    )
+    replaced = {h.parent_quote_id for h in rows if h.status != "ABANDONED"}
+    items = [
+        {**{c: _plain(getattr(h, c)) for c in cols}, "is_latest": h.quote_id not in replaced}
+        for h in rows
+    ]
+    return body({"items": items, "total": len(rows)})
 
 
 # --- FN-19 manual adjustment, FN-20 validation ----------------------------------------------
@@ -797,7 +846,7 @@ def _editable_line(db: Db, user: Any, line_id: int) -> tuple[QuoteLine, QuoteHea
     h = _locked_quote(db, quote_id)
     ln = db.scalar(select(QuoteLine).where(QuoteLine.quote_line_id == line_id).with_for_update())
     assert ln is not None
-    if h.status != "DRAFT":  # only quotes confirmed under the removed approval flow (Track 7)
+    if h.status != "DRAFT":  # confirmed by its estimator, or under the removed approval flow
         raise ApiError(
             409, f"QUOTE_{h.status}", "Only a draft quote can be adjusted; recalculate a new one"
         )
@@ -885,7 +934,21 @@ def _validation(db: Db, h: QuoteHeader) -> list[dict[str, Any]]:
                 "line_no": None,
             }
         )
+    if _is_sample(db, h):
+        logs.append(
+            {
+                "severity": "WARN",
+                "code": "QUOTE_MASTER_SAMPLE",
+                "message": "샘플(가상) 단가로 산출된 견적입니다. 실제 견적으로 쓰지 마세요",
+                "line_no": None,
+            }
+        )
     return logs
+
+
+def _is_sample(db: Db, h: QuoteHeader) -> bool:
+    v = db.get(MasterVersion, h.master_version_id)
+    return v is not None and v.version_code == SAMPLE_CODE
 
 
 @router.post("/api/quotes/{quote_id}/validate")
@@ -901,7 +964,43 @@ def validate(quote_id: int, user: CurrentUser, db: Db) -> Any:
     )
 
 
-# --- FN-22 quote approval: DRAFT -> IN_REVIEW -> CONFIRMED | (rejected) DRAFT ----------------
+@router.post("/api/quotes/{quote_id}/confirm")
+def confirm_quote(quote_id: int, user: CurrentUser, db: Db) -> Any:
+    """확정: the estimator locks the quote so its number always means the same amounts. Optional
+    (a draft still prints, marked as one); a change afterwards is a 재산출."""
+    need(user, "ESTIMATOR")
+    root = _root(db, _visible_quote(db, user, quote_id))
+    _locked_quote(db, root.quote_id)  # chain lock first, like 재산출
+    h = _locked_quote(db, quote_id)
+    if h.status != "DRAFT":
+        raise ApiError(409, f"QUOTE_{h.status}", "Only a draft quote can be confirmed")
+    if _quote_out(db, h)["effective"] is None:
+        raise ApiError(409, "QUOTE_AMOUNT_OVERFLOW", "조정 반영 합계가 허용 범위를 넘습니다")
+    if any(lg["severity"] == "ERROR" for lg in _validation(db, h)):
+        raise ApiError(409, "QUOTE_HAS_ERRORS", "검증 ERROR가 있는 견적은 확정할 수 없습니다")
+    member, newer = _latest(db, h), True
+    while True:  # one confirmed quote per chain, and never an older one over a newer one
+        newer = newer and member.quote_id != h.quote_id
+        db.refresh(member)  # its status after the chain lock, not as first loaded
+        if member.status == "CONFIRMED":
+            if newer:
+                raise ApiError(
+                    409, "QUOTE_NEWER_CONFIRMED", "이 견적 뒤에 다시 산출해 확정한 견적이 있습니다"
+                )
+            member.status = "SUPERSEDED"
+        if member.parent_quote_id is None:
+            break
+        parent = db.get(QuoteHeader, member.parent_quote_id)
+        assert parent is not None  # foreign key
+        member = parent
+    h.status = "IN_REVIEW"  # the header guard (0013) only allows this path to CONFIRMED
+    db.flush()
+    h.status = "CONFIRMED"
+    db.commit()
+    return body(_quote_out(db, h))
+
+
+# --- what-if scenarios -----------------------------------------------------------------------
 
 
 class ScenariosIn(BaseModel):
@@ -1136,11 +1235,14 @@ def _report_model(db: Db, h: QuoteHeader, basis: bool) -> dict[str, Any]:
     if _is_c(h):  # one lump-sum line; the BOQ and cost statement below carry the detail
         item = {"name": doc.title, "spec": "별첨 내역서 참조", "qty": qty, "unit": "식"}
         construction = _construction_report(db, h, q["lines"], eff)
+    sample = _is_sample(db, h)
     return {
         "quote_no": h.quote_no,
+        "state": {"CONFIRMED": "", "SUPERSEDED": "개정됨"}.get(h.status, "초안(확정 전)"),
         "issued": issued.isoformat(),
         "valid_until": (issued + timedelta(days=sup["validity_days"])).isoformat(),
-        "official": real,  # Track 7: no approval; only a sample supplier is watermarked
+        "official": real and not sample,  # a sample supplier or sample prices are watermarked
+        "mark": "샘플 단가" if real else "샘플 공급자",
         "basis": basis,
         "master_version_id": h.master_version_id,
         "source": source,
@@ -1295,7 +1397,7 @@ def quote_report(
     basis: bool = False,
 ) -> Response:
     """Track 7: no approval step, so one kind of document, rendered on demand from the quote's
-    current values; `basis` adds the internal cost basis (산출근거)."""
+    current values (a draft says so; a confirmed quote's values are locked); `basis` adds the internal cost basis (산출근거)."""
     need(user, "ESTIMATOR", "REVIEWER")
     h = _visible_quote(db, user, quote_id)
     m = _report_model(db, h, basis)

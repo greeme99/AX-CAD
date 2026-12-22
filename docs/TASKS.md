@@ -15,6 +15,7 @@
 | **P2** | **TASK-035** | Antigravity Full Design Pipeline UI/UX 고도화 (토큰·테마·반응형) | antigravity / claude-auditor | `feat/antigravity-ui-design-pipeline` | `frontend/**` | `audit-pending` | `AUD-20261121-002` · `CLAUDE-AUDITOR` 검수 대기 |
 | **P2** | **TASK-016** | `CLAUDE-AUDITOR` 독립 감사 실행(`AUD-20261120-001~027`) 및 R3.1 릴리스 노트(`installer/release-notes/3.0.0.txt`) 준비 | antigravity / claude-auditor | `docs/antigravity-r3-release` | `docs/audit-reports/**`, `installer/release-notes/**` | `audit-pending` | PR #99 머지 완료 · `CLAUDE-AUDITOR` 실행 대기 |
 
+| **P1** | **TASK-039** | UI·기능 흐름 점검(2026-12-22) 개선: I1~I7(견적 기준정보·미저장 편집·3D 제작도면·조립 BOM→ERP), S3 견적 확정, S4 재산출 체인 | claude-code(협업) | `claude/quizzical-hertz-225aad` | `backend/api/**`, `backend/config/sample_master.json`, `core/quote_engine/report.py`, `frontend/**`, `tests/**` | `audit-pending` | 최종 `main` 머지는 HUMAN 승인. 남음: CI 443 포트 충돌(`ci.yml`)·Render 재배포는 사람 승인 필요 |
 | **P1** | **TASK-S9** | 곡면·역설계 NX 보완: 제어점 편집·G3 → STL 인식·B-spline 시트 피팅 → 점군 XYZ/PLY 입력 | claude-code(협업) | `claude/vibrant-maxwell-0sa0th` (draft PR #132) | `core/geometry/{surface_poles,reverse,reverse_fit}.py`, `backend/api/routes_model.py`, 마이그레이션 0047·0048(사람 승인 받음), `frontend/src/**` | `audit-pending` | 최종 `main` 머지는 HUMAN 승인. 남음: 점군(XYZ/PLY)·OBJ, 편차 색상 맵 UI, 기본형(원기둥·구·평면) 면 몸체화, 서브디비전·T-spline(후순위) |
 
 ---

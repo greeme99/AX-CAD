@@ -9,7 +9,7 @@ import time
 import uuid
 from collections import Counter
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
 from fastapi import FastAPI, File, Form, Query, Request, UploadFile
 from fastapi import Path as PathParam
@@ -382,6 +382,8 @@ def _upload(db: Db, user: User, document_id: int, name: str, data: bytes, note: 
         payload = _read_json(cur.revision_id)
         if payload is not None:
             return _result(cur, payload, ["NO_CHANGE"])  # FN-09: identical file, no new revision
+    if note in _blank_notes():  # only /blank writes these: they mark a sheet as replaceable
+        note = f"업로드: {note}"
     return _save_dxf(db, user, doc, data, note, converted, source)
 
 
@@ -430,8 +432,22 @@ def start_blank(document_id: int, req: BlankRequest, user: CurrentUser, db: Db) 
         title=doc.title,
         doc_no=doc.doc_no,
     )
-    note = "빈 도면에서 시작" if req.template == "BLANK_KS" else f"템플릿({req.template})에서 시작"
-    return _save_dxf(db, user, doc, data, note, [])
+    return _save_dxf(db, user, doc, data, _blank_note(req.template), [])
+
+
+def _blank_note(template: str) -> str:
+    return "빈 도면에서 시작" if template == "BLANK_KS" else f"템플릿({template})에서 시작"
+
+
+def _blank_notes() -> set[str]:
+    return {_blank_note(t) for t in get_args(TemplateCode)}
+
+
+def untouched_sheet(db: Db, revision_id: str) -> bool:
+    """The revision is the starting sheet /blank wrote and nobody has drafted on it yet: an edit
+    makes a revision with a parent, and an upload cannot carry these notes (_upload)."""
+    r = db.get(RevisionRow, revision_id)
+    return r is not None and r.parent_revision_id is None and r.note in _blank_notes()
 
 
 def _save_dxf(

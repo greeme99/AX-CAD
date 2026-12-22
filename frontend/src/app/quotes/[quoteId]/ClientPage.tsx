@@ -4,9 +4,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { use, useEffect, useState } from "react";
 import AppShell from "@/components/shell/AppShell";
-import { btn2, btnPrimary, card, Err, field, Field, fmt, link, Loading, StatusBadge, td, th } from "@/components/ui";
-import { api, can, download, errText, type User } from "@/lib/api";
-import { categoryLabel, lineStatus, sourceLink, TOTAL_KEYS, totalLabel, unitPriceText, won, type Log, type Quote, type QuoteLine, type Scenario, type Totals } from "@/lib/quote";
+import { btn2, btnPrimary, card, Err, field, Field, fmt, link, Loading, Modal, QuoteErr, StatusBadge, td, th } from "@/components/ui";
+import { api, ApiError, can, download, errText, type Doc, type User } from "@/lib/api";
+import { categoryLabel, lineStatus, recalcBody, sourceLink, TOTAL_KEYS, totalLabel, unitPriceText, won, type Log, type Quote, type QuoteLine, type Scenario, type Totals } from "@/lib/quote";
 import { useApi } from "@/lib/useApi";
 
 const BADGE = { AUTO: "border border-line text-muted-foreground", MANUAL: "bg-[var(--color-primary-light)] text-[var(--color-primary-hover)]", ERR: "bg-red-100 text-red-700" } as const;
@@ -145,7 +145,7 @@ function TraceDrawer({ q, line, canEdit, onClose, onChanged }: { q: Quote; line:
   );
 }
 
-// FN-21 (Track 7): no approval step — the document always shows the quote's current values
+// FN-21 (Track 7): no approval step — a draft prints its current values (marked 초안); 확정 locks them
 function ReportButtons({ q, onError }: { q: Quote; onError: (m: string | null) => void }) {
   const [basis, setBasis] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -284,13 +284,14 @@ export default function QuotePage({ params }: { params: Promise<{ quoteId: strin
   const [q, setQ] = useState<Quote | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [check, setCheck] = useState<{ logs: Log[]; has_errors: boolean } | null>(null);
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const canEdit = !!me && can(me, "ESTIMATOR");
   const quote = q ?? data ?? null;
 
   const validate = () =>
-    api<{ logs: Log[]; has_errors: boolean }>(`/quotes/${encodeURIComponent(quoteId)}/validate`, { method: "POST" }).then(setCheck, (e) => setMsg(errText(e)));
+    api<{ logs: Log[]; has_errors: boolean }>(`/quotes/${encodeURIComponent(quoteId)}/validate`, { method: "POST" }).then(setCheck, setMsg);
   useEffect(() => {
     if (me && can(me, "ESTIMATOR", "REVIEWER")) void validate();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -301,18 +302,33 @@ export default function QuotePage({ params }: { params: Promise<{ quoteId: strin
     setBusy(true);
     setMsg(null);
     try {
-      const p = quote.inputs;
-      const adjust = { region: p.region ?? undefined, escalation: p.escalation ?? undefined, scenario: p.scenario ?? undefined };
-      const json =
-        quote.source_kind === "CONSTRUCTION"
-          ? { kind: "CONSTRUCTION", revision_id: quote.revision_id, base_revision_id: p.base_revision_id ?? undefined, height_mm: p.height_mm ?? undefined, ...adjust }
-          : { ...(quote.revision_id ? { revision_id: quote.revision_id } : { document_id: quote.document_id, parts: p.parts ?? [] }), qty: p.qty, material_code: p.material_code ?? undefined, thickness_mm: p.thickness_mm ?? undefined, ...adjust };
-      const n = await api<Quote>("/quotes", { method: "POST", json });
+      const doc = await api<Doc>(`/documents/${quote.document_id}`); // now, not when the page opened
+      const json = recalcBody(quote, doc.current_revision_id);
+      const post = (extra = {}) => api<Quote>("/quotes", { method: "POST", json: { ...json, ...extra } });
+      const n = await post().catch((e) => {
+        if (!(e instanceof ApiError) || e.code !== "QUOTE_QTY_REQUIRED") throw e;
+        const qty = Number(window.prompt("새 도면의 표제란에 수량이 없습니다. 수량을 입력하세요", String(quote.inputs.qty ?? "")));
+        if (!Number.isInteger(qty) || qty < 1) throw e;
+        return post({ qty });
+      });
       router.push(`/quotes/${n.quote_id}`);
     } catch (e) {
-      setMsg(errText(e));
+      setMsg(e);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function confirmQuote() {
+    setBusy(true);
+    setMsg(null);
+    try {
+      setQ(await api<Quote>(`/quotes/${encodeURIComponent(quoteId)}/confirm`, { method: "POST" }));
+    } catch (e) {
+      setMsg(e);
+    } finally {
+      setBusy(false);
+      setConfirming(false);
     }
   }
 
@@ -328,6 +344,18 @@ export default function QuotePage({ params }: { params: Promise<{ quoteId: strin
     <AppShell title={`견적 ${quote.quote_no}`}>
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <StatusBadge status={quote.status} />
+        {quote.latest_quote_id !== quote.quote_id ? (
+          <Link href={`/quotes/${quote.latest_quote_id}`} className={link}>
+            이전 산출 · 최신 견적 열기 →
+          </Link>
+        ) : (
+          quote.revision_no > 0 && <span className="text-xs text-muted-foreground">최신</span>
+        )}
+        {quote.parent_quote_id && (
+          <Link href={`/quotes/${quote.parent_quote_id}`} className={link}>
+            이전 견적
+          </Link>
+        )}
         <Link href={`/documents/${quote.document_id}`} className={link}>
           ← 원천 도면
         </Link>
@@ -356,14 +384,35 @@ export default function QuotePage({ params }: { params: Promise<{ quoteId: strin
           <button type="button" onClick={() => void validate()} className={btn2}>
             검증
           </button>
+          {canEdit && quote.latest_quote_id === quote.quote_id && (
+            <button type="button" disabled={busy} onClick={() => void recalc()} className={btn2} title="현재 기준정보와 최신 도면으로 새 견적을 만듭니다 (수동 조정은 옮기지 않습니다)">
+              {busy ? "처리 중..." : "재산출"}
+            </button>
+          )}
           {canEdit && quote.status === "DRAFT" && (
-            <button type="button" disabled={busy} onClick={() => void recalc()} className={btnPrimary} title="현재 기준정보와 도면으로 새 견적을 만듭니다">
-              {busy ? "산출 중..." : "재산출"}
+            <button type="button" disabled={busy} onClick={() => setConfirming(true)} className={btnPrimary}>
+              확정
             </button>
           )}
         </div>
       </div>
-      <Err text={msg} />
+      <QuoteErr error={msg} />
+      {confirming && (
+        <Modal title="견적 확정" onClose={() => setConfirming(false)}>
+          <p className="text-sm text-body">
+            {quote.quote_no} · 합계 {eff ? `₩${won(eff.total_amount)}` : "-"}
+          </p>
+          <p className="mt-2 text-sm text-body">확정하면 금액을 더 조정할 수 없고 되돌릴 수 없습니다. 바꾸려면 재산출로 새 견적을 만드세요.</p>
+          <div className="mt-4 flex justify-end gap-2">
+            <button type="button" onClick={() => setConfirming(false)} className={btn2}>
+              취소
+            </button>
+            <button type="button" disabled={busy} onClick={() => void confirmQuote()} className={btnPrimary}>
+              확정
+            </button>
+          </div>
+        </Modal>
+      )}
       <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
         <div className="overflow-x-auto">
           <table className="w-full text-sm" aria-label="견적 라인">

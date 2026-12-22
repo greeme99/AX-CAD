@@ -10,6 +10,7 @@ import {
   Field,
   Loading,
   Modal,
+  QuoteErr,
 } from "@/components/ui";
 import { api, errText, qs, warnText, type List } from "@/lib/api";
 import { useApi } from "@/lib/useApi";
@@ -76,7 +77,7 @@ export default function ConstructionDialog({
   const [height, setHeight] = useState("");
   const [region, setRegion] = useState("");
   const [escalation, setEscalation] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   // Track 8 P4-6d: Revit / IFC quantities ({source_file, elements: [...]}) for the quote
   const [quantities, setQuantities] = useState<{
     source_file: string;
@@ -120,7 +121,7 @@ export default function ConstructionDialog({
       });
       router.push(`/quotes/${r.quote_id}`);
     } catch (err) {
-      setError(errText(err));
+      setError(err);
       setBusy(false);
     }
   }
@@ -357,7 +358,7 @@ export default function ConstructionDialog({
             벽 면적 등 높이가 필요한 공종은 층고를 입력해야 산출됩니다.
           </span>
         </div>
-        <Err text={error} />
+        <QuoteErr error={error} />
       </form>
     </Modal>
   );
