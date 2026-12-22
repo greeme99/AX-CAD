@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import AppShell, { useMe } from "@/components/shell/AppShell";
 import { btn2, btnPrimary, Err, field, Field, fmt, link, Loading, Modal, StatusBadge, td, th } from "@/components/ui";
-import { api, can, errText, qs, type List, type Project } from "@/lib/api";
+import { api, can, CODE_HINT, CODE_PATTERN, errText, qs, type List, type Project } from "@/lib/api";
 import { useApi } from "@/lib/useApi";
 import QuoteChoice from "@/components/cad/QuoteChoice";
 
@@ -32,8 +32,8 @@ function NewProject({ onClose, onDone }: { onClose: () => void; onDone: () => vo
   return (
     <Modal title="새 프로젝트" onClose={onClose}>
       <form onSubmit={submit} className="space-y-3">
-        <Field label="프로젝트 코드">
-          <input name="project_code" required className={field} />
+        <Field label="프로젝트 코드" hint={CODE_HINT}>
+          <input name="project_code" required pattern={CODE_PATTERN} title={CODE_HINT} className={field} />
         </Field>
         <Field label="프로젝트 이름">
           <input name="project_name" required className={field} />

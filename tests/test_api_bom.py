@@ -145,3 +145,40 @@ def test_empty_and_missing_sources(client, world, dxf):
         f"/api/documents/{world.doc}/boms", json={"source": "REVISION"}, headers=world.h["designer"]
     )
     assert r.status_code == 422 and r.json()["error"]["code"] == "BOM_EMPTY"
+
+
+def test_assembly_bom_exports_to_erp(client, world):
+    """I7: the outdated check hashed the assembly document's own (empty) bodies, not its parts."""
+    h = world.h["designer"]
+    docs = {}
+    for no, kind in (("PLATE", "PART"), ("ASM", "ASSEMBLY")):
+        docs[no] = client.post(
+            f"/api/projects/{world.pid}/documents",
+            json={"doc_no": no, "doc_type": kind, "title": no},
+            headers=h,
+        ).json()["data"]["document_id"]
+    box = {"kind": "BOX", "length": 10, "width": 10, "height": 5}
+    part = client.post(
+        f"/api/documents/{docs['PLATE']}/features",
+        json={"feature_type": "PRIMITIVE", "params": box},
+        headers=h,
+    ).json()["data"]["feature_id"]
+
+    def place():
+        r = client.post(
+            f"/api/documents/{docs['ASM']}/components", json={"source_feature_id": part}, headers=h
+        )
+        assert r.status_code == 200, r.text
+
+    place()
+    b = client.post(
+        f"/api/documents/{docs['ASM']}/boms", json={"source": "MODEL"}, headers=h
+    ).json()["data"]
+    for it in b["items"]:
+        client.patch(f"/api/bom-items/{it['bom_item_id']}", json={"part_no": "P-1"}, headers=h)
+    url = f"/api/boms/{b['bom_id']}/export?format=erp"
+    r = client.get(url, headers=h)
+    assert r.status_code == 200, r.text
+    place()  # the assembly changed: now it really is outdated
+    r = client.get(url, headers=h)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "BOM_OUTDATED"

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { use, useState } from "react";
 import { ConverterStatus, Conversion, SaveAs, useDwgConverter } from "@/components/cad/DwgTools";
 import AppShell, { useMe } from "@/components/shell/AppShell";
-import { btn2, btnPrimary, card, DiffSummary, Err, field, Field, fmt, link, Loading, StatusBadge, td, th, type Diff } from "@/components/ui";
+import { btn2, btnPrimary, card, DiffSummary, Err, field, Field, fmt, link, Loading, QuoteErr, StatusBadge, td, th, type Diff } from "@/components/ui";
 import { api, can, download, errText, warnText, type Doc, type List } from "@/lib/api";
 import { SHEETS, startBlank, TEMPLATE_LABELS, TEMPLATES, type Sheet, type TemplateCode } from "@/lib/blank";
 import { useApi } from "@/lib/useApi";
@@ -307,7 +307,7 @@ function Detail({ docId }: { docId: string }) {
   );
 }
 
-type QuoteRow = { quote_id: number; quote_no: string; source_kind: string; status: string; has_errors: boolean; total_amount: string; created_at: string };
+type QuoteRow = { quote_id: number; quote_no: string; revision_no: number; is_latest: boolean; source_kind: string; status: string; has_errors: boolean; total_amount: string; created_at: string };
 
 // FN-17 entry points: list this drawing's quotes; a 3D quote prices the model's bodies
 function Quotes({ docId }: { docId: string }) {
@@ -317,7 +317,7 @@ function Quotes({ docId }: { docId: string }) {
   const list = useApi<List<QuoteRow>>(reader ? `/documents/${encodeURIComponent(docId)}/quotes` : null);
   const [material, setMaterial] = useState("");
   const [qty, setQty] = useState("1");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   // Track 8 P4-3: a body's own material / quantity (blank = the quote's)
   const estimator = !!me && can(me, "ESTIMATOR");
@@ -336,7 +336,7 @@ function Quotes({ docId }: { docId: string }) {
       const q = await api<{ quote_id: number }>("/quotes", { method: "POST", json: { document_id: Number(docId), qty: Number(qty), material_code: material || undefined, parts: own } });
       router.push(`/quotes/${q.quote_id}`);
     } catch (err) {
-      setError(errText(err));
+      setError(err);
       setBusy(false);
     }
   }
@@ -379,7 +379,7 @@ function Quotes({ docId }: { docId: string }) {
           )}
         </form>
       )}
-      <Err text={error || (list.error && errText(list.error))} />
+      <QuoteErr error={error || list.error} />
       {list.data && !list.data.items.length && <p className="text-sm text-muted-foreground">견적이 없습니다.</p>}
       {!!list.data?.items.length && (
         <table className="w-full text-sm">
@@ -400,6 +400,7 @@ function Quotes({ docId }: { docId: string }) {
                     {q.quote_no}
                   </Link>
                   {q.has_errors && <span className="ml-1 text-xs text-red-700">⛔</span>}
+                  {(q.revision_no > 0 || !q.is_latest) && <span className="ml-1 text-xs text-muted-foreground">{q.is_latest ? "최신" : "이전 산출"}</span>}
                 </td>
                 <td className={td}>{{ REVISION: "2D", DOCUMENT_3D: "3D", CONSTRUCTION: "공사" }[q.source_kind as string] ?? q.source_kind}</td>
                 <td className={td}>

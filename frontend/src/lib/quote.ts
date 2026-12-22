@@ -44,6 +44,7 @@ export type Quote = Totals & {
   status: "DRAFT" | "IN_REVIEW" | "CONFIRMED" | "SUPERSEDED" | "ABANDONED";
   revision_no: number;
   parent_quote_id: number | null;
+  latest_quote_id: number; // newest of the 재산출 chain (itself when there is none)
   change_note: string | null;
   has_errors: boolean;
   inputs: {
@@ -125,3 +126,19 @@ export function parseSelect(raw: string | null, kind: "handle" | "feature"): str
   return (raw ?? "").split(",").filter((s) => re.test(s)).slice(0, 5000);
 }
 
+/** 재산출: the POST /quotes body that prices the document's current drawing (or model) again. Only
+ * what a person typed is carried over; title-block values are read again from that drawing. */
+export function recalcBody(q: Quote, currentRevisionId: string | null) {
+  const p = q.inputs;
+  const typed = (k: "qty" | "material_code" | "thickness_mm") => (p.input_source?.[k] === "TITLE_BLOCK" ? undefined : (p[k] ?? undefined));
+  const revision_id = q.revision_id ? (currentRevisionId ?? q.revision_id) : undefined;
+  const common = { parent_quote_id: q.quote_id, region: p.region ?? undefined, escalation: p.escalation ?? undefined, scenario: p.scenario ?? undefined };
+  if (q.source_kind === "CONSTRUCTION") return { kind: "CONSTRUCTION", revision_id, base_revision_id: p.base_revision_id ?? undefined, height_mm: p.height_mm ?? undefined, ...common };
+  return {
+    ...(revision_id ? { revision_id } : { document_id: q.document_id, parts: p.parts ?? [] }),
+    qty: typed("qty"),
+    material_code: typed("material_code"),
+    thickness_mm: typed("thickness_mm"),
+    ...common,
+  };
+}

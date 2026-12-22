@@ -375,3 +375,48 @@ def test_crlf_dxf_preserves_user_entities():
     assert "USER_NOTE" in texts, "CRLF input lost user entities"
     layers = {e.dxf.layer for e in doc2.modelspace()}
     assert "AXGEN_OUTLINE" in layers, "CRLF input lost generated layers"
+
+
+def test_drawing_replaces_an_untouched_sheet_only(client, world):
+    """I4: "새 도면 -> 3D 모델" starts with a template sheet; it must not block the drawing."""
+    dz = world.h["designer"]
+    url = f"/api/documents/{world.doc}"
+    sheet = client.post(f"{url}/blank", json={"template": "COMPANY_INTERNAL"}, headers=dz)
+    assert sheet.status_code == 200, sheet.text
+    box = {"kind": "BOX", "length": 4, "width": 3, "height": 1}
+    post(client, world, world.doc, "PRIMITIVE", box)
+    r = client.post(f"{url}/drawing", json={}, headers=dz)
+    assert r.status_code == 200, r.text
+    revs = client.get(f"{url}/revisions", headers=dz).json()["data"]["items"]
+    assert [x["revision_no"] for x in revs] == ["B", "A"]  # the sheet stays in the history
+    assert client.post(f"{url}/drawing", json={}, headers=dz).status_code == 200  # regenerates
+
+
+def test_upload_cannot_pose_as_a_blank_sheet(client, world, dxf):
+    dz, url = world.h["designer"], f"/api/documents/{world.doc}"
+    up = client.post(
+        f"{url}/dxf",
+        files={"file": ("a.dxf", dxf())},
+        data={"note": "빈 도면에서 시작"},
+        headers=dz,
+    )
+    assert up.status_code == 200, up.text
+    box = {"kind": "BOX", "length": 4, "width": 3, "height": 1}
+    post(client, world, world.doc, "PRIMITIVE", box)
+    r = client.post(f"{url}/drawing", json={}, headers=dz)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "DRAWING_NOT_GENERATED"
+
+
+def test_drawing_keeps_a_drafted_sheet(client, world):
+    dz = world.h["designer"]
+    url = f"/api/documents/{world.doc}"
+    rid = client.post(f"{url}/blank", json={"template": "COMPANY_INTERNAL"}, headers=dz).json()[
+        "data"
+    ]["revision_id"]
+    line = {"type": "LINE", "start": [10, 10], "end": [110, 10]}
+    edit = {"created": [{"layer": "OUTLINE", "geom": line}]}
+    assert client.post(f"/api/revisions/{rid}/edits", json=edit, headers=dz).status_code == 200
+    box = {"kind": "BOX", "length": 4, "width": 3, "height": 1}
+    post(client, world, world.doc, "PRIMITIVE", box)
+    r = client.post(f"{url}/drawing", json={}, headers=dz)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "DRAWING_NOT_GENERATED"

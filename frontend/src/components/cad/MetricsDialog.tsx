@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { btn2, btnPrimary, Err, field, Field, Loading, Modal } from "@/components/ui";
+import { btn2, btnPrimary, Err, field, Field, Loading, Modal, QuoteErr } from "@/components/ui";
 import { api, errText } from "@/lib/api";
 import { useApi } from "@/lib/useApi";
 
@@ -55,7 +55,7 @@ function CreateQuote({ revisionId, m }: { revisionId: string; m: Metrics2D }) {
   const [qty, setQty] = useState(t.qty == null ? "" : String(t.qty));
   const [material, setMaterial] = useState(t.material == null ? "" : String(t.material));
   const [thickness, setThickness] = useState(t.thickness_mm == null ? "" : String(t.thickness_mm));
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -74,7 +74,7 @@ function CreateQuote({ revisionId, m }: { revisionId: string; m: Metrics2D }) {
       });
       router.push(`/quotes/${q.quote_id}`);
     } catch (err) {
-      setError(errText(err));
+      setError(err);
       setBusy(false);
     }
   }
@@ -94,7 +94,7 @@ function CreateQuote({ revisionId, m }: { revisionId: string; m: Metrics2D }) {
           {busy ? "산출 중..." : "견적 생성"}
         </button>
       </div>
-      <Err text={error} />
+      <QuoteErr error={error} />
     </form>
   );
 }

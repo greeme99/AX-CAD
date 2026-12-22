@@ -2059,7 +2059,8 @@ def _given(req: DrawingRequest) -> dict[str, Any]:
 def make_drawing(document_id: int, req: DrawingRequest, user: CurrentUser, db: Db) -> Any:
     """3D -> 2D: the visible bodies projected into a new DXF revision of the same document.
     A drawing made from 3D is regenerated in place: its AXGEN_* layers are redrawn, what the
-    user added stays. A document whose drawing was not made from 3D is refused. A field sent
+    user added stays. A document whose drawing was drafted by hand is refused; a starting sheet
+    nobody drafted on is replaced (it stays in the history as revision A). A field sent
     (null = back to the default) replaces the stored setting; one left out keeps it."""
     from backend.api import main
     from core.dxf.drawing import drawing_job
@@ -2080,7 +2081,9 @@ def make_drawing(document_id: int, req: DrawingRequest, user: CurrentUser, db: D
         # come from the file, so they are checked like a request (BUG-50)
         payload = main._read_json(doc.current_revision_id) or {}
         found = payload.get("drawing")
-        if not isinstance(found, dict) and payload.get("entities"):
+        drafted = not isinstance(found, dict) and bool(payload.get("entities"))
+        fresh = drafted and main.untouched_sheet(db, doc.current_revision_id)
+        if drafted and not fresh:
             raise ApiError(
                 409, "DRAWING_NOT_GENERATED", "This drawing was not made from the 3D model"
             )
@@ -2096,7 +2099,8 @@ def make_drawing(document_id: int, req: DrawingRequest, user: CurrentUser, db: D
                     409, "DRAWING_CONFIG_INVALID", "The drawing's stored settings are invalid"
                 ) from None
             stored = _given(kept)
-        current = (main.VAR_DIR / "uploads" / f"{doc.current_revision_id}.dxf").read_bytes()
+        if not fresh:  # a template's 1:1 frame does not fit views drawn at a scale: start clean
+            current = (main.VAR_DIR / "uploads" / f"{doc.current_revision_id}.dxf").read_bytes()
     asked = _given(req)
     cfg = {k: asked.get(k, stored.get(k, d)) for k, d in DRAWING_DEFAULT.items()}
     if any(d["view"] not in cfg["views"] for d in cfg["details"]):

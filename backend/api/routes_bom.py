@@ -61,6 +61,15 @@ def _out(db: Db, h: BomHeader) -> dict[str, Any]:
     }
 
 
+def _model_source(db: Db, doc: Document) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """What a MODEL BOM counts, for creating it and for telling later whether it is outdated."""
+    if doc.doc_type == "ASSEMBLY":  # Track 9 Q2: placed parts, counted per part document
+        from backend.api.routes_assembly import assembly_bodies
+
+        return assembly_bodies(db, doc.document_id)
+    return _bodies(db, doc.document_id), _standard_parts(db, doc.document_id)
+
+
 def _bom(db: Db, user: Any, bom_id: int) -> BomHeader:
     h = db.get(BomHeader, bom_id)
     try:
@@ -97,12 +106,7 @@ def create_bom(document_id: int, req: BomCreate, user: CurrentUser, db: Db) -> A
         finally:
             METRIC_SLOTS.release()
     else:
-        if doc.doc_type == "ASSEMBLY":  # Track 9 Q2: placed parts, counted per part document
-            from backend.api.routes_assembly import assembly_bodies
-
-            bodies, standard = assembly_bodies(db, document_id)
-        else:
-            bodies, standard = _bodies(db, document_id), _standard_parts(db, document_id)
+        bodies, standard = _model_source(db, doc)
         try:
             result = bom_from_bodies(bodies, standard)
         except DxfError as e:
@@ -247,8 +251,7 @@ def _erp_xlsx(db: Db, h: BomHeader, data: dict[str, Any]) -> bytes:
     current = (
         h.revision_id == doc.current_revision_id
         if h.revision_id is not None
-        else h.source_hash
-        == source_hash(_bodies(db, doc.document_id), _standard_parts(db, doc.document_id))
+        else h.source_hash == source_hash(*_model_source(db, doc))
     )
     if not current:
         raise ApiError(409, "BOM_OUTDATED", "현재 도면·모델에서 다시 생성한 BOM을 내보내세요")

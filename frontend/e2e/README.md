@@ -7,6 +7,7 @@ suffix). `tc82.e2e.ts` needs an ACTIVE master data version **in effect today**.
 |---|---|
 | `tc82.e2e.ts` | Quote create → adjust → validate → official PDF download (Track 7) |
 | `model3d.sheet.e2e.ts` | 3D modeler: Sheet Metal base/flange, flat pattern DXF download, UI Phase 3 `InlinePanel` & `FeatureTimeline` |
+| `flow.e2e.ts` | New drawing form (codes, retry), unsaved-edit guard, save before quote, 재산출 chain, 확정 |
 | `viewer.ui.e2e.ts` | 2D viewer: UI Phase 3 `DynamicInput` (`F12`), AI Copilot rule-based check, BOM navigation |
 
 CI runs all `*.e2e.ts` on every PR in the `deploy` job against the docker compose stack (through the nginx proxy),

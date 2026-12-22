@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { categoryLabel, lineStatus, parseSelect, sourceLink, totalLabel, unitPriceText, won, type QuoteLine, type Trace } from "./quote";
+import { categoryLabel, lineStatus, parseSelect, recalcBody, sourceLink, totalLabel, unitPriceText, won, type Quote, type QuoteLine, type Trace } from "./quote";
 
 const line = (over: Partial<QuoteLine> = {}): QuoteLine => ({
   quote_line_id: 1,
@@ -81,5 +81,17 @@ describe("unitPriceText", () => {
     expect(unitPriceText(line({ unit: "식", calculated_unit_price: "0.09", traces: [{ unit_price: "0.089" } as Trace] }))).toBe("8.9%");
     expect(unitPriceText(line({}))).toBe("3,150");
     expect(unitPriceText(line({ unit: "식", override_unit_price: "1000", traces: [{ unit_price: "0.089" } as Trace] }))).toBe("1,000");
+  });
+});
+
+describe("recalcBody", () => {
+  const quote = (over: Partial<Quote>) => ({ quote_id: 7, source_kind: "REVISION", revision_id: "old", document_id: 3, inputs: {}, ...over }) as Quote;
+  it("uses the current revision and carries over only typed values", () => {
+    const inputs = { qty: 3, material_code: "SS400", thickness_mm: "2", input_source: { qty: "USER", material_code: "TITLE_BLOCK", thickness_mm: null } };
+    expect(JSON.parse(JSON.stringify(recalcBody(quote({ inputs }), "new")))).toEqual({ revision_id: "new", parent_quote_id: 7, qty: 3, thickness_mm: "2" });
+  });
+  it("a model quote stays on the document, a construction quote keeps its base", () => {
+    expect(recalcBody(quote({ source_kind: "DOCUMENT_3D", revision_id: null }), "new")).toMatchObject({ document_id: 3, parts: [], parent_quote_id: 7 });
+    expect(recalcBody(quote({ source_kind: "CONSTRUCTION", inputs: { base_revision_id: "b" } }), "new")).toMatchObject({ kind: "CONSTRUCTION", revision_id: "new", base_revision_id: "b" });
   });
 });

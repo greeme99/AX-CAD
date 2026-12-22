@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { api, can, is3dNotice, nav, qs, warnText } from "./api";
+import { api, ApiError, can, CODE_PATTERN, errText, is3dNotice, nav, qs, warnText } from "./api";
 
 const store = new Map<string, string>();
 vi.stubGlobal("sessionStorage", {
@@ -97,5 +97,22 @@ describe("helpers", () => {
     expect(warnText("METRIC_OPEN_CONTOUR:3")).toBe("닫히지 않은 윤곽 3개가 있습니다. 절단길이·면적을 확인하세요");
     expect(warnText("UNSUPPORTED_ENTITY:3DSOLID x1")).toBe("UNSUPPORTED_ENTITY:3DSOLID x1");
     expect(["VIEW_ONLY_3D:2", "MODEL_3D_USE_STEP", "UNSUPPORTED_ENTITY:3DSOLID x1"].filter(is3dNotice)).toHaveLength(2);
+  });
+});
+
+describe("errText", () => {
+  const invalid = (details: unknown) => errText(new ApiError("REQUEST_INVALID", "Missing or invalid request fields", 422, details));
+  it("names the refused fields in Korean, with the rule for codes", () => {
+    expect(invalid([{ field: "project_code", type: "string_pattern_mismatch" }])).toMatch(/프로젝트 코드\(영문·숫자/);
+    expect(invalid([{ field: "title", type: "string_too_short" }, { field: "constructor", type: "x" }])).toBe("입력값이 올바르지 않습니다: 제목, constructor");
+    expect(errText(new ApiError("REQUEST_INVALID", "한 문장", 422))).toBe("한 문장");
+  });
+  it("explains missing master data in Korean", () => {
+    expect(errText(new ApiError("MASTER_NOT_ACTIVE", "No active master data", 409))).toContain("기준정보");
+  });
+  it("code pattern follows the backend rule, and is valid for <input pattern> (v flag)", () => {
+    const re = new RegExp(`^(?:${CODE_PATTERN})$`, "v");
+    expect(["P-1.a_B", "a".repeat(64)].every((x) => re.test(x))).toBe(true);
+    expect(["견적 테스트", "A B", "", "a".repeat(65)].some((x) => re.test(x))).toBe(false);
   });
 });

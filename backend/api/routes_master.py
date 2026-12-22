@@ -632,6 +632,13 @@ def active_version(db: Db, on: date) -> MasterVersion | None:
 @router.post("/api/master-versions")
 def create_version(req: VersionCreate, user: CurrentUser, db: Db) -> Any:
     need(user)  # ADMIN only
+    if req.copy_from and _get(db, req.copy_from).version_code == SAMPLE_CODE:
+        # a copy under another code would print made-up prices without the sample mark
+        raise ApiError(
+            409,
+            "MASTER_SAMPLE_COPY",
+            "샘플 단가는 복사할 수 없습니다. 빈 버전에 실제 단가를 넣으세요",
+        )
     v = MasterVersion(
         version_code=req.version_code,
         effective_from=req.effective_from,
@@ -651,6 +658,36 @@ def create_version(req: VersionCreate, user: CurrentUser, db: Db) -> Any:
         _replace(db, v.version_id, copied)
     db.commit()
     return body(_bundle(db, v))
+
+
+SAMPLE_CODE = "SAMPLE"
+SAMPLE_FILE = Path(__file__).resolve().parents[1] / "config" / "sample_master.json"
+
+
+@router.post("/api/master-data/sample")  # own prefix: /master-versions/{id} shadows it
+def create_sample(user: CurrentUser, db: Db) -> Any:
+    """A new PC has no prices, so no quote can be made. This adds an ACTIVE version of made-up
+    prices to try the flow; quotes from it are marked. Dated far back: any real version wins."""
+    from core.quote_engine.machining import add_defaults
+
+    need(user)  # ADMIN only
+    if db.scalar(select(MasterVersion.version_id).limit(1)) is not None:
+        raise ApiError(409, "MASTER_EXISTS", "기준정보가 이미 있어 샘플을 넣지 않았습니다")
+    merged, _ = add_defaults(json.loads(SAMPLE_FILE.read_text(encoding="utf-8")))
+    v = MasterVersion(
+        version_code=SAMPLE_CODE,
+        effective_from=date(2000, 1, 1),
+        note="샘플(가상) 단가: 기능 확인용, 실제 견적에 쓰지 마세요",
+        created_by=user.user_id,
+    )
+    db.add(v)
+    db.flush()
+    _replace(db, v.version_id, BundleIn.model_validate(merged))
+    db.flush()
+    v.status, v.activated_at = "ACTIVE", func.now()
+    db.commit()
+    db.refresh(v)
+    return body(_version_out(v))
 
 
 @router.get("/api/master-versions/{a}/compare/{b}")

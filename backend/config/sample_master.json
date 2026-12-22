@@ -1,0 +1,44 @@
+{
+  "materials": [
+    {"material_code": "SS400", "material_name": "일반구조용 압연강 (샘플 단가)", "density_g_cm3": "7.85", "unit_price_per_kg": "1200", "scrap_rate": "0.05"},
+    {"material_code": "SUS304", "material_name": "스테인리스강 (샘플 단가)", "density_g_cm3": "7.93", "unit_price_per_kg": "4500", "scrap_rate": "0.05"},
+    {"material_code": "AL6061", "material_name": "알루미늄 합금 (샘플 단가)", "density_g_cm3": "2.70", "unit_price_per_kg": "6000", "scrap_rate": "0.05"}
+  ],
+  "price_items": [
+    {"item_code": "LASER-LAB", "item_type": "LABOR", "unit": "h", "unit_price": "35000"},
+    {"item_code": "LASER-MC", "item_type": "MACHINE", "unit": "h", "unit_price": "60000"}
+  ],
+  "process_rules": [
+    {
+      "rule_code": "LASER-CUT",
+      "process_code": "LASER",
+      "input_metric": "cutting_length_mm",
+      "formula_text": "setup_min + cutting_length_mm / speed_mm_per_min",
+      "params": {"setup_min": 5, "speed_mm_per_min": 3000},
+      "labor_item_code": "LASER-LAB",
+      "machine_item_code": "LASER-MC"
+    },
+    {
+      "rule_code": "M-DRILL",
+      "process_code": "M-DRILL",
+      "process_name": "드릴",
+      "input_metric": "drill_length_mm",
+      "formula_text": "setup_min / part_qty + hole_count * index_min + drill_length_mm / feed_mm_per_min",
+      "params": {"setup_min": 3, "index_min": 0.2, "feed_mm_per_min": 80},
+      "labor_item_code": "M-LAB",
+      "machine_item_code": "M-DRILL-MC"
+    }
+  ],
+  "cost_ratios": {
+    "overhead_basis": "MACHINE_HOUR",
+    "admin_rate": "0.06",
+    "profit_rate": "0.1",
+    "rounding_rule": "FLOOR",
+    "rounding_unit": 10,
+    "rounding_scope": "TOTAL"
+  },
+  "mapping_rules": [
+    {"rule_type": "LAYER", "target": "BEND", "pattern": "BEND*"},
+    {"rule_type": "PUNCH_MAX_DIA", "target": "HOLE", "pattern": "6"}
+  ]
+}
