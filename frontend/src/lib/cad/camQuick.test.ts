@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { cycleText, groupHoles, initialPlan, pickDrill, pickEndmill, planOps, programOk, type CamTool, type Recognized } from "./camQuick";
+import { blank, cycleText, footprint, groupHoles, initialPlan, pickDrill, pickEndmill, planOps, programOk, simGrid, usedDiameters, type CamTool, type Recognized } from "./camQuick";
+import type { MeshFace, MeshJson } from "./mesh";
 
 const tool = (tool_code: string, tool_type: string, diameter_mm: number): CamTool => ({ tool_code, tool_type, diameter_mm, spindle_rpm: 1000, feed_xy_mm_min: 300 });
 const TOOLS = [tool("T01", "ENDMILL_FLAT", 10), tool("T02", "ENDMILL_FLAT", 6), tool("T03", "DRILL", 8), tool("T90", "LASER_NOZZLE", 0.2)];
@@ -58,5 +59,51 @@ describe("text helpers", () => {
     expect(programOk("O0001")).toBe(true);
     expect(programOk("O 1")).toBe(false);
     expect(programOk("")).toBe(false);
+  });
+});
+
+// An L-shaped bottom (two squares side by side, one above) at z = 0, plus a top face that is ignored.
+const quad = (pts: [number, number][], z: number, nz: number): MeshFace => ({
+  face_index: 0,
+  positions: pts.flatMap(([x, y]) => [x, y, z]),
+  normals: pts.flatMap(() => [0, 0, nz]),
+  indices: pts.length === 4 ? [0, 1, 2, 0, 2, 3] : [],
+});
+const lBottom: MeshFace = {
+  face_index: 1,
+  // squares (0,0)-(10,10), (10,0)-(20,10), (0,10)-(10,20), with shared corners repeated per square
+  positions: [0, 0, 0, 10, 0, 0, 10, 10, 0, 0, 10, 0, 10, 0, 0, 20, 0, 0, 20, 10, 0, 10, 10, 0, 0, 10, 0, 10, 10, 0, 10, 20, 0, 0, 20, 0],
+  normals: Array.from({ length: 12 }, () => [0, 0, -1]).flat(),
+  indices: [0, 2, 1, 0, 3, 2, 4, 6, 5, 4, 7, 6, 8, 10, 9, 8, 11, 10],
+};
+const MESH: MeshJson = { faces: [lBottom, quad([[0, 0], [20, 0], [20, 20], [0, 20]], 5, 1)], triangle_count: 8, bbox: { min: [0, 0, 0], max: [20, 20, 5] } };
+const area = (l: [number, number][]) => l.reduce((a, [x, y], i) => a + x * l[(i + 1) % l.length][1] - l[(i + 1) % l.length][0] * y, 0) / 2;
+
+describe("footprint", () => {
+  it("traces the outer loop of the flat bottom face, counter-clockwise", () => {
+    const loop = footprint(MESH)!;
+    expect(area(loop)).toBe(300);
+    expect(loop.length).toBe(8);
+  });
+  it("gives null when nothing faces down at the bottom", () => {
+    expect(footprint({ ...MESH, faces: [MESH.faces[1]] })).toBe(null);
+  });
+  it("feeds the outside profile instead of the box", () => {
+    const plan = initialPlan(REC, TOOLS);
+    plan.outline.on = true;
+    const loop = footprint(MESH)!;
+    const ops = planOps(plan, REC, BOX, loop);
+    expect((ops[2].params as { loops: unknown[] }).loops[0]).toBe(loop);
+  });
+});
+
+describe("simulation inputs", () => {
+  it("uses the body box as stock, a grid of at most about 40 000 cells and the tools in use", () => {
+    expect(blank(BOX)).toEqual([0, 0, 0, 60, 50, 20]);
+    expect(simGrid(BOX)).toBe(0.5);
+    const big = { min: [0, 0, 0] as [number, number, number], max: [1000, 800, 50] as [number, number, number] };
+    expect(simGrid(big)).toBe(4.5);
+    const plan = initialPlan(REC, TOOLS);
+    expect(usedDiameters(planOps(plan, REC, BOX), TOOLS)).toEqual([6, 8]);
   });
 });
