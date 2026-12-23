@@ -2,11 +2,11 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { use, useState } from "react";
+import { use, useRef, useState } from "react";
 import { ConverterStatus, Conversion, SaveAs, useDwgConverter } from "@/components/cad/DwgTools";
 import AppShell, { useMe } from "@/components/shell/AppShell";
 import { btn2, btnPrimary, card, DiffSummary, Err, field, Field, fmt, link, Loading, QuoteErr, StatusBadge, td, th, type Diff } from "@/components/ui";
-import { api, can, download, errText, warnText, type Doc, type List } from "@/lib/api";
+import { api, ApiError, can, download, errText, warnText, type Doc, type List } from "@/lib/api";
 import { SHEETS, startBlank, TEMPLATE_LABELS, TEMPLATES, type Sheet, type TemplateCode } from "@/lib/blank";
 import { useApi } from "@/lib/useApi";
 
@@ -15,6 +15,7 @@ type Saved = { revision_no: number; entity_count: number; warnings: string[] };
 type Msg = { ok: boolean; text: string };
 
 const MAX_BYTES = 50 * 1024 * 1024;
+const UPLOAD_TIMEOUT_MS = 5 * 60 * 1000; // S11: past 5 minutes the page stops waiting (the server may still finish)
 
 const Note = ({ m }: { m: Msg | null }) =>
   m &&
@@ -30,6 +31,7 @@ function Upload({ docId, onDone }: { docId: string; onDone: () => void }) {
   const conv = useDwgConverter();
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<Msg | null>(null);
+  const stop = useRef<AbortController | null>(null); // S11: 취소 stops waiting on a long parse
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = e.currentTarget;
@@ -43,7 +45,8 @@ function Upload({ docId, onDone }: { docId: string; onDone: () => void }) {
     setMsg(null);
     try {
       // ponytail: fetch has no upload progress, busy state only; switch to XHR if a progress bar is needed
-      const d = await api<Saved>(`/documents/${docId}/dxf`, { method: "POST", body: f });
+      stop.current = new AbortController();
+      const d = await api<Saved>(`/documents/${docId}/dxf`, { method: "POST", body: f, signal: stop.current.signal, timeoutMs: UPLOAD_TIMEOUT_MS });
       const noChange = d.warnings.includes("NO_CHANGE");
       const rest = d.warnings.filter((w) => w !== "NO_CHANGE");
       setMsg({
@@ -54,7 +57,9 @@ function Upload({ docId, onDone }: { docId: string; onDone: () => void }) {
       onDone();
     } catch (err) {
       setMsg({ ok: false, text: errText(err) });
+      if (err instanceof ApiError && (err.code === "ABORTED" || err.code === "TIMEOUT")) onDone(); // the revision may exist anyway
     } finally {
+      stop.current = null;
       setBusy(false);
     }
   }
@@ -69,9 +74,16 @@ function Upload({ docId, onDone }: { docId: string; onDone: () => void }) {
         <input name="note" disabled={busy} className={field} />
       </Field>
       <Note m={msg} />
-      <button type="submit" disabled={busy} aria-busy={busy} className={btnPrimary}>
-        {busy ? "업로드 중..." : "업로드"}
-      </button>
+      <div className="flex gap-2">
+        <button type="submit" disabled={busy} aria-busy={busy} className={btnPrimary}>
+          {busy ? "업로드 중..." : "업로드"}
+        </button>
+        {busy && (
+          <button type="button" onClick={() => stop.current?.abort()} className={btn2}>
+            취소
+          </button>
+        )}
+      </div>
     </form>
   );
 }

@@ -190,7 +190,27 @@ export const warnText = (w: string) => {
 };
 export const is3dNotice = (w: string) => w === "MODEL_3D_USE_STEP" || w.startsWith("VIEW_ONLY_3D:");
 
-type Init = Omit<RequestInit, "body"> & { body?: BodyInit; json?: unknown; anon?: boolean };
+// timeoutMs: stop waiting after this long (12/22 점검 S11); signal: a 취소 button's AbortController
+type Init = Omit<RequestInit, "body"> & { body?: BodyInit; json?: unknown; anon?: boolean; timeoutMs?: number };
+
+/** S11: a stopped wait reads as what happened, not as a network failure. The server may still finish
+ * the job (a saved revision, a quote), so the text says to check again. */
+export function abortError(e: unknown, timeoutMs?: number): ApiError | null {
+  const name = e instanceof Error || (typeof e === "object" && e !== null && "name" in e) ? String((e as { name: unknown }).name) : "";
+  if (name === "TimeoutError")
+    return new ApiError("TIMEOUT", `${Math.round((timeoutMs ?? 0) / 1000)}초 동안 응답이 없어 기다림을 멈췄습니다. 서버에서는 작업이 끝났을 수 있으니 목록을 다시 확인하세요.`);
+  if (name === "AbortError") return new ApiError("ABORTED", "기다림을 취소했습니다. 서버에서는 작업이 끝났을 수 있으니 목록을 다시 확인하세요.");
+  return null;
+}
+
+// the caller's signal and the timeout together: whichever fires first stops the wait
+function withTimeout(init: Init): Init {
+  if (!init.timeoutMs) return init;
+  const t = AbortSignal.timeout(init.timeoutMs);
+  // ponytail: a browser without AbortSignal.any keeps only the 취소 button, not the timeout
+  const signal = !init.signal ? t : typeof AbortSignal.any === "function" ? AbortSignal.any([init.signal, t]) : init.signal;
+  return { ...init, signal };
+}
 
 // per-PC mode (Track 7): start.ps1 opens /#axcad=<install token>; the API refuses every request
 // without it, so other sites and other Windows accounts get nothing. Kept for later tabs/bookmarks.
@@ -257,11 +277,15 @@ export async function api<T>(path: string, init: Init = {}): Promise<T> {
   }
   let res: Response;
   try {
-    res = await request(path, init);
+    res = await request(path, withTimeout(init));
   } catch (e) {
-    throw new ApiError("NETWORK", e instanceof Error ? e.message : "요청 실패");
+    throw abortError(e, init.timeoutMs) ?? new ApiError("NETWORK", e instanceof Error ? e.message : "요청 실패");
   }
-  const j = await res.json().catch(() => null);
+  const j = await res.json().catch((e: unknown) => {
+    const stopped = abortError(e, init.timeoutMs); // the wait can stop while the body is still coming
+    if (stopped) throw stopped;
+    return null;
+  });
   if (!j?.success) throw new ApiError(j?.error?.code ?? "ERROR", j?.error?.message ?? `HTTP ${res.status}`, res.status, j?.error?.details);
   return j.data as T;
 }
