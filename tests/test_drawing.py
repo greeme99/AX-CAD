@@ -420,3 +420,49 @@ def test_drawing_keeps_a_drafted_sheet(client, world):
     post(client, world, world.doc, "PRIMITIVE", box)
     r = client.post(f"{url}/drawing", json={}, headers=dz)
     assert r.status_code == 409 and r.json()["error"]["code"] == "DRAWING_NOT_GENERATED"
+
+
+def test_gear_drawing_carries_the_gear_data(client, world):
+    """12/23 Playbook-03: a drawn spur gear gets its data (module, teeth, diameters) in the notes,
+    also when a later feature (here a pattern of two) took it as input - once per gear feature."""
+    dz = world.h["designer"]
+    p = {"kind": "SPUR_GEAR", "module": 2, "teeth": 20, "height": 10, "bore": 5}
+    gid = post(client, world, world.doc, "PRIMITIVE", p).json()["data"]["feature_id"]
+    pat = {"target_feature_id": gid, "kind": "LINEAR", "copies": 2, "step": [50, 0, 0]}
+    r = post(client, world, world.doc, "PATTERN", pat)
+    assert r.status_code == 200, r.text
+    r = client.post(
+        f"/api/documents/{world.doc}/drawing", json={"views": ["FRONT", "TOP"]}, headers=dz
+    )
+    assert r.status_code == 200, r.text
+    src = (main_var(client) / "uploads" / f"{r.json()['data']['revision_id']}.dxf").read_bytes()
+    (note,) = ezdxf.read(io.StringIO(src.decode())).modelspace().query("MTEXT")
+    assert "기어 요목: 평기어" in note.text and "모듈 2, 잇수 20" in note.text
+    assert "피치원 지름 Ø40" in note.text and "이뿌리원 지름 Ø35" in note.text
+    assert note.text.count("기어 요목") == 1
+
+
+def test_gear_note_without_tolerance():
+    from core.dxf.drawing import gear_note
+
+    g = {
+        "module": 1.5,
+        "teeth": 30,
+        "pitch_diameter_mm": 45,
+        "tip_diameter_mm": 48,
+        "root_diameter_mm": 41.25,
+    }
+    assert gear_note(g).endswith(
+        "모듈 1.5, 잇수 30, 피치원 지름 Ø45, 이끝원 지름 Ø48, 이뿌리원 지름 Ø41.25"
+    )
+    views = [project(plate(), v) for v in ["FRONT"]]
+    cfg = {
+        "views": ["FRONT"],
+        "projection": "THIRD",
+        "sheet": "A3",
+        "portrait": False,
+        "scale": None,
+    }
+    doc = ezdxf.read(io.StringIO(drawing_dxf(views, cfg, None, None, [g]).decode()))
+    (note,) = doc.modelspace().query("MTEXT")
+    assert note.text.startswith("1. 기어 요목")

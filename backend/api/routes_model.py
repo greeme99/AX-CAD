@@ -2069,6 +2069,24 @@ def _holes_of(db: Db, bodies: list[Feature]) -> list[dict[str, Any]]:
     return out
 
 
+def _gears_of(db: Db, bodies: list[Feature]) -> list[dict[str, Any]]:
+    """12/23 Playbook-03: the gear data (module, teeth, diameters) of the SPUR_GEAR primitives in
+    the history of the drawn bodies, for the drawing's notes."""
+    out: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    stack = [f.feature_id for f in bodies]
+    while stack:
+        f = db.get(Feature, stack.pop())
+        if f is None or f.feature_id in seen:
+            continue
+        seen.add(f.feature_id)
+        gear_data = (f.metrics or {}).get("gear")
+        if f.feature_type == "PRIMITIVE" and not f.suppressed and isinstance(gear_data, dict):
+            out.append(gear_data)
+        stack += _inputs(_params(f.feature_type, f.params))
+    return out
+
+
 def _given(req: DrawingRequest) -> dict[str, Any]:
     """The fields set in a request as plain values; a null one is back to its default."""
     out = req.model_dump(include=req.model_fields_set)
@@ -2127,7 +2145,8 @@ def make_drawing(document_id: int, req: DrawingRequest, user: CurrentUser, db: D
         raise GeomError("GEOM_INVALID_PARAM", "A detail must enlarge a view that is on the drawing")
     breps = [_feature_brep(db, f, {}) for f in shown]
     holes = _holes_of(db, shown) if cfg["dimensions"] else []
-    data = run_kernel(drawing_job, breps, cfg, current, holes, timeout_s=DRAWING_TIMEOUT_S)
+    gears = _gears_of(db, shown)
+    data = run_kernel(drawing_job, breps, cfg, current, holes, gears, timeout_s=DRAWING_TIMEOUT_S)
     note = "3D에서 도면 다시 생성" if found is not None else "3D에서 도면 생성"
     return main._save_dxf(db, user, doc, data, note, [])
 
