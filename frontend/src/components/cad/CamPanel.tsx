@@ -14,10 +14,12 @@ export { buildCamToolpathOverlay, type CamOverlayHandle, type CamSegment, type C
 interface CamPanelProps {
   toolpath: CamToolpathData | null;
   sceneGroup?: THREE.Group | null;
+  /** CAM 빠른 경로: without a scene group, the drawing goes to the 3D view through this */
+  onGroup?: (g: THREE.Object3D | null) => void;
   onDownloadGcode?: (programName: string) => void;
 }
 
-export default function CamPanel({ toolpath, sceneGroup, onDownloadGcode }: CamPanelProps) {
+export default function CamPanel({ toolpath, sceneGroup, onGroup, onDownloadGcode }: CamPanelProps) {
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(100);
   const [programName, setProgramName] = useState("O0001");
@@ -38,6 +40,15 @@ export default function CamPanel({ toolpath, sceneGroup, onDownloadGcode }: CamP
   }, [playing]);
 
   useEffect(() => {
+    if (!sceneGroup && onGroup) {
+      if (!toolpath) return;
+      const h = buildCamToolpathOverlay(toolpath.segments, progress);
+      onGroup(h.group);
+      return () => {
+        onGroup(null);
+        h.dispose();
+      };
+    }
     if (overlayRef.current) {
       if (sceneGroup) sceneGroup.remove(overlayRef.current.group);
       overlayRef.current.dispose();
@@ -54,7 +65,7 @@ export default function CamPanel({ toolpath, sceneGroup, onDownloadGcode }: CamP
         overlayRef.current = null;
       }
     };
-  }, [toolpath, progress, sceneGroup]);
+  }, [toolpath, progress, sceneGroup, onGroup]);
 
   const currentSeg = useMemo(() => {
     if (!toolpath || toolpath.segments.length === 0) return null;
