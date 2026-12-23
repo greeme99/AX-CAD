@@ -77,6 +77,9 @@ import type { LispRun } from "@/lib/copilot";
 import AssemblyWorkbench from "@/components/cad/AssemblyWorkbench";
 import Photo3dDialog from "@/components/cad/Photo3dDialog";
 import CaeQuickPanel from "@/components/cad/CaeQuickPanel";
+import CaeResultOverlay from "@/components/cad/CaeResultOverlay";
+import type { CaeResultData } from "@/lib/cad/cae";
+import type { Object3D } from "three";
 import SheetDialog from "@/components/cad/SheetDialog";
 import SurfaceDialog, { SurfaceAnalysis, type Cloud } from "@/components/cad/SurfaceDialog";
 
@@ -1411,6 +1414,9 @@ function Workbench({
   // P2-5 measurement on one body: picks (edges or faces) and the server's answer
   const [measure, setMeasure] = useState<{ bodyId: number; picks: Sig[] } | null>(null);
   const [cae, setCae] = useState(false); // 12/22 점검 S1: quick static check of the selected body
+  // S1 2단계: a solved study drawn over the model; the analysed body is hidden while it shows
+  const [caeView, setCaeView] = useState<{ featureId: number; result: CaeResultData } | null>(null);
+  const [caeDrawing, setCaeDrawing] = useState<Object3D | null>(null);
   const toggleMeasure = (s: Sig) => setMeasure((m) => m && { ...m, picks: m.picks.some((x) => sigKey(x) === sigKey(s)) ? m.picks.filter((x) => sigKey(x) !== sigKey(s)) : [...m.picks, s].slice(-MAX_PICKS) });
   const focus = refPick?.bodyId ?? measure?.bodyId ?? null;
   const key = (f: Feature) => `${f.feature_id}:${f.updated_at}`;
@@ -1435,6 +1441,9 @@ function Workbench({
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- drawn reads focus
   const shown = useMemo(() => features.filter((f) => drawn(f) && meshes[key(f)]).map((f) => ({ id: f.feature_id, mesh: meshes[key(f)] })), [features, meshes, focus]);
+  // S1 2단계: the analysed body steps aside while its result is drawn in its place
+  const caeHidden = caeView?.featureId ?? null;
+  const viewMeshes = useMemo(() => (caeHidden === null ? shown : shown.filter((m) => m.id !== caeHidden)), [shown, caeHidden]);
   const viewPick = useMemo<RefPick | null>(
     () => (refPick ? { bodyId: refPick.bodyId, mode: refPick.mode, selected: refPick.selected, onToggle: toggleRef } : measure ? { bodyId: measure.bodyId, mode: "ANY", selected: measure.picks, onToggle: toggleMeasure } : null),
     [refPick, measure],
@@ -1744,13 +1753,14 @@ function Workbench({
         ) : (
           <main className="relative min-w-0 flex-1">
             <ThreeViewport
-              meshes={shown}
+              meshes={viewMeshes}
               selectedId={selectedId}
               onSelect={setSelectedId}
               overlays={sketches}
               refPick={viewPick}
               zebraId={zebra ? selectedId : null}
               cloud={cloud}
+              extra={caeDrawing}
               onFacePick={
                 facePick
                   ? (point, normal) => {
@@ -1761,6 +1771,7 @@ function Workbench({
               }
             />
             {measure && <MeasurePanel bodyId={measure.bodyId} picks={measure.picks} onClose={() => setMeasure(null)} />}
+            {caeView && !measure && <CaeResultOverlay key={caeView.result.study_id} result={caeView.result} onGroup={setCaeDrawing} onClose={() => setCaeView(null)} />}
             {refPick && (
               <div role="dialog" aria-label="3D 선택" className="absolute top-3 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-md border border-line bg-card px-3 py-2 text-sm shadow">
                 <span className="text-body">
@@ -1895,7 +1906,18 @@ function Workbench({
       )}
       {dialog === "PHOTO3D" && <Photo3dDialog docId={docId} onClose={() => setDialog(null)} onDone={done} />}
       {cae && sel && meshes[key(sel)] && (
-        <CaeQuickPanel key={sel.feature_id} docId={docId} featureId={sel.feature_id} name={`#${sel.seq} ${sel.feature_type}`} bbox={meshes[key(sel)].bbox} onClose={() => setCae(false)} />
+        <CaeQuickPanel
+          key={sel.feature_id}
+          docId={docId}
+          featureId={sel.feature_id}
+          name={`#${sel.seq} ${sel.feature_type}`}
+          bbox={meshes[key(sel)].bbox}
+          onClose={() => setCae(false)}
+          onShow={(result) => {
+            setCaeView({ featureId: sel.feature_id, result });
+            setCae(false);
+          }}
+        />
       )}
     </div>
   );

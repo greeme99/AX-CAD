@@ -4,6 +4,7 @@ import { useState } from "react";
 import { btn2, btnPrimary, Err, field, Field, Modal } from "@/components/ui";
 import { api, download, errText } from "@/lib/api";
 import { AXES, defaultMesh, MATERIALS, quickProblem, SIDES, studyBody, verdict, type Axis, type Side } from "@/lib/cad/caeQuick";
+import type { CaeResultData } from "@/lib/cad/cae";
 import type { BBox } from "@/lib/cad/mesh";
 
 type Study = { study_id: number; status: string; node_count: number | null; element_count: number | null; max_disp_mm: number | null; max_von_mises_mpa: number | null; min_safety_factor: number | null };
@@ -12,7 +13,7 @@ const num = (v: number | null, d = 2) => (v === null ? "-" : v.toLocaleString("k
 
 /** 12/22 점검 S1 1단계: fix one side of the selected body, push another, and read the largest
  * displacement, von Mises stress and the lowest safety factor (static, linear, tet4). */
-export default function CaeQuickPanel({ docId, featureId, name, bbox, onClose }: { docId: string; featureId: number; name: string; bbox: BBox; onClose: () => void }) {
+export default function CaeQuickPanel({ docId, featureId, name, bbox, onClose, onShow }: { docId: string; featureId: number; name: string; bbox: BBox; onClose: () => void; onShow?: (r: CaeResultData) => void }) {
   const [fixed, setFixed] = useState<Side>("X-");
   const [loaded, setLoaded] = useState<Side>("X+");
   const [force, setForce] = useState("1000");
@@ -37,6 +38,20 @@ export default function CaeQuickPanel({ docId, featureId, name, bbox, onClose }:
     try {
       const s = await api<Study>(`/documents/${encodeURIComponent(docId)}/cae/studies`, { method: "POST", json: studyBody(input) });
       setStudy(await api<Study>(`/cae/studies/${s.study_id}/solve`, { method: "POST", json: {}, timeoutMs: SOLVE_TIMEOUT_MS }));
+    } catch (e) {
+      setErr(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // S1 2단계: the node values of the solved study, drawn over the model by the 3D view
+  async function show() {
+    if (!study || !onShow) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      onShow(await api<CaeResultData>(`/cae/studies/${study.study_id}/result`, { timeoutMs: SOLVE_TIMEOUT_MS }));
     } catch (e) {
       setErr(errText(e));
     } finally {
@@ -108,6 +123,11 @@ export default function CaeQuickPanel({ docId, featureId, name, bbox, onClose }:
           </section>
         )}
         <div className="flex justify-end gap-2">
+          {study && onShow && (
+            <button type="button" className={btn2} disabled={busy} onClick={() => void show()}>
+              3D에 결과 표시
+            </button>
+          )}
           {study && (
             <button type="button" className={btn2} onClick={() => download(`/cae/studies/${study.study_id}/report`, `cae-${study.study_id}.pdf`).catch((e) => setErr(errText(e)))}>
               보고서 PDF

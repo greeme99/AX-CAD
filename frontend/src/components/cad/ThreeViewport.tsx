@@ -31,6 +31,8 @@ type Props = {
   zebraId?: number | null;
   /** plan §23 S8: analysis samples as coloured points (xyz / rgb triples) */
   cloud?: { positions: Float32Array; colors: Float32Array } | null;
+  /** 12/22 점검 S1: a result drawn over the model, like the CAE stress colours (its owner disposes it) */
+  extra?: THREE.Object3D | null;
 };
 export type RefPick = { bodyId: number; mode: "EDGE" | "FACE" | "ANY"; selected: Sig[]; onToggle: (s: Sig) => void };
 
@@ -104,7 +106,7 @@ function planarNormal(mesh: THREE.Mesh, tri: number): V3 | null {
 /** OCCT face (index into the mesh's faces) of a hit triangle. */
 const faceOf = (mesh: THREE.Mesh, tri: number) => (mesh.userData.faces as [number, number][]).findIndex(([a, b]) => tri >= a && tri < b);
 
-export default function ThreeViewport({ meshes, selectedId, onSelect, overlays = [], sketchPlane = null, onSketch, onFacePick = null, refPick = null, zebraId = null, cloud = null }: Props) {
+export default function ThreeViewport({ meshes, selectedId, onSelect, overlays = [], sketchPlane = null, onSketch, onFacePick = null, refPick = null, zebraId = null, cloud = null, extra = null }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const ctx = useRef<Ctx | null>(null);
   const [renderMode, setRenderMode] = useState<RenderMode>("shaded-edges");
@@ -528,6 +530,17 @@ export default function ThreeViewport({ meshes, selectedId, onSelect, overlays =
       if (ctx.current) c.draw();
     };
   }, [cloud]);
+
+  useEffect(() => {
+    const c = ctx.current!;
+    if (!extra) return;
+    c.scene.add(extra);
+    c.draw();
+    return () => {
+      c.scene.remove(extra);
+      if (ctx.current) c.draw();
+    };
+  }, [extra]);
 
   // picked edges / faces of the pick mode, drawn over the body
   useEffect(() => {

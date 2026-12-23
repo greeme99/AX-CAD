@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCaeResultOverlay, caeColorRamp, type CaeResultData } from "./cae";
+import { buildCaeResultOverlay, caeColorRamp, rampCss, type CaeResultData } from "./cae";
 
 describe("CAE 3D color map & deformation overlay (E3)", () => {
   const sampleResult: CaeResultData = {
@@ -41,5 +41,12 @@ describe("CAE 3D color map & deformation overlay (E3)", () => {
     expect(h.maxVal).toBeCloseTo(60.0);
     h.dispose();
     expect(h.group.children.length).toBe(0);
+  });
+});
+
+describe("rampCss", () => {
+  it("runs blue to red, and red to blue for the safety factor", () => {
+    expect(rampCss(false)).toBe("linear-gradient(to right, rgb(0,0,255) 0%, rgb(0,255,255) 25%, rgb(0,255,0) 50%, rgb(255,255,0) 75%, rgb(255,0,0) 100%)");
+    expect(rampCss(true).startsWith("linear-gradient(to right, rgb(255,0,0) 0%")).toBe(true);
   });
 });
