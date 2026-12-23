@@ -5,7 +5,7 @@ import { btn2, btnPrimary, Err, field, Field, Modal } from "@/components/ui";
 import { api, download, errText } from "@/lib/api";
 import { AXES, defaultMesh, freqText, historyLine, materialLabel, MATERIALS, MODE_COUNT, quickProblem, SIDES, studyBody, verdict, type Axis, type PastStudy, type QuickKind, type Side } from "@/lib/cad/caeQuick";
 import type { CaeResultData } from "@/lib/cad/cae";
-import type { BBox } from "@/lib/cad/mesh";
+import type { BBox, Sig } from "@/lib/cad/mesh";
 
 type Study = { study_id: number; status: string; node_count: number | null; element_count: number | null; max_disp_mm: number | null; max_von_mises_mpa: number | null; min_safety_factor: number | null; analysis_type?: string; summary_metrics?: { frequencies_hz?: number[] } };
 const SOLVE_TIMEOUT_MS = 3 * 60 * 1000; // S11: past 3 minutes the page stops waiting
@@ -13,9 +13,15 @@ const num = (v: number | null, d = 2) => (v === null ? "-" : v.toLocaleString("k
 
 /** 12/22 점검 S1 1단계: fix one side of the selected body, push another, and read the largest
  * displacement, von Mises stress and the lowest safety factor (static, linear, tet4). */
-export default function CaeQuickPanel({ docId, featureId, name, bbox, onClose, onShow }: { docId: string; featureId: number; name: string; bbox: BBox; onClose: () => void; onShow?: (r: CaeResultData) => void }) {
+// 12/23: the model page's face picker (the panel hides while the user clicks faces in 3D)
+export type PickFaces = (initial: Sig[], done: (faces: Sig[]) => void, cancel: () => void) => void;
+
+export default function CaeQuickPanel({ docId, featureId, name, bbox, onClose, onShow, onPickFaces }: { docId: string; featureId: number; name: string; bbox: BBox; onClose: () => void; onShow?: (r: CaeResultData) => void; onPickFaces?: PickFaces }) {
   const [kind, setKind] = useState<QuickKind>("STATIC");
   const [fixed, setFixed] = useState<Side>("X-");
+  const [fixedFaces, setFixedFaces] = useState<Sig[]>([]);
+  const [loadedFaces, setLoadedFaces] = useState<Sig[]>([]);
+  const [picking, setPicking] = useState(false);
   const [loaded, setLoaded] = useState<Side>("X+");
   const [force, setForce] = useState("1000");
   const [dir, setDir] = useState<Axis>("z");
@@ -39,7 +45,7 @@ export default function CaeQuickPanel({ docId, featureId, name, bbox, onClose, o
   }, [loadPast]);
 
   const material = MATERIALS.find((m) => m.material_code === mat) ?? MATERIALS[0];
-  const input = { featureId, bbox, fixed, loaded, forceN: Number(force), dir, sign, material, meshMm: Number(meshMm), kind };
+  const input = { featureId, bbox, fixed, loaded, forceN: Number(force), dir, sign, material, meshMm: Number(meshMm), kind, fixedFaces, loadedFaces };
   const modal = study?.analysis_type === "MODAL";
   const problem = quickProblem(input);
   const v = verdict(study?.min_safety_factor ?? null);
@@ -74,23 +80,43 @@ export default function CaeQuickPanel({ docId, featureId, name, bbox, onClose, o
     }
   }
 
-  const sideSelect = (label: string, value: Side, set: (s: Side) => void) => (
+  const pick = (faces: Sig[], setFaces: (f: Sig[]) => void) => {
+    if (!onPickFaces) return;
+    setPicking(true);
+    onPickFaces(
+      faces,
+      (f) => (setPicking(false), setFaces(f), setStudy(null)),
+      () => setPicking(false),
+    );
+  };
+  const sideSelect = (label: string, value: Side, set: (s: Side) => void, faces: Sig[], setFaces: (f: Sig[]) => void) => (
     <Field label={label}>
-      <select value={value} onChange={(e) => set(e.target.value as Side)} className={field}>
+      <select
+        value={faces.length ? "PICK" : value}
+        onChange={(e) => (e.target.value === "PICK" ? pick(faces, setFaces) : (setFaces([]), set(e.target.value as Side)))}
+        className={field}
+      >
         {SIDES.map((s) => (
           <option key={s.side} value={s.side}>
             {s.label}
           </option>
         ))}
+        {onPickFaces && <option value="PICK">{faces.length ? `3D에서 고른 면 ${faces.length}개` : "3D에서 면 고르기…"}</option>}
       </select>
+      {faces.length > 0 && onPickFaces && (
+        <button type="button" className="mt-1 text-xs text-[var(--color-primary)] underline" onClick={() => pick(faces, setFaces)}>
+          면 다시 고르기
+        </button>
+      )}
     </Field>
   );
+  if (picking) return null; // the 3D view takes the clicks; its footer says what to do
 
   return (
     <Modal title={`구조 해석 (간이) · ${name}`} onClose={onClose} wide>
       <div className="space-y-3 text-sm">
         <p className="text-muted-foreground">
-          형상의 바깥 상자 면 하나를 고정하고 다른 면에 힘을 주거나(정적), 고정한 채 흔들리기 쉬운 진동수를 구합니다(고유진동수). 사면체 요소 선형 해석이라 설계 초기 점검용이며, 최종 판정은 상세 해석으로 확인하세요.
+          바깥 상자 면이나 3D에서 고른 면(축 구멍, 이 한 개 등)을 고정하고 다른 면에 힘을 주거나(정적), 고정한 채 흔들리기 쉬운 진동수를 구합니다(고유진동수). 사면체 요소 선형 해석이라 설계 초기 점검용이며, 최종 판정은 상세 해석으로 확인하세요.
         </p>
         <div className="flex gap-1" role="group" aria-label="해석 종류">
           {(
@@ -105,8 +131,8 @@ export default function CaeQuickPanel({ docId, featureId, name, bbox, onClose, o
           ))}
         </div>
         <div className="grid gap-2 sm:grid-cols-3">
-          {sideSelect("고정면", fixed, setFixed)}
-          {kind === "STATIC" && sideSelect("하중면", loaded, setLoaded)}
+          {sideSelect("고정면", fixed, setFixed, fixedFaces, setFixedFaces)}
+          {kind === "STATIC" && sideSelect("하중면", loaded, setLoaded, loadedFaces, setLoadedFaces)}
           <Field label="재질">
             <select value={mat} onChange={(e) => setMat(e.target.value)} className={field}>
               {MATERIALS.map((m) => (

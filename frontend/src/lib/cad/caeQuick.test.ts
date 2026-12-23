@@ -53,6 +53,19 @@ describe("studyBody", () => {
     expect(materialLabel(MATERIALS.find((m) => m.material_code === "C24")!)).toBe("C24 콘크리트 fck 24, 개략 검토 (압축강도 24 MPa)");
     expect(materialLabel(MATERIALS[0])).toBe("SS400 (항복 245 MPa)");
   });
+  it("sends faces picked in 3D instead of a box side (12/23)", () => {
+    const bore = { kind: "CYLINDER", mid: [0, 0, 5] as [number, number, number], area: 314.16, dir: [0, 0, 1] as [number, number, number], radius: 5 };
+    const top = { kind: "PLANE", mid: [0, 0, 10] as [number, number, number], area: 1146, dir: [0, 0, 1] as [number, number, number] };
+    const b = studyBody({ ...q, fixedFaces: [bore], loadedFaces: [top] });
+    expect(b.restraints).toEqual([{ face_sigs: [bore] }]);
+    expect(b.loads).toEqual([{ type: "FORCE", face_ref: { face_sigs: [top] }, vector_n: [0, 0, -100] }]);
+    // a picked face may share a side name with the other one: only the same face is refused
+    expect(quickProblem({ ...q, loaded: "X-", fixedFaces: [bore] })).toBe(null);
+    expect(quickProblem({ ...q, fixedFaces: [bore], loadedFaces: [{ ...bore }] })).toBe("고정면과 하중면은 달라야 합니다");
+    expect(quickProblem({ ...q, fixedFaces: Array(21).fill(bore) })).toBe("면은 20개까지 고를 수 있습니다");
+    expect(studyBody({ ...q, kind: "MODAL", fixedFaces: [bore] }).restraints).toEqual([{ face_sigs: [bore] }]);
+    expect(sideLabel({ face_sigs: [bore, top] }, bbox)).toBe("선택한 면 2개");
+  });
 });
 
 describe("quickProblem", () => {

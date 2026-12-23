@@ -1979,6 +1979,7 @@ function Workbench({
             setCaeView({ featureId: sel.feature_id, result });
             setCae(false);
           }}
+          onPickFaces={(initial, done, cancel) => pickRefs(sel.feature_id, "FACE", initial, done, cancel)}
         />
       )}
       {cam && sel && meshes[key(sel)] && (
