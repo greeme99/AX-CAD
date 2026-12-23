@@ -99,7 +99,8 @@ test("Playbook-03 G-1/G-2/E: spur gear with its mating gear, natural frequencies
   await page.getByRole("button", { name: "원시 형상" }).click();
   const panel = page.locator("aside[role='dialog']");
   await expect(panel).toBeVisible();
-  await panel.getByLabel("형상", { exact: true }).selectOption("SPUR_GEAR");
+  // the kind select's accessible name also carries its chosen option ("형상 상자"), so take it by place
+  await panel.locator("select").first().selectOption("SPUR_GEAR");
   // defaults m2 z20 b10 bore r5; mate z40 at 1.5 kW, 1,500 rpm
   await expect(panel).toContainText("중심거리 60 mm");
   await expect(panel).toContainText("맞물림 주파수 500 Hz");
