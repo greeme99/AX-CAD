@@ -15,6 +15,9 @@ from core.cam.mill25d import ToolpathSegment
 from core.cam.stock_sim import simulate_stock_removal
 
 _WORD_RE = re.compile(r"([A-Z])([-+]?\d+(?:\.\d+)?)")
+_HH_BLOCK_NO_RE = re.compile(r"^\d+\s+")
+_DRILL_CYCLES = {73.0, 81.0, 82.0, 83.0, 85.0, 86.0, 89.0}
+_CYCLE_KINDS: tuple[Literal["RAPID", "PLUNGE"], ...] = ("RAPID", "RAPID", "PLUNGE", "RAPID")
 
 
 @dataclass(frozen=True)
@@ -91,6 +94,14 @@ def verify_gcode(
     rtcp_blocks = 0
 
     cx = cy = cz = ca = 0.0
+    # Where the tool starts is unknown until a block has named X, Y and Z: moves before that are not
+    # swept through the stock, or the first approach from an assumed 0,0,0 reads as a rapid collision.
+    known: set[str] = set()
+    # Fanuc canned drilling cycles (G73/G81-G89 ... G80): Z is the hole bottom and R the approach
+    # plane, not a position, so each X/Y block is a rapid in, a feed to Z and a rapid back out.
+    cycle_on = False
+    cycle_z = cycle_r = 0.0
+    return_initial = True
     feed = 0.0
     max_rpm_seen = 0.0
     max_feed_seen = 0.0
@@ -108,6 +119,9 @@ def verify_gcode(
             rtcp_on = True
         if "TRAFOOF" in clean or "G49" in clean or "M129" in clean:
             rtcp_on = False
+
+        # Heidenhain TNC numbers every block ("5 L X.. FMAX"): drop the number before reading the block
+        clean = _HH_BLOCK_NO_RE.sub("", clean)
 
         # Heidenhain L-block support
         is_hh_line = clean.startswith("L ")
@@ -129,6 +143,14 @@ def verify_gcode(
                 motion_mode = "ARC_CW"
             elif gi == 3.0:
                 motion_mode = "ARC_CCW"
+            elif gi in _DRILL_CYCLES:
+                cycle_on = True
+            elif gi == 80.0:
+                cycle_on = False
+            elif gi == 98.0:
+                return_initial = True
+            elif gi == 99.0:
+                return_initial = False
             elif gi == 90.0:
                 abs_mode = True
             elif gi == 91.0:
@@ -155,7 +177,47 @@ def verify_gcode(
                     f"Line {lineno}: feed {feed:.1f} exceeds max {lim.max_feed_mm_min:.1f}"
                 )
 
+        if cycle_on:
+            cycle_z = word_map["Z"][-1] if "Z" in word_map else cycle_z
+            cycle_r = word_map["R"][-1] if "R" in word_map else cycle_r
         has_axis = any(ax in word_map for ax in ("X", "Y", "Z", "A", "C"))
+        if cycle_on and has_axis and abs_mode:
+            hx = word_map["X"][-1] if "X" in word_map else cx
+            hy = word_map["Y"][-1] if "Y" in word_map else cy
+            for label, v in (("X", hx), ("Y", hy), ("Z", cycle_z), ("Z", cycle_r)):
+                lo, hi = (
+                    (lim.x_min, lim.x_max)
+                    if label == "X"
+                    else (lim.y_min, lim.y_max)
+                    if label == "Y"
+                    else (lim.z_min, lim.z_max)
+                )
+                if not (lo <= v <= hi):
+                    errors.append(f"Line {lineno}: {label}={v:.3f} outside [{lo}, {hi}]")
+            if not spindle_on:
+                warnings.append(f"Line {lineno}: drilling cycle while spindle is OFF")
+            if feed <= 0.0:
+                warnings.append(f"Line {lineno}: drilling cycle with F=0")
+            # an unknown start height is taken as the R plane; an unknown start X/Y as the hole itself
+            z0 = cz if "Z" in known else cycle_r
+            back = z0 if return_initial else cycle_r
+            pts = [(hx, hy, z0), (hx, hy, cycle_r), (hx, hy, cycle_z), (hx, hy, back)]
+            if {"X", "Y"} <= known:
+                pts.insert(0, (cx, cy, z0))
+            kinds = _CYCLE_KINDS[-(len(pts) - 1) :]
+            for kind, a, b in zip(kinds, pts[:-1], pts[1:], strict=True):
+                if a != b:
+                    segs.append(
+                        ToolpathSegment(
+                            kind=kind, start=a, end=b, feed=feed if kind != "RAPID" else None
+                        )
+                    )
+            known |= {"X", "Y", "Z"}
+            cx, cy, cz = hx, hy, back
+            xs.extend((cx, cx))
+            ys.extend((cy, cy))
+            zs.extend((cycle_z, cz))
+            continue
         if has_axis:
             nx = (
                 (word_map["X"][-1] if abs_mode else cx + word_map["X"][-1])
@@ -192,7 +254,10 @@ def verify_gcode(
             if motion_mode != "RAPID" and feed <= 0.0:
                 warnings.append(f"Line {lineno}: cutting move with F=0")
 
-            if (nx, ny, nz) != (cx, cy, cz):
+            start_known = {"X", "Y", "Z"} <= known
+            if abs_mode:
+                known |= {ax for ax in ("X", "Y", "Z") if ax in word_map}
+            if start_known and (nx, ny, nz) != (cx, cy, cz):
                 segs.append(
                     ToolpathSegment(
                         kind=motion_mode,

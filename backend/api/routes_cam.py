@@ -594,6 +594,24 @@ def get_cam_toolpath(setup_id: int, db: Db, user: CurrentUser) -> dict[str, Any]
     )
 
 
+def _post_program(
+    setup: CamSetup, loaded: list[tuple[CamTool, ToolpathResult, str]], prog: str, comment: str
+) -> str:
+    """The NC program in the setup's own controller dialect (shared by download and verify)."""
+    if setup.post_target == "GENERIC_LASER":
+        return post_generic_laser(loaded, program_name=prog, comment=comment)
+    if setup.post_target == "SIEMENS_840D":
+        return post_siemens_840d(loaded, program_name=prog, comment=comment)
+    if setup.post_target == "HEIDENHAIN_TNC":
+        return post_heidenhain_tnc(loaded, program_name=prog, comment=comment)
+    if setup.post_target == "FANUC_LATHE":
+        lathe_ops: list[tuple[CamTool, ToolpathResult, str, dict[str, Any] | None]] = [
+            (t, tp, lbl, None) for (t, tp, lbl) in loaded
+        ]
+        return post_fanuc_lathe(lathe_ops, program_name=prog, comment=comment)
+    return post_fanuc_mill(loaded, program_name=prog, comment=comment)
+
+
 @router.get("/api/cam/setups/{setup_id}/gcode")
 def download_cam_gcode(
     setup_id: int,
@@ -623,19 +641,7 @@ def download_cam_gcode(
         loaded.append((_resolve_tool(db, op.tool_code), _load_toolpath(op), op.op_type))
 
     try:
-        if setup.post_target == "GENERIC_LASER":
-            gcode = post_generic_laser(loaded, program_name=prog, comment=safe_comment)
-        elif setup.post_target == "SIEMENS_840D":
-            gcode = post_siemens_840d(loaded, program_name=prog, comment=safe_comment)
-        elif setup.post_target == "HEIDENHAIN_TNC":
-            gcode = post_heidenhain_tnc(loaded, program_name=prog, comment=safe_comment)
-        elif setup.post_target == "FANUC_LATHE":
-            lathe_ops: list[tuple[CamTool, ToolpathResult, str, dict[str, Any] | None]] = [
-                (t, tp, lbl, None) for (t, tp, lbl) in loaded
-            ]
-            gcode = post_fanuc_lathe(lathe_ops, program_name=prog, comment=safe_comment)
-        else:
-            gcode = post_fanuc_mill(loaded, program_name=prog, comment=safe_comment)
+        gcode = _post_program(setup, loaded, prog, safe_comment)
     except CamError as e:
         raise ApiError(422, e.code, e.message) from e
 
@@ -710,7 +716,11 @@ def verify_cam_gcode(
             loaded = [
                 (_resolve_tool(db, op.tool_code), _load_toolpath(op), op.op_type) for op in ops
             ]
-            gcode = post_fanuc_mill(loaded, program_name="O0001")
+            # 12/23: verify the program the download gives, in the setup's own dialect (was Fanuc only)
+            try:
+                gcode = _post_program(setup, loaded, "O0001", "")
+            except CamError as e:
+                raise ApiError(422, e.code, e.message) from e
 
     lim = MachineLimits(max_rpm=payload.max_rpm, max_feed_mm_min=payload.max_feed_mm_min)
     bbox = (
@@ -732,7 +742,7 @@ def verify_cam_gcode(
         tool_diameter_mm=payload.tool_diameter_mm,
         grid_step_mm=payload.grid_step_mm,
     )
-    return body({"setup_id": setup.setup_id, **res.to_dict()})
+    return body({"setup_id": setup.setup_id, "post_target": setup.post_target, **res.to_dict()})
 
 
 # --- C12: Enhanced Feature Recognition + Auto Process ---
