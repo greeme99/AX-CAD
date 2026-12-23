@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from core.quote_engine.qto import compute_qto, layers_from_mapping
+from core.quote_engine.qto import compute_qto
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLES = ROOT / "docs" / "samples"
@@ -90,25 +90,21 @@ def test_factory_cleanroom_split() -> None:
     assert "칸막이 61 m, 기구 12개, 덕트 7 m, 배관 42.5 m" in PB02
 
 
-def test_apartment_default_layers_miss_windows_and_rooms() -> None:
+def test_apartment_default_layers_find_windows_not_rooms() -> None:
     m = qto("Apartment_84m2")["measures"]
-    assert (m["door_count"], m["window_count"], m["room_count"]) == (6, 0, 0)
-    rules = [{"rule_type": "QTO_LAYER", "target": "WINDOW", "pattern": "A-WIND*"}]
-    m2 = qto("Apartment_84m2", layers=layers_from_mapping(rules))["measures"]
-    assert m2["window_count"] == 3
-    assert "문 6개, 창 0개, 실 0개" in PB02 and "창 3개가 됩니다" in PB02
-    assert "문 6개만 잡히고 창(A-WIND)과 실 면적은 0" in PB01
+    assert (m["door_count"], m["window_count"], m["room_count"]) == (6, 3, 0)
+    assert "문 6개, 창 3개가 잡히고, 실 외곽선이 없어 실 0개" in PB02
+    assert "문 6개와 창 3개가 잡히고, 실 외곽선이 없어 실 면적은 0" in PB01
 
 
 def test_office_fixtures_need_block_rules() -> None:
-    assert qto("Office_150m2")["measures"]["fixture_count"] == 0
-    rules = [{"rule_type": "QTO_LAYER", "target": "FIXTURE", "pattern": "E-LTNG*"}]
-    assert qto("Office_150m2", layers=layers_from_mapping(rules))["measures"]["fixture_count"] == 5
+    assert qto("Office_150m2")["measures"]["fixture_count"] == 7  # 4 LED + panel + 2 FCU
     objects = [
         {"code": c, "block_pattern": b, "quantity_type": "COUNT", "factor": 1, "waste_rate": 0}
         for c, b in (("LED", "*LED_PANEL*"), ("FCU", "*HVAC_FCU*"))
     ]
     m = qto("Office_150m2", objects=objects)["measures"]
     assert (m["obj_LED"], m["obj_FCU"]) == (4, 2)
-    assert "조명 4개와 분전반 1개가 함께 5개" in PB02
+    assert "기구 7개(조명 4개, 분전반 1개, 냉난방기 2대)" in PB02
     assert "LED 조명 4개, 천장형 냉난방기 2대가 따로" in PB02
+    assert "기구 7개로 함께" in PB01

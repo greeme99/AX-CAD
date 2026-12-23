@@ -40,14 +40,25 @@ from core.quote_engine.metrics2d import (
 LENGTH_ROLES = ("WALL", "PARTITION", "DUCT", "PIPE", "CABLE")
 COUNT_ROLES = ("DOOR", "WINDOW", "FIXTURE")
 QTO_ROLES = ("ROOM", *LENGTH_ROLES, *COUNT_ROLES, "IGNORE")
-# common Korean/AIA-style layer names until the master data maps the shop's own
+# common Korean/AIA-style layer names until the master data maps the shop's own, plus the layers of
+# AX-CAD's own templates (core/dxf/template.py: A-WIND, I-WALL, I-LIGHT, E-LIGHT, M-HVAC) and sample
+# plans (E-LTNG). FIXTURE counts block inserts only, so loose HVAC/lighting linework is not counted.
 DEFAULT_LAYERS: dict[str, list[str]] = {
     "ROOM": ["ROOM*", "A-AREA*", "AREA*", "실*"],
     "WALL": ["WALL*", "A-WALL*", "벽*"],
-    "PARTITION": ["PART*", "A-PART*", "칸막이*"],
+    "PARTITION": ["PART*", "A-PART*", "I-WALL*", "칸막이*"],
     "DOOR": ["DOOR*", "A-DOOR*", "문*"],
-    "WINDOW": ["WIN*", "A-GLAZ*", "창*"],
-    "FIXTURE": ["FIX*", "E-LITE*", "등기구*", "기구*"],
+    "WINDOW": ["WIN*", "A-GLAZ*", "A-WIND*", "창*"],
+    "FIXTURE": [
+        "FIX*",
+        "E-LITE*",
+        "E-LIGHT*",
+        "E-LTNG*",
+        "I-LIGHT*",
+        "M-HVAC*",
+        "등기구*",
+        "기구*",
+    ],
     "DUCT": ["DUCT*", "M-DUCT*", "덕트*"],
     "PIPE": ["PIPE*", "P-*", "배관*"],
     "CABLE": ["CABLE*", "E-POWR*", "전선*"],
