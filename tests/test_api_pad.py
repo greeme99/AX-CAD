@@ -166,3 +166,14 @@ def test_spur_gear_primitive(client, world):
     assert math.pi * (17.5**2 - 25) * 10 < m["volume_mm3"] < math.pi * (22**2 - 25) * 10
     assert m["bbox"]["size"][2] == pytest.approx(10)
     assert m["gear"]["tip_diameter_mm"] == 44 and m["gear"]["root_diameter_mm"] == 35
+    assert (m["gear"]["span_teeth"], m["gear"]["span_mm"]) == (3, 15.321)
+    turned = post(client, world, world.doc, "PRIMITIVE", {**p, "angle_deg": 9})
+    assert turned.status_code == 200, turned.text
+    bad = post(
+        client,
+        world,
+        world.doc,
+        "PRIMITIVE",
+        {"kind": "BOX", "length": 1, "width": 1, "height": 1, "angle_deg": 5},
+    )
+    assert bad.status_code == 422

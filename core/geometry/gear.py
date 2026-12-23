@@ -39,6 +39,16 @@ def gear_dims(module: float, teeth: int) -> dict[str, float]:
     }
 
 
+def span_measurement(module: float, teeth: int) -> tuple[int, float]:
+    """12/23: base tangent length (걸치기 이두께) of a standard (unshifted) gear: the span number k
+    and W = m cos(a) [pi (k - 0.5) + z inv(a)] in mm (KS B ISO 21771-1)."""
+    gear_dims(module, teeth)
+    alpha = math.radians(PRESSURE_ANGLE_DEG)
+    k = max(2, round(teeth * PRESSURE_ANGLE_DEG / 180 + 0.5))
+    w = module * math.cos(alpha) * (math.pi * (k - 0.5) + teeth * _inv(alpha))
+    return k, w
+
+
 def gear_profile(module: float, teeth: int) -> list[tuple[float, float]]:
     """The outline of the gear, counter-clockwise, centred on the origin (closed: last != first)."""
     dims = gear_dims(module, teeth)
@@ -100,9 +110,11 @@ def gear_solid(p: dict[str, Any]) -> Any:
     bore = float(p.get("bore") or 0.0)
     check_bore(module, teeth, bore)
     ox, oy, oz = (float(v) for v in p.get("origin") or (0, 0, 0))
+    turn = math.radians(float(p.get("angle_deg") or 0.0))  # 12/23: phase a mating gear's teeth
+    cos_t, sin_t = math.cos(turn), math.sin(turn)
     poly = BRepBuilderAPI_MakePolygon()
     for x, y in gear_profile(module, teeth):
-        poly.Add(gp_Pnt(ox + x, oy + y, oz))
+        poly.Add(gp_Pnt(ox + cos_t * x - sin_t * y, oy + sin_t * x + cos_t * y, oz))
     poly.Close()
     face = BRepBuilderAPI_MakeFace(poly.Wire(), True).Face()
     shape = BRepPrimAPI_MakePrism(face, gp_Vec(0, 0, width)).Shape()

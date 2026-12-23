@@ -452,6 +452,7 @@ def test_gear_drawing_carries_the_gear_data(client, world):
     assert "기어 요목: 평기어" in note.text and "모듈 2, 잇수 20" in note.text
     assert "피치원 지름 Ø40" in note.text and "이뿌리원 지름 Ø35" in note.text
     assert note.text.count("기어 요목") == 1
+    assert "걸치기 이두께 W(k=3) 15.321" in note.text
 
 
 def test_gear_note_without_tolerance():

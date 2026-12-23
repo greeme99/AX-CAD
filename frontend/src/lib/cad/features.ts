@@ -15,7 +15,7 @@ type PadOpts = { mode?: PadMode; distance?: number | null; distance2?: number | 
 export type ExtrudeParams = Sketch & PadOpts;
 export type PocketParams = ExtrudeParams & { target_feature_id: number };
 export type PrimKind = "BOX" | "CYLINDER" | "CONE" | "SPHERE" | "TORUS" | "SPUR_GEAR";
-export type PrimitiveParams = { kind: PrimKind; length?: number | null; width?: number | null; height?: number | null; radius?: number | null; radius2?: number | null; module?: number | null; teeth?: number | null; bore?: number | null; origin: [number, number, number]; axis: "X" | "Y" | "Z" };
+export type PrimitiveParams = { kind: PrimKind; length?: number | null; width?: number | null; height?: number | null; radius?: number | null; radius2?: number | null; module?: number | null; teeth?: number | null; bore?: number | null; angle_deg?: number | null; origin: [number, number, number]; axis: "X" | "Y" | "Z" };
 export type RevolveParams = Sketch & { axis_point: [number, number]; axis_dir: [number, number]; angle_deg: number };
 export type BooleanParams = { op: BooleanOp; target_feature_id: number; tool_feature_id: number };
 export type ImportParams = { file_key: string; format: "STEP" | "IGES"; filename: string };
@@ -173,10 +173,10 @@ export const PRIM_DIMS: Record<PrimKind, [keyof PrimitiveParams, string][]> = {
   SPHERE: [["radius", "반지름"]],
   TORUS: [["radius", "링 반지름"], ["radius2", "관 반지름"]],
   // 12/23 Playbook-03: module m (mm), teeth z (count), face width, bore radius (0 = none)
-  SPUR_GEAR: [["module", "모듈 m"], ["teeth", "잇수 z (개)"], ["height", "이폭"], ["bore", "축 구멍 반지름 (0 = 없음)"]],
+  SPUR_GEAR: [["module", "모듈 m"], ["teeth", "잇수 z (개)"], ["height", "이폭"], ["bore", "축 구멍 반지름 (0 = 없음)"], ["angle_deg", "회전각"]],
 };
-/** Fields that are counts, not lengths (no "mm" in their label). */
-export const PRIM_COUNT_DIMS = new Set<string>(["teeth"]);
+/** The unit in a field's label: mm unless named here ("" = a count). */
+export const PRIM_UNIT: Record<string, string> = { teeth: "", angle_deg: "°" };
 // KS B ISO 53 basic rack, 20° pressure angle: the same rules as core/geometry/gear.py
 export const GEAR_LIMITS = { module: [0.3, 50], teeth: [8, 200] } as const;
 export function gearDims(m: number, z: number) {
@@ -184,7 +184,7 @@ export function gearDims(m: number, z: number) {
   return { pitch: d, base: d * Math.cos((20 * Math.PI) / 180), tip: d + 2 * m, root: d - 2.5 * m };
 }
 export type PrimDraft = { kind: PrimKind; dims: Record<string, string>; origin: string; axis: "X" | "Y" | "Z" };
-export const PRIM_DEFAULT: PrimDraft = { kind: "BOX", dims: { length: "40", width: "30", height: "10", radius: "10", radius2: "5", module: "2", teeth: "20", bore: "5" }, origin: "0,0,0", axis: "Z" };
+export const PRIM_DEFAULT: PrimDraft = { kind: "BOX", dims: { length: "40", width: "30", height: "10", radius: "10", radius2: "5", module: "2", teeth: "20", bore: "5", angle_deg: "0" }, origin: "0,0,0", axis: "Z" };
 export const primDraftOf = (p: PrimitiveParams): PrimDraft => ({
   kind: p.kind,
   dims: Object.fromEntries(Object.entries(PRIM_DEFAULT.dims).map(([k, v]) => [k, p[k as keyof PrimitiveParams] == null ? v : String(p[k as keyof PrimitiveParams])])),
@@ -199,6 +199,12 @@ export function primitiveParams(d: PrimDraft): PrimitiveParams | string {
   const out: PrimitiveParams = { kind: d.kind, origin: origin as [number, number, number], axis: d.axis };
   for (const [k, label] of PRIM_DIMS[d.kind]) {
     const v = fin(d.dims[k] ?? "");
+    if (k === "angle_deg") {
+      if ((d.dims[k] ?? "").trim() === "") continue; // blank = not turned
+      if (!(Math.abs(v) <= 360)) return `${label}은(는) -360~360°입니다.`;
+      if (v) out.angle_deg = v;
+      continue;
+    }
     const zeroOk = (k === "radius2" && d.kind === "CONE") || k === "bore";
     if (!(zeroOk ? v >= 0 : v > 0) || v > 1e6) return `${label}은(는) ${zeroOk ? "0 이상" : "0보다 커야"} 합니다.`;
     (out as Record<string, unknown>)[k] = v;

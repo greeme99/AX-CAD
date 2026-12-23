@@ -89,3 +89,51 @@ def test_gear_solid_volume_and_metrics():
     assert m["bbox"]["max"][0] == pytest.approx(1 + 22, abs=1e-6)
     _, metrics = primitive_job(p)
     assert metrics["gear"]["pitch_diameter_mm"] == 40 and metrics["gear"]["teeth"] == 20
+
+
+def test_span_measurement_matches_the_tables():
+    """Base tangent length W of standard 20° gears (KS B ISO 21771-1 tables, W/m)."""
+    from core.geometry.gear import span_measurement
+
+    for m, z, k, w_per_m in [
+        (2, 20, 3, 7.6604),
+        (3, 40, 5, 13.8448),
+        (1, 12, 2, 4.5963),
+        (1, 100, 12, 35.3501),
+    ]:
+        kk, w = span_measurement(m, z)
+        assert kk == k and w == pytest.approx(w_per_m * m, abs=2e-4 * m)
+
+
+def test_mating_gears_turned_into_each_others_gaps():
+    """m2 z20 at the origin and z40 at the centre distance 60: turned by half a pitch the teeth fall in
+    the gaps (no overlap); not turned, tooth meets tooth."""
+    pytest.importorskip("OCP")
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
+
+    from core.geometry.metrics import measure
+    from core.geometry.pad import primitive
+
+    g1 = primitive(
+        {"kind": "SPUR_GEAR", "module": 2, "teeth": 20, "height": 10, "origin": [0, 0, 0]}
+    )
+    one = measure(g1)["volume_mm3"]
+
+    def overlap(angle: float) -> float:
+        p = {"kind": "SPUR_GEAR", "module": 2, "teeth": 40, "height": 10, "origin": [60, 0, 0]}
+        g2 = primitive({**p, "angle_deg": angle})
+        return float(measure(BRepAlgoAPI_Common(g1, g2).Shape())["volume_mm3"])
+
+    assert overlap(4.5) < 1e-3 * one
+    assert overlap(0) > 0.5  # mm³: two teeth tip against tip
+    turned = primitive(
+        {
+            "kind": "SPUR_GEAR",
+            "module": 2,
+            "teeth": 20,
+            "height": 10,
+            "origin": [0, 0, 0],
+            "angle_deg": 9,
+        }
+    )
+    assert measure(turned)["volume_mm3"] == pytest.approx(one, rel=1e-9)
