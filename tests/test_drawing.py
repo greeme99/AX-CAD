@@ -161,6 +161,18 @@ def test_drawing_refusals(client, world, dxf):
     assert up.status_code == 200, up.text
     r = client.post(url, json={}, headers=dz)
     assert r.status_code == 409 and r.json()["error"]["code"] == "DRAWING_NOT_GENERATED"
+    # 12/23 Playbook-03: asked for, a fresh sheet becomes the next revision; the plan stays
+    hand = client.get(f"/api/documents/{world.doc}/revisions", headers=dz).json()["data"]["items"]
+    r = client.post(url, json={"new_sheet": True, "views": ["FRONT"]}, headers=dz)
+    assert r.status_code == 200, r.text
+    revs = client.get(f"/api/documents/{world.doc}/revisions", headers=dz).json()["data"]["items"]
+    assert len(revs) == len(hand) + 1 and revs[0]["note"] == "3D에서 도면 생성"
+    assert revs[1]["revision_id"] == hand[0]["revision_id"]
+    stored = read_config(
+        (main_var(client) / "uploads" / f"{revs[0]['revision_id']}.dxf").read_bytes()
+    )
+    assert "new_sheet" not in stored and stored["views"] == ["FRONT"]
+    assert client.post(url, json={}, headers=dz).status_code == 200  # now it regenerates
 
 
 def test_section_and_detail():

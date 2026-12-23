@@ -2025,6 +2025,10 @@ class DrawingRequest(_Strict):
     material: (
         Annotated[str, Field(min_length=1, max_length=40, pattern=r"^[^\x00-\x1f\x7f]+$")] | None
     ) = None
+    # 12/23 Playbook-03: the latest revision is a drawing drafted by hand (the plan a 3D model was
+    # extruded from): start a fresh sheet as a new revision; the hand drawing stays in the history.
+    # Not stored with the settings.
+    new_sheet: bool = False
 
     @model_validator(mode="after")
     def _unique(self) -> "DrawingRequest":
@@ -2089,7 +2093,7 @@ def _gears_of(db: Db, bodies: list[Feature]) -> list[dict[str, Any]]:
 
 def _given(req: DrawingRequest) -> dict[str, Any]:
     """The fields set in a request as plain values; a null one is back to its default."""
-    out = req.model_dump(include=req.model_fields_set)
+    out = req.model_dump(include=req.model_fields_set & DRAWING_DEFAULT.keys())
     return {k: DRAWING_DEFAULT[k] if v is None else v for k, v in out.items()}
 
 
@@ -2097,7 +2101,8 @@ def _given(req: DrawingRequest) -> dict[str, Any]:
 def make_drawing(document_id: int, req: DrawingRequest, user: CurrentUser, db: Db) -> Any:
     """3D -> 2D: the visible bodies projected into a new DXF revision of the same document.
     A drawing made from 3D is regenerated in place: its AXGEN_* layers are redrawn, what the
-    user added stays. A document whose drawing was drafted by hand is refused; a starting sheet
+    user added stays. A document whose drawing was drafted by hand is refused, unless new_sheet
+    asks for a fresh sheet as the next revision (the hand drawing stays in the history); a starting sheet
     nobody drafted on is replaced (it stays in the history as revision A). A field sent
     (null = back to the default) replaces the stored setting; one left out keeps it."""
     from backend.api import main
@@ -2121,10 +2126,11 @@ def make_drawing(document_id: int, req: DrawingRequest, user: CurrentUser, db: D
         found = payload.get("drawing")
         drafted = not isinstance(found, dict) and bool(payload.get("entities"))
         fresh = drafted and main.untouched_sheet(db, doc.current_revision_id)
-        if drafted and not fresh:
+        if drafted and not fresh and not req.new_sheet:
             raise ApiError(
                 409, "DRAWING_NOT_GENERATED", "This drawing was not made from the 3D model"
             )
+        fresh = fresh or drafted  # new_sheet: a blank sheet, the hand drawing kept as a revision
         if not isinstance(found, dict):
             found = None
         else:
