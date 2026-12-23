@@ -65,6 +65,7 @@ import {
   type TreeNode,
   type UpTo,
 } from "@/lib/cad/features";
+import { batchPlan, batchRows, profileLayers, type BatchRow } from "@/lib/cad/batchExtrude";
 import { lewis, loadProblem, pair, span } from "@/lib/cad/gearCalc";
 import { distToPaths, hitPaths, toPaths } from "@/lib/cad/geom";
 import { sigKey, type MeshJson, type Sig } from "@/lib/cad/mesh";
@@ -876,6 +877,39 @@ function SketchDialog({
   const hidden = useMemo(() => new Set(d?.layers.filter((l) => !l.visible || (layer !== "" && l.name !== layer)).map((l) => l.name)), [d, layer]);
   const preview = useMemo(() => (kind === "REVOLVE" && d ? [axisLine(axis, d.extents)] : []), [kind, axis, d]);
   const pickable = (e: RenderEntity) => !!e.geom && PROFILE_TYPES.includes(e.geom.type) && !hidden.has(e.layer);
+  // 12/23: every layer at once, each with its own length and start height; opening layers cut out
+  const [batch, setBatch] = useState(false);
+  const offLayers = useMemo(() => new Set(d?.layers.filter((l) => !l.visible).map((l) => l.name)), [d]);
+  const [edits, setEdits] = useState<Record<string, Partial<BatchRow>>>({});
+  const rows = useMemo(() => (d ? batchRows(profileLayers(d.entities, offLayers)).map((r) => ({ ...r, ...edits[r.layer] })) : []), [d, offLayers, edits]);
+  const [progress, setProgress] = useState<string | null>(null);
+  async function runBatch() {
+    if (!d) return;
+    const plan = batchPlan(rows, d.entities, offLayers, d.layers.map((l) => l.name));
+    if (typeof plan === "string") return setError(plan);
+    setBusy(true);
+    setError(null);
+    const made = new Map<string, number>();
+    let last = 0;
+    try {
+      for (const [i, st] of plan.entries()) {
+        setProgress(`${i + 1}/${plan.length} ${st.layer}`);
+        const f = await createFeature(docId, "EXTRUDE", { source_revision_id: revisionId, handles: st.handles, mode: "LENGTH", direction: "+Z", distance: st.distance, ...(st.offset ? { offset: st.offset } : {}) });
+        last = f.feature_id;
+        if (st.cutFrom) {
+          const cut = await createFeature(docId, "BOOLEAN", { op: "CUT", target_feature_id: made.get(st.cutFrom)!, tool_feature_id: f.feature_id });
+          made.set(st.cutFrom, cut.feature_id);
+          last = cut.feature_id;
+        } else made.set(st.layer, f.feature_id);
+      }
+      onDone(last);
+    } catch (err) {
+      setError(`${errText(err)} (앞 단계까지 만든 형상은 남아 있습니다)`);
+    } finally {
+      setBusy(false);
+      setProgress(null);
+    }
+  }
 
   const onPick = (_p: Pt, _shift: boolean, scale: number, raw: Pt) => {
     let best: string | null = null;
@@ -895,6 +929,7 @@ function SketchDialog({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (batch && kind === "EXTRUDE") return void runBatch();
     if (!picked.size) return setError("프로파일 엔티티를 하나 이상 선택하세요.");
     const p = kind === "EXTRUDE" ? padParams(pad) : revolveParams(axis);
     if (typeof p === "string") return setError(p);
@@ -981,7 +1016,59 @@ function SketchDialog({
             <div className="p-3">{render.error ? <Err text={errText(render.error)} /> : <Loading />}</div>
           )}
         </div>
-        {kind === "EXTRUDE" ? <PadFields v={pad} onChange={setPad} /> : <AxisAngle v={axis} onChange={setAxis} />}
+        {kind === "EXTRUDE" && (
+          <label className="flex items-center gap-2 text-sm text-foreground">
+            <input type="checkbox" checked={batch} onChange={(e) => setBatch(e.target.checked)} /> 레이어별 일괄 돌출 (층마다 거리·시작 높이, 문·창 레이어는 벽에서 빼기)
+          </label>
+        )}
+        {kind === "EXTRUDE" && batch ? (
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-left text-muted-foreground">
+                <th className="font-medium">레이어</th>
+                <th className="font-medium">거리 (mm)</th>
+                <th className="font-medium">시작 높이 (mm)</th>
+                <th className="font-medium">연산</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => {
+                const put = (p: Partial<BatchRow>) => setEdits((e) => ({ ...e, [r.layer]: { ...e[r.layer], ...p } }));
+                const earlier = rows.slice(0, i).filter((x) => x.on && !x.cutFrom);
+                return (
+                  <tr key={r.layer}>
+                    <td>
+                      <label className="flex items-center gap-1">
+                        <input type="checkbox" checked={r.on} onChange={(e) => put({ on: e.target.checked })} /> {r.layer}
+                      </label>
+                    </td>
+                    <td>
+                      <input aria-label={`${r.layer} 거리`} type="number" min="0" step="any" value={r.distance} onChange={(e) => put({ distance: e.target.value, on: true })} className={`${field} w-24 font-mono`} />
+                    </td>
+                    <td>
+                      <input aria-label={`${r.layer} 시작 높이`} type="number" step="any" value={r.offset} onChange={(e) => put({ offset: e.target.value })} className={`${field} w-24 font-mono`} />
+                    </td>
+                    <td>
+                      <select aria-label={`${r.layer} 연산`} value={r.cutFrom} onChange={(e) => put({ cutFrom: e.target.value })} className={field}>
+                        <option value="">새 몸체</option>
+                        {earlier.map((x) => (
+                          <option key={x.layer} value={x.layer}>
+                            {x.layer}에서 빼기
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        ) : kind === "EXTRUDE" ? (
+          <PadFields v={pad} onChange={setPad} />
+        ) : (
+          <AxisAngle v={axis} onChange={setAxis} />
+        )}
+        {progress && <p className="text-xs text-muted-foreground">만드는 중 {progress}</p>}
         <Err text={error} />
         <Actions busy={busy} disabled={!d} onClose={onClose} />
       </form>

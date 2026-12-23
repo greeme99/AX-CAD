@@ -36,7 +36,16 @@ def pad(name: str, lay: str, distance: float, offset: float = 0.0):  # type: ign
 
 def test_profile_layers_hold_only_lines_arcs_circles() -> None:
     for name, lays in {
-        "House_2F": ["1F-WALL", "2F-SLAB", "BALCONY", "2F-WALL", "ROOF"],
+        "House_2F": [
+            "1F-WALL",
+            "1F-DOOR",
+            "1F-WINDOW",
+            "2F-SLAB",
+            "BALCONY",
+            "2F-WALL",
+            "2F-WINDOW",
+            "ROOF",
+        ],
         "Electronics_Case": ["CASE-OUTLINE", "CASE-BOSS"],
         "Spur_Gear_m2z20": ["GEAR", "GEAR-PITCH"],
     }.items():
@@ -64,10 +73,33 @@ def test_house_floors_stack(lay, distance, offset, m3, z0, z1) -> None:  # type:
     assert f"{m3:g} m³" in PB03
 
 
+def test_house_openings_cut_from_the_walls() -> None:
+    """12/23 batch extrude: door and window layers, extruded by their sill and height, cut out of the
+    wall bodies (1F door 1000 x 2100, two 1F windows 1500 x 1200, one 2F window 2000 x 1200)."""
+    pytest.importorskip("OCP")
+    from core.geometry.features import boolean
+    from core.geometry.metrics import measure
+
+    wall1, _, _, _ = pad("House_2F", "1F-WALL", 3000)
+    door, _, _, _ = pad("House_2F", "1F-DOOR", 2100)
+    win1, _, _, _ = pad("House_2F", "1F-WINDOW", 1200, 900)
+    cut1 = boolean("CUT", boolean("CUT", wall1, door), win1)
+    assert measure(cut1)["volume_mm3"] / 1e9 == pytest.approx(22.38, rel=1e-9)
+    wall2, _, _, _ = pad("House_2F", "2F-WALL", 2800, 3200)
+    win2, _, _, _ = pad("House_2F", "2F-WINDOW", 1200, 4100)
+    assert measure(boolean("CUT", wall2, win2))["volume_mm3"] / 1e9 == pytest.approx(
+        16.992, rel=1e-9
+    )
+    assert "22.38 m³" in PB03 and "16.992 m³" in PB03
+
+
 def test_house_total_concrete() -> None:
     total = 23.52 + 19.2 + 1.8 + 17.472 + 12.8
     assert total == pytest.approx(74.792)
     assert "74.8 m³" in PB03 and "약 180 t" in PB03  # x 2,400 kg/m³ = 179.5 t
+    after = 22.38 + 19.2 + 1.8 + 16.992 + 12.8  # openings cut
+    assert after == pytest.approx(73.172)
+    assert "73.2 m³" in PB03 and "약 176 t" in PB03
 
 
 def test_case_outline_shell_and_bosses() -> None:

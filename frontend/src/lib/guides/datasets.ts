@@ -49,7 +49,7 @@ export const DATASETS: Record<DatasetId, Dataset> = {
     id: "house2f",
     label: "2층 주택 층별 평면도",
     fileName: "AXCAD_Sample_House_2F.dxf",
-    note: "12 × 8 m, 벽 200. 레이어 1F-WALL·2F-SLAB·BALCONY·2F-WALL·ROOF (선으로 그린 닫힌 외곽)",
+    note: "12 × 8 m, 벽 200. 레이어 1F-WALL·1F-DOOR·1F-WINDOW·2F-SLAB·BALCONY·2F-WALL·2F-WINDOW·ROOF (선으로 그린 닫힌 외곽)",
   },
   electronicsCase: {
     id: "electronicsCase",
