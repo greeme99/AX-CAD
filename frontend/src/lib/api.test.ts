@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { api, ApiError, can, CODE_PATTERN, errText, is3dNotice, nav, qs, warnText } from "./api";
+import { abortError, api, ApiError, can, CODE_PATTERN, errText, is3dNotice, nav, qs, warnText } from "./api";
 
 const store = new Map<string, string>();
 vi.stubGlobal("sessionStorage", {
@@ -114,5 +114,23 @@ describe("errText", () => {
     const re = new RegExp(`^(?:${CODE_PATTERN})$`, "v");
     expect(["P-1.a_B", "a".repeat(64)].every((x) => re.test(x))).toBe(true);
     expect(["견적 테스트", "A B", "", "a".repeat(65)].some((x) => re.test(x))).toBe(false);
+  });
+});
+
+describe("abortError", () => {
+  it("reads a 취소 as a stopped wait, not a network failure", () => {
+    const e = abortError(new DOMException("The operation was aborted.", "AbortError"));
+    expect(e?.code).toBe("ABORTED");
+    expect(e?.message).toContain("다시 확인");
+  });
+  it("names the timeout in seconds", () => {
+    const e = abortError(new DOMException("signal timed out", "TimeoutError"), 300_000);
+    expect(e?.code).toBe("TIMEOUT");
+    expect(e?.message).toContain("300초");
+  });
+  it("leaves other errors alone", () => {
+    expect(abortError(new TypeError("Failed to fetch"))).toBeNull();
+    expect(abortError("x")).toBeNull();
+    expect(abortError(null)).toBeNull();
   });
 });
