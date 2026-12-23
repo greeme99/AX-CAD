@@ -536,7 +536,19 @@ export default function ThreeViewport({ meshes, selectedId, onSelect, overlays =
     if (!extra) return;
     c.scene.add(extra);
     c.draw();
+    // 12/23: an animated drawing (a mode shape) sets userData.tick(ms); it is called every frame
+    const tick = extra.userData.tick as ((ms: number) => void) | undefined;
+    let raf = 0;
+    if (tick) {
+      const frame = (ms: number) => {
+        tick(ms);
+        if (ctx.current) c.draw();
+        raf = requestAnimationFrame(frame);
+      };
+      raf = requestAnimationFrame(frame);
+    }
     return () => {
+      cancelAnimationFrame(raf);
       c.scene.remove(extra);
       if (ctx.current) c.draw();
     };

@@ -20,6 +20,7 @@ export interface CaeResultData {
   displacements_mm: [number, number, number][];
   von_mises_mpa: number[];
   safety_factor: number[];
+  mode_shapes?: [number, number, number][][]; // MODAL: per mode, per node, normalised to max 1
 }
 
 export interface CaeOverlayHandle {
@@ -166,6 +167,68 @@ export function buildCaeResultOverlay(
     dispose: () => {
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();
+      group.clear();
+    },
+  };
+}
+
+
+// 12/23 Playbook-03 follow-up: a natural-frequency mode shape, swinging over the model
+export interface CaeModeHandle {
+  group: THREE.Group;
+  /** Deflection now as a share of the amplitude, -1..1 (the animation calls it every frame). */
+  setPhase: (s: number) => void;
+  dispose: () => void;
+}
+
+/** A visible swing: 8 % of the body's diagonal at full deflection. */
+export function modeAmplitude(nodes: [number, number, number][]): number {
+  if (!nodes.length) return 0;
+  const lo = [Infinity, Infinity, Infinity];
+  const hi = [-Infinity, -Infinity, -Infinity];
+  for (const p of nodes) for (let k = 0; k < 3; k++) (lo[k] = Math.min(lo[k], p[k])), (hi[k] = Math.max(hi[k], p[k]));
+  return 0.08 * Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+}
+
+/** Points of one mode shape, coloured by how far each moves (blue still, red most); setPhase moves
+ * them by phase x amplitude x shape. */
+export function buildModeOverlay(result: CaeResultData, mode: number, amplitude: number): CaeModeHandle {
+  const group = new THREE.Group();
+  group.name = "cae-mode-overlay";
+  const shape = result.mode_shapes?.[mode] ?? [];
+  const n = Math.min(result.nodes.length, shape.length);
+  const base = new Float32Array(n * 3);
+  const swing = new Float32Array(n * 3);
+  const colors = new Float32Array(n * 3);
+  let peak = 0;
+  for (let i = 0; i < n; i++) peak = Math.max(peak, Math.hypot(...shape[i]));
+  for (let i = 0; i < n; i++) {
+    for (let k = 0; k < 3; k++) {
+      base[3 * i + k] = result.nodes[i][k];
+      swing[3 * i + k] = (shape[i][k] / (peak || 1)) * amplitude;
+    }
+    const [r, g, b] = caeColorRamp(Math.hypot(...shape[i]) / (peak || 1));
+    colors.set([r, g, b], 3 * i);
+  }
+  const positions = new Float32Array(base);
+  const geom = new THREE.BufferGeometry();
+  const pos = new THREE.BufferAttribute(positions, 3);
+  geom.setAttribute("position", pos);
+  geom.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  const mat = new THREE.PointsMaterial({ size: 4, vertexColors: true });
+  group.add(new THREE.Points(geom, mat));
+  const setPhase = (s: number) => {
+    const t = Math.max(-1, Math.min(1, Number.isFinite(s) ? s : 0));
+    for (let j = 0; j < positions.length; j++) positions[j] = base[j] + swing[j] * t;
+    pos.needsUpdate = true;
+  };
+  setPhase(1);
+  return {
+    group,
+    setPhase,
+    dispose: () => {
+      geom.dispose();
+      mat.dispose();
       group.clear();
     },
   };
