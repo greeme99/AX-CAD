@@ -50,6 +50,13 @@ export default function PlaybooksPage() {
                 </li>
               ))}
             </ol>
+            {pb.crosswalk && (
+              <p className="text-sm">
+                <a href={`#${pb.id}-crosswalk`} className={link}>
+                  다른 CAD 기능과 AX-CAD 화면 대응표
+                </a>
+              </p>
+            )}
           </header>
           {pb.chapters.map((c) => (
             <section key={c.id} id={`${pb.id}-${c.id}`} aria-labelledby={`${pb.id}-${c.id}-title`} className="scroll-mt-4 space-y-3">
@@ -96,6 +103,44 @@ export default function PlaybooksPage() {
               ))}
             </section>
           ))}
+          {pb.crosswalk && (
+            <section aria-labelledby={`${pb.id}-crosswalk-title`} id={`${pb.id}-crosswalk`} className={`${card} scroll-mt-4 space-y-2`}>
+              <h3 id={`${pb.id}-crosswalk-title`} className="font-semibold text-foreground">
+                다른 CAD 기능과 AX-CAD 화면 대응표
+              </h3>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[56rem] text-left text-sm">
+                  <caption className="sr-only">업무별 오토캐드·퓨전·NX·솔리드웍스 기능과 AX-CAD 화면</caption>
+                  <thead className="text-muted-foreground">
+                    <tr>
+                      {["업무", "오토캐드", "퓨전", "NX", "솔리드웍스", "AX-CAD 화면", "AX-CAD에서 하는 일"].map((h) => (
+                        <th key={h} scope="col" className="border-b border-line px-2 py-1.5 font-medium">
+                          {h}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pb.crosswalk.map((r) => (
+                      <tr key={r.task} className="border-b border-line align-top">
+                        <th scope="row" className="px-2 py-1.5 font-medium text-foreground">
+                          {r.task}
+                        </th>
+                        <td className="px-2 py-1.5 text-body">{r.autocad}</td>
+                        <td className="px-2 py-1.5 text-body">{r.fusion}</td>
+                        <td className="px-2 py-1.5 text-body">{r.nx}</td>
+                        <td className="px-2 py-1.5 text-body">{r.solidworks}</td>
+                        <td className="px-2 py-1.5">
+                          <MenuPath path={[r.screen]} />
+                        </td>
+                        <td className="px-2 py-1.5 text-body">{r.use}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
           <section aria-labelledby={`${pb.id}-sources`} className={`${card} space-y-2`}>
             <h3 id={`${pb.id}-sources`} className="font-semibold text-foreground">
               참고 자료
@@ -103,7 +148,14 @@ export default function PlaybooksPage() {
             <ul className="list-disc space-y-1 pl-5 text-sm text-body">
               {pb.sources.map((x) => (
                 <li key={x.title}>
-                  <span className="font-mono text-xs">{x.title}</span>: {x.note}
+                  {x.url ? (
+                    <a href={x.url} target="_blank" rel="noopener noreferrer" className={link}>
+                      {x.title}
+                    </a>
+                  ) : (
+                    <span className="font-mono text-xs">{x.title}</span>
+                  )}
+                  : {x.note}
                 </li>
               ))}
             </ul>
