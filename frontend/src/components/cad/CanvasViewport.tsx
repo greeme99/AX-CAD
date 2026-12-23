@@ -6,6 +6,7 @@ import { buildSnapIndex, effectiveGridStep, querySnap, type SnapHit, type SnapIn
 import type { GripPoint } from "@/lib/cad/grips";
 import type { UnderlayRec } from "@/lib/cad/underlay";
 import { fitExtents, screenToWorld, worldToScreen, zoomAt, type Extents, type Pt, type View } from "@/lib/cad/view";
+import { shortcutsBlocked } from "@/lib/shortcuts";
 
 export type RenderEntity = {
   handle: string;
@@ -196,7 +197,7 @@ export default function CanvasViewport({ entities, extents, hidden, onCursor, on
   useEffect(() => {
     const interactive = (t: EventTarget | null) => t instanceof HTMLElement && /^(INPUT|BUTTON|TEXTAREA|SELECT)$/.test(t.tagName);
     const down = (e: KeyboardEvent) => {
-      if (interactive(e.target)) return;
+      if (interactive(e.target) || shortcutsBlocked(e.target)) return; // S9: not while a dialog is open
       if (e.code === "Space") {
         space.current = true;
         e.preventDefault();

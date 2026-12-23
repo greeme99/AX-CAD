@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ALIAS, type Tool } from "@/lib/cad/tools";
+import { shortcutsBlocked } from "@/lib/shortcuts";
 
 type Props = { prompt: string; onSubmit: (text: string) => void };
 
@@ -91,6 +92,7 @@ export default function CommandPrompt({ prompt, onSubmit }: Props) {
     const h = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (shortcutsBlocked(e.target)) return; // S9: keys typed in a dialog stay there
       if (e.key.length === 1) inputRef.current?.focus();
     };
     window.addEventListener("keydown", h);

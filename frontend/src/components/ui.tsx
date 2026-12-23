@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ApiError, errText } from "@/lib/api";
 
 const b = "rounded-lg px-3 py-1.5 text-sm font-medium transition-all duration-150 active:translate-y-px focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50";
@@ -101,6 +101,57 @@ export function Modal({ title, onClose, wide, inline, children }: { title: strin
       </h2>
       {children}
     </dialog>
+  );
+}
+
+/** 12/22 점검 S7: a button for a step that can't be taken back (activate, delete, remove, apply).
+ * It asks first in a Modal that names the target; 취소 is focused so Enter alone never confirms. */
+export function ConfirmButton({
+  label,
+  title,
+  message,
+  confirmLabel,
+  danger,
+  disabled,
+  className,
+  onConfirm,
+}: {
+  label: React.ReactNode;
+  title: string;
+  message: React.ReactNode;
+  confirmLabel: string;
+  danger?: boolean;
+  disabled?: boolean;
+  className: string;
+  onConfirm: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" disabled={disabled} onClick={() => setOpen(true)} className={className}>
+        {label}
+      </button>
+      {open && (
+        <Modal title={title} onClose={() => setOpen(false)}>
+          <div className="text-sm text-body">{message}</div>
+          <div className="mt-4 flex justify-end gap-2">
+            <button type="button" autoFocus onClick={() => setOpen(false)} className={btn2}>
+              취소
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onConfirm();
+              }}
+              className={danger ? btnDanger : btnPrimary}
+            >
+              {confirmLabel}
+            </button>
+          </div>
+        </Modal>
+      )}
+    </>
   );
 }
 
