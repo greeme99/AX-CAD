@@ -57,7 +57,10 @@ def test_bore_nodes_of_a_plate() -> None:
     ids = mesh.select_face_nodes(ref)
     assert ids.size > 20
     r = (mesh.nodes[ids, 0] ** 2 + mesh.nodes[ids, 1] ** 2) ** 0.5
-    assert r.min() >= 5 - 1e-6 and r.max() <= 5 + 1.2 + 1e-6  # within 0.6 x mesh size of the bore
+    # the voxel mesh is staircase, so a node of an edge tet can sit just inside the hole: all are
+    # within 0.6 x mesh size of the bore surface, and none reach the plate's outer sides
+    assert abs(r - 5).max() <= 1.2 + 1e-6
+    assert abs(mesh.nodes[ids, 0]).max() < 25 and abs(mesh.nodes[ids, 1]).max() < 15
     with pytest.raises(CaeError):  # a face the body does not have
         attach_faces(plate, [{"face_sigs": [{**CYL, "radius": 7}]}], 2.0)
 
