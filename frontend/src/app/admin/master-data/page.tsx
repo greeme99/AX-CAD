@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import AppShell from "@/components/shell/AppShell";
-import { btn2, btnDanger, btnPrimary, Err, field, Field, fmt, Loading, StatusBadge, td, th } from "@/components/ui";
+import { btn2, btnDanger, btnPrimary, ConfirmButton, Err, field, Field, fmt, Loading, StatusBadge, td, th } from "@/components/ui";
 import { api, ApiError, can, download, errText, qs, type List, type User } from "@/lib/api";
 import { categories, filterCostbook, NO_FILTER, type CbFilter, type CbItem } from "@/lib/costbook";
 import { useApi } from "@/lib/useApi";
@@ -227,9 +227,14 @@ function Detail({ id, admin, onChanged, onDeleted }: { id: number; admin: boolea
         <StatusBadge status={b.status} />
         {admin && b.status === "DRAFT" && (
           <>
-            <button type="button" className={btnPrimary} onClick={() => void act(() => api(`/master-versions/${id}/activate`, { method: "POST" }))}>
-              활성화(확정)
-            </button>
+            <ConfirmButton
+              className={btnPrimary}
+              label="활성화(확정)"
+              title="기준정보 활성화"
+              message={<p>{b.version_code}을(를) 활성화하면 이후 새 견적이 이 버전으로 계산되고, 이 버전은 더 고칠 수 없습니다. 되돌리려면 복사해 새 버전을 만들어야 합니다.</p>}
+              confirmLabel="활성화"
+              onConfirm={() => void act(() => api(`/master-versions/${id}/activate`, { method: "POST" }))}
+            />
             <label className={`${btn2} cursor-pointer`}>
               G1 엑셀 가져오기
               <input
@@ -255,9 +260,15 @@ function Detail({ id, admin, onChanged, onDeleted }: { id: number; admin: boolea
             >
               기본 가공 규칙 넣기
             </button>
-            <button type="button" className={btnDanger} onClick={() => void act(() => api(`/master-versions/${id}`, { method: "DELETE" }), true)}>
-              초안 삭제
-            </button>
+            <ConfirmButton
+              className={btnDanger}
+              danger
+              label="초안 삭제"
+              title="기준정보 초안 삭제"
+              message={<p>{b.version_code} 초안과 그 안의 단가·규칙을 모두 지웁니다. 되돌릴 수 없습니다.</p>}
+              confirmLabel="삭제"
+              onConfirm={() => void act(() => api(`/master-versions/${id}`, { method: "DELETE" }), true)}
+            />
           </>
         )}
       </div>

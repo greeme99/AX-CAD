@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { use, useEffect, useState } from "react";
 import { BatchImport } from "@/components/cad/DwgTools";
 import AppShell, { useMe } from "@/components/shell/AppShell";
-import { btn2, btnPrimary, card, Err, field, Field, fmt, link, Loading, Modal, StatusBadge, td, th } from "@/components/ui";
+import { btn2, btnPrimary, card, ConfirmButton, Err, field, Field, fmt, link, Loading, Modal, StatusBadge, td, th } from "@/components/ui";
 import { api, can, CODE_HINT, CODE_PATTERN, errText, qs, type Doc, type List, type Project, type User } from "@/lib/api";
 import { SHEETS, startBlank, TEMPLATE_LABELS, TEMPLATES, type Sheet, type TemplateCode } from "@/lib/blank";
 import { useApi } from "@/lib/useApi";
@@ -164,9 +164,15 @@ function Members({ projectId }: { projectId: string }) {
                 {m.user_name} <span className="text-muted-foreground">({m.login_id} · {m.roles.join(", ")})</span>
               </span>
               {admin && (
-                <button type="button" onClick={() => void act(`/projects/${projectId}/members/${m.user_id}`, { method: "DELETE" })} className={btn2}>
-                  제거
-                </button>
+                <ConfirmButton
+                  className={btn2}
+                  danger
+                  label="제거"
+                  title="구성원 제거"
+                  message={<p>{m.user_name}({m.login_id})을(를) 이 프로젝트에서 빼면 이 프로젝트의 도면·견적을 더 볼 수 없습니다. 다시 넣으려면 구성원 추가를 해야 합니다.</p>}
+                  confirmLabel="제거"
+                  onConfirm={() => void act(`/projects/${projectId}/members/${m.user_id}`, { method: "DELETE" })}
+                />
               )}
             </li>
           ))}

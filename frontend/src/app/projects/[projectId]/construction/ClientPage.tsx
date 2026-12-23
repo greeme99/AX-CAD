@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { use, useEffect, useState } from "react";
 import AppShell, { useMe } from "@/components/shell/AppShell";
-import { btn2, btnDanger, btnPrimary, card, Err, field, Field, link, Loading, td, th } from "@/components/ui";
+import { btn2, btnDanger, btnPrimary, card, ConfirmButton, Err, field, Field, link, Loading, td, th } from "@/components/ui";
 import { can, download, errText } from "@/lib/api";
 import { buildScurvePolyline, formatKrw, ganttBarRect } from "@/lib/cad/constructionSim";
 import {
@@ -248,9 +248,15 @@ function Studio({ projectId }: { projectId: string }) {
                     </p>
                   </button>
                   {canEdit && (
-                    <button type="button" onClick={() => void onDelete(p.plan_id)} className={`${btnDanger} px-1.5 py-0.5 text-[11px]`}>
-                      삭제
-                    </button>
+                    <ConfirmButton
+                      className={`${btnDanger} px-1.5 py-0.5 text-[11px]`}
+                      danger
+                      label="삭제"
+                      title="공사 계획 삭제"
+                      message={<p>{p.name} 계획과 그 공정·시뮬레이션 결과를 지웁니다. 되돌릴 수 없습니다.</p>}
+                      confirmLabel="삭제"
+                      onConfirm={() => void onDelete(p.plan_id)}
+                    />
                   )}
                 </li>
               ))}

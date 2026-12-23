@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import AppShell from "@/components/shell/AppShell";
-import { btnPrimary, Err, field, Loading } from "@/components/ui";
+import { btnPrimary, ConfirmButton, Err, field, Loading } from "@/components/ui";
 import { api, errText } from "@/lib/api";
 import { useApi } from "@/lib/useApi";
 import { GRADE, outcome, type Release } from "@/lib/release";
@@ -32,8 +32,7 @@ export default function UpdatesPage() {
     return () => clearInterval(t);
   }, [waiting, reload]);
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
+  async function apply() {
     if (!file) return;
     setBusy(true);
     setErr(null);
@@ -76,14 +75,20 @@ export default function UpdatesPage() {
               {waiting.label}({waiting.grade ? GRADE[waiting.grade] : ""}) 적용 중입니다. 백업 → 교체 → DB 갱신 → 재시작 순서로 진행되며 몇 분 걸릴 수 있습니다. 이 창을 닫지 마세요.
             </p>
           ) : data.can_update ? (
-            <form onSubmit={submit} aria-label="패치 적용" className="space-y-2">
+            <form onSubmit={(e) => e.preventDefault()} aria-label="패치 적용" className="space-y-2">
               <p className="text-muted-foreground">
                 받은 서명 패치 파일(AX-CAD-버전-patch.zip)을 고르세요. 서명·버전 순서·등급 규칙을 먼저 확인하고, 적용 전에 데이터를 자동 백업합니다. 실패하면 이전 버전으로 되돌립니다.
               </p>
               <input type="file" accept=".zip" aria-label="패치 파일" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className={field} />
-              <button type="submit" disabled={!file || busy} className={btnPrimary}>
-                {busy ? "확인 중..." : "패치 적용"}
-              </button>
+              <ConfirmButton
+                className={btnPrimary}
+                disabled={!file || busy}
+                label={busy ? "확인 중..." : "패치 적용"}
+                title="패치 적용"
+                message={<p>{file?.name}을(를) 적용합니다. 적용하는 동안 앱이 재시작되어 사용 중인 사람의 작업이 끊깁니다. 데이터는 먼저 자동 백업되고, 실패하면 이전 버전으로 되돌립니다.</p>}
+                confirmLabel="적용"
+                onConfirm={() => void apply()}
+              />
               <Err text={err} />
             </form>
           ) : null}

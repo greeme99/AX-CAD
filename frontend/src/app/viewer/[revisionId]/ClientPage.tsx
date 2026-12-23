@@ -47,6 +47,7 @@ import { buildSendTo3dModelUrl, PROFILE_GEOM_TYPES } from "@/lib/cad/modelFlow";
 import type { SnapKind } from "@/lib/cad/snap";
 import { effectiveGridStep } from "@/lib/cad/snap";
 import type { Extents, Pt } from "@/lib/cad/view";
+import { shortcutsBlocked } from "@/lib/shortcuts";
 
 type Layer = { name: string; color: string | null; visible: boolean; locked: boolean; aci?: number; linetype?: string; lwt?: number; plot?: boolean; off?: boolean; frozen?: boolean; description?: string };
 type RenderData = {
@@ -1092,6 +1093,7 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
       }
       const t = e.target;
       if (t instanceof HTMLElement && /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName)) return;
+      if (shortcutsBlocked(t)) return; // S9: a dialog or panel has the keys
       if (mod) {
         if (k === "3" && canEdit && !sheet) {
           e.preventDefault();
