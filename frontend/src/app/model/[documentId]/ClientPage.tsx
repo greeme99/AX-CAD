@@ -44,8 +44,10 @@ import {
   pitches,
   PRIM_DEFAULT,
   PRIM_DIMS,
+  PRIM_COUNT_DIMS,
   PRIM_LABEL,
   primDraftOf,
+  gearDims,
   primitiveParams,
   revolveParams,
   rollbackBar,
@@ -198,9 +200,9 @@ function failText(e: unknown, features: Feature[]) {
 // FreeCAD Pad / Pocket length options; up-to-face only where a face can be picked, through-all for pockets
 function PadFields({ v, onChange, pocket, onPickFace }: { v: PadDraft; onChange: (v: PadDraft) => void; pocket?: boolean; onPickFace?: (pick: (u: UpTo) => void) => void }) {
   const modes = (Object.keys(PAD_MODE_LABEL) as PadMode[]).filter((m) => (m !== "THROUGH_ALL" || pocket) && (m !== "UP_TO_FACE" || onPickFace));
-  const num = (k: "distance" | "distance2" | "taper", label: string) => (
+  const num = (k: "distance" | "distance2" | "taper" | "offset", label: string) => (
     <Field label={label}>
-      <input type="number" step="any" value={v[k]} onChange={(e) => onChange({ ...v, [k]: e.target.value })} className={`${field} font-mono`} />
+      <input type="number" step="any" value={v[k] ?? ""} onChange={(e) => onChange({ ...v, [k]: e.target.value })} className={`${field} font-mono`} />
     </Field>
   );
   return (
@@ -236,7 +238,10 @@ function PadFields({ v, onChange, pocket, onPickFace }: { v: PadDraft; onChange:
           <span className="font-mono text-xs text-muted-foreground">{v.upTo ? `점 ${v.upTo.origin.map(num1).join(", ")}` : "면이 선택되지 않았습니다"}</span>
         </div>
       )}
-      {num("taper", "테이퍼 각도 (°, + 는 좁아짐)")}
+      <div className="flex gap-3">
+        {num("taper", "테이퍼 각도 (°, + 는 좁아짐)")}
+        {!pocket && num("offset", "시작 높이 (mm, 평면에서 띄움)")}
+      </div>
     </div>
   );
 }
@@ -255,7 +260,7 @@ function PrimFields({ v, onChange, kindFixed }: { v: PrimDraft; onChange: (v: Pr
             ))}
           </select>
         </Field>
-        {v.kind !== "BOX" && (
+        {v.kind !== "BOX" && v.kind !== "SPUR_GEAR" && (
           <Field label="축">
             <select value={v.axis} onChange={(e) => onChange({ ...v, axis: e.target.value as PrimDraft["axis"] })} className={field}>
               <option value="X">X</option>
@@ -267,7 +272,7 @@ function PrimFields({ v, onChange, kindFixed }: { v: PrimDraft; onChange: (v: Pr
       </div>
       <div className="grid grid-cols-2 gap-3">
         {PRIM_DIMS[v.kind].map(([k, label]) => (
-          <Field key={k} label={`${label} (mm)`}>
+          <Field key={k} label={PRIM_COUNT_DIMS.has(k) ? label : `${label} (mm)`}>
             <input type="number" min="0" step="any" value={v.dims[k] ?? ""} onChange={(e) => onChange({ ...v, dims: { ...v.dims, [k]: e.target.value } })} className={`${field} font-mono`} />
           </Field>
         ))}
@@ -275,7 +280,20 @@ function PrimFields({ v, onChange, kindFixed }: { v: PrimDraft; onChange: (v: Pr
       <Field label={v.kind === "BOX" ? "기준 모서리 x,y,z" : v.kind === "SPHERE" || v.kind === "TORUS" ? "중심 x,y,z" : "밑면 중심 x,y,z"}>
         <input value={v.origin} onChange={(e) => onChange({ ...v, origin: e.target.value })} className={`${field} font-mono`} />
       </Field>
+      {v.kind === "SPUR_GEAR" && <GearNote m={Number(v.dims.module)} z={Number(v.dims.teeth)} />}
     </div>
+  );
+}
+
+// 12/23 Playbook-03: the gear's key diameters, so the user can check them before building
+function GearNote({ m, z }: { m: number; z: number }) {
+  if (!(m > 0) || !Number.isInteger(z) || z < 8) return null;
+  const g = gearDims(m, z);
+  const r = (n: number) => Math.round(n * 100) / 100;
+  return (
+    <p className="text-xs text-muted-foreground">
+      인벌류트 평기어, 압력각 20°, Z축 방향 · 피치원 Ø{r(g.pitch)} · 이끝원 Ø{r(g.tip)} · 이뿌리원 Ø{r(g.root)} mm
+    </p>
   );
 }
 
@@ -782,7 +800,9 @@ function SketchDialog({
   const [markers, setMarkers] = useState<Pt[]>([]);
   const [busy, setBusy] = useState(false);
   const d = render.data;
-  const hidden = useMemo(() => new Set(d?.layers.filter((l) => !l.visible).map((l) => l.name)), [d]);
+  // 12/23 Playbook-03: one layer at a time (1F walls, the 2F slab, a gear outline and its bore)
+  const [layer, setLayer] = useState("");
+  const hidden = useMemo(() => new Set(d?.layers.filter((l) => !l.visible || (layer !== "" && l.name !== layer)).map((l) => l.name)), [d, layer]);
   const preview = useMemo(() => (kind === "REVOLVE" && d ? [axisLine(axis, d.extents)] : []), [kind, axis, d]);
   const pickable = (e: RenderEntity) => !!e.geom && PROFILE_TYPES.includes(e.geom.type) && !hidden.has(e.layer);
 
@@ -847,10 +867,29 @@ function SketchDialog({
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
           <p className="text-muted-foreground">
-            폐곡선을 이루는 엔티티를 클릭해 선택하세요. 선택됨: <strong>{picked.size}개</strong>
+            폐곡선을 이루는 엔티티를 클릭해 선택하세요. 바깥 윤곽 안의 닫힌 윤곽은 구멍이 됩니다. 선택됨: <strong>{picked.size}개</strong>
             {kind === "REVOLVE" && " · 회전축은 파란 선으로 표시됩니다."}
           </p>
-          <div className="flex gap-1.5">
+          <div className="flex items-center gap-1.5">
+            <select
+              aria-label="레이어"
+              value={layer}
+              disabled={!d}
+              onChange={(e) => {
+                setLayer(e.target.value);
+                setPicked(new Set());
+              }}
+              className={field}
+            >
+              <option value="">모든 레이어</option>
+              {d?.layers
+                .filter((l) => l.visible)
+                .map((l) => (
+                  <option key={l.name} value={l.name}>
+                    {l.name}
+                  </option>
+                ))}
+            </select>
             <button
               type="button"
               disabled={!d}
@@ -1667,7 +1706,7 @@ function Workbench({
                   <button type="button" disabled={!!session} title="평면이나 부품 면에 구속 스케치를 그립니다" onClick={() => setDialog("PLANE")} className={btn2}>
                     Sketch
                   </button>
-                  <button type="button" title="상자·원통·원뿔·구·토러스" onClick={() => setDialog("PRIMITIVE")} className={btn2}>
+                  <button type="button" title="상자·원통·원뿔·구·토러스·평기어(인벌류트)" onClick={() => setDialog("PRIMITIVE")} className={btn2}>
                     원시 형상
                   </button>
                   <button type="button" title="스케치 외곽으로 판을 만들고 모서리를 절곡합니다 (전개도·절곡 견적)" onClick={() => setDialog("SHEET")} className={btn2}>
@@ -1715,7 +1754,7 @@ function Workbench({
                   <button
                     type="button"
                     disabled={!canEdit || !sel || !drawn(sel) || !meshes[key(sel)]}
-                    title={sel && drawn(sel) ? "선택한 형상의 한 면을 고정하고 다른 면에 힘을 줘 변위·응력·안전율을 봅니다" : "화면에 보이는 형상을 먼저 선택하세요"}
+                    title={sel && drawn(sel) ? "선택한 형상의 한 면을 고정하고 다른 면에 힘을 줘 변위·응력·안전율을, 또는 고유진동수를 봅니다" : "화면에 보이는 형상을 먼저 선택하세요"}
                     onClick={() => setCae(true)}
                     className={btn2}
                   >

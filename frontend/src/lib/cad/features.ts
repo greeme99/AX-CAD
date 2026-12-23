@@ -11,11 +11,11 @@ type Sketch = { source_revision_id?: string | null; handles?: string[] | null; s
 // Track 8 P2-2 Pad / Pocket lengths (FreeCAD PartDesign); up_to is a planar face picked in 3D
 export type PadMode = "LENGTH" | "SYMMETRIC" | "TWO_SIDED" | "UP_TO_FACE" | "THROUGH_ALL";
 export type UpTo = { origin: [number, number, number]; normal: [number, number, number] };
-type PadOpts = { mode?: PadMode; distance?: number | null; distance2?: number | null; direction: Direction; taper_deg?: number; up_to?: UpTo | null };
+type PadOpts = { mode?: PadMode; distance?: number | null; distance2?: number | null; direction: Direction; taper_deg?: number; up_to?: UpTo | null; offset?: number };
 export type ExtrudeParams = Sketch & PadOpts;
 export type PocketParams = ExtrudeParams & { target_feature_id: number };
-export type PrimKind = "BOX" | "CYLINDER" | "CONE" | "SPHERE" | "TORUS";
-export type PrimitiveParams = { kind: PrimKind; length?: number | null; width?: number | null; height?: number | null; radius?: number | null; radius2?: number | null; origin: [number, number, number]; axis: "X" | "Y" | "Z" };
+export type PrimKind = "BOX" | "CYLINDER" | "CONE" | "SPHERE" | "TORUS" | "SPUR_GEAR";
+export type PrimitiveParams = { kind: PrimKind; length?: number | null; width?: number | null; height?: number | null; radius?: number | null; radius2?: number | null; module?: number | null; teeth?: number | null; bore?: number | null; origin: [number, number, number]; axis: "X" | "Y" | "Z" };
 export type RevolveParams = Sketch & { axis_point: [number, number]; axis_dir: [number, number]; angle_deg: number };
 export type BooleanParams = { op: BooleanOp; target_feature_id: number; tool_feature_id: number };
 export type ImportParams = { file_key: string; format: "STEP" | "IGES"; filename: string };
@@ -93,7 +93,7 @@ export const OP_SYMBOL: Record<BooleanOp, string> = { FUSE: "+", CUT: "−", COM
 const cap = (s: string) => s[0] + s.slice(1).toLowerCase();
 const NAME: Partial<Record<Feature["feature_type"], string>> = { SHEET_BASE: "Sheet", SHEET_FLANGE: "Flange", SHEET_CUT: "SheetCut", SHEET_CONVERT: "SheetConvert", SHEET_UNFOLD: "Unfold", SHEET_REFOLD: "Refold", SHEET_CONVERT_SHARP: "SheetConvertSharp", SHEET_FORM: "Form" };
 export const featureName = (f: Feature) =>
-  `${NAME[f.feature_type] ?? cap(f.feature_type === "BOOLEAN" ? (f.params as BooleanParams).op : f.feature_type === "PRIMITIVE" ? (f.params as PrimitiveParams).kind : f.feature_type)}${String(f.seq).padStart(3, "0")}`;
+  `${NAME[f.feature_type] ?? cap(f.feature_type === "BOOLEAN" ? (f.params as BooleanParams).op : f.feature_type === "PRIMITIVE" ? ((f.params as PrimitiveParams).kind === "SPUR_GEAR" ? "GEAR" : (f.params as PrimitiveParams).kind) : f.feature_type)}${String(f.seq).padStart(3, "0")}`;
 
 export type AxisDraft = { px: string; py: string; dx: string; dy: string; angle: string };
 
@@ -129,8 +129,8 @@ export function booleanCandidates(features: Feature[], own?: Feature): Feature[]
 
 export const PAD_MODE_LABEL: Record<PadMode, string> = { LENGTH: "길이", SYMMETRIC: "대칭(평면 양쪽)", TWO_SIDED: "양방향 두 길이", UP_TO_FACE: "면까지", THROUGH_ALL: "관통" };
 /** Form strings of the Pad / Pocket fields. */
-export type PadDraft = { mode: PadMode; distance: string; distance2: string; direction: Direction; taper: string; upTo: UpTo | null };
-export const PAD_DEFAULT: PadDraft = { mode: "LENGTH", distance: "10", distance2: "5", direction: "+Z", taper: "0", upTo: null };
+export type PadDraft = { mode: PadMode; distance: string; distance2: string; direction: Direction; taper: string; upTo: UpTo | null; offset?: string };
+export const PAD_DEFAULT: PadDraft = { mode: "LENGTH", distance: "10", distance2: "5", direction: "+Z", taper: "0", upTo: null, offset: "0" };
 
 export const padDraftOf = (p: PadOpts): PadDraft => ({
   mode: p.mode ?? "LENGTH",
@@ -139,6 +139,7 @@ export const padDraftOf = (p: PadOpts): PadDraft => ({
   direction: p.direction,
   taper: String(p.taper_deg ?? 0),
   upTo: p.up_to ?? null,
+  offset: String(p.offset ?? 0),
 });
 
 /** API length options for the draft, or a Korean error message. */
@@ -149,7 +150,11 @@ export function padParams(d: PadDraft): PadOpts | string {
   if (d.mode === "TWO_SIDED" && !ok(distance2)) return "두 번째 거리는 0보다 커야 합니다.";
   if (d.mode === "UP_TO_FACE" && !d.upTo) return "도달할 면을 3D 화면에서 고르세요.";
   if (!(Math.abs(taper) < 60)) return "테이퍼 각도는 -60° 초과 60° 미만이어야 합니다.";
+  // 12/23 Playbook-03: start height along the sketch normal (blank = 0); sent only when used
+  const offset = (d.offset ?? "").trim() === "" ? 0 : fin(d.offset ?? "");
+  if (!(Math.abs(offset) <= 1e6)) return "시작 높이는 -1,000,000~1,000,000 mm입니다.";
   return {
+    ...(offset ? { offset } : {}),
     mode: d.mode,
     direction: d.direction,
     taper_deg: taper,
@@ -159,7 +164,7 @@ export function padParams(d: PadDraft): PadOpts | string {
   };
 }
 
-export const PRIM_LABEL: Record<PrimKind, string> = { BOX: "상자", CYLINDER: "원통", CONE: "원뿔", SPHERE: "구", TORUS: "토러스" };
+export const PRIM_LABEL: Record<PrimKind, string> = { BOX: "상자", CYLINDER: "원통", CONE: "원뿔", SPHERE: "구", TORUS: "토러스", SPUR_GEAR: "평기어 (인벌류트)" };
 // the dimensions each primitive asks for, in form order (FreeCAD Part primitives)
 export const PRIM_DIMS: Record<PrimKind, [keyof PrimitiveParams, string][]> = {
   BOX: [["length", "가로 X"], ["width", "세로 Y"], ["height", "높이 Z"]],
@@ -167,9 +172,19 @@ export const PRIM_DIMS: Record<PrimKind, [keyof PrimitiveParams, string][]> = {
   CONE: [["radius", "아래 반지름"], ["radius2", "위 반지름 (0 = 뾰족)"], ["height", "높이"]],
   SPHERE: [["radius", "반지름"]],
   TORUS: [["radius", "링 반지름"], ["radius2", "관 반지름"]],
+  // 12/23 Playbook-03: module m (mm), teeth z (count), face width, bore radius (0 = none)
+  SPUR_GEAR: [["module", "모듈 m"], ["teeth", "잇수 z (개)"], ["height", "이폭"], ["bore", "축 구멍 반지름 (0 = 없음)"]],
 };
+/** Fields that are counts, not lengths (no "mm" in their label). */
+export const PRIM_COUNT_DIMS = new Set<string>(["teeth"]);
+// KS B ISO 53 basic rack, 20° pressure angle: the same rules as core/geometry/gear.py
+export const GEAR_LIMITS = { module: [0.3, 50], teeth: [8, 200] } as const;
+export function gearDims(m: number, z: number) {
+  const d = m * z;
+  return { pitch: d, base: d * Math.cos((20 * Math.PI) / 180), tip: d + 2 * m, root: d - 2.5 * m };
+}
 export type PrimDraft = { kind: PrimKind; dims: Record<string, string>; origin: string; axis: "X" | "Y" | "Z" };
-export const PRIM_DEFAULT: PrimDraft = { kind: "BOX", dims: { length: "40", width: "30", height: "10", radius: "10", radius2: "5" }, origin: "0,0,0", axis: "Z" };
+export const PRIM_DEFAULT: PrimDraft = { kind: "BOX", dims: { length: "40", width: "30", height: "10", radius: "10", radius2: "5", module: "2", teeth: "20", bore: "5" }, origin: "0,0,0", axis: "Z" };
 export const primDraftOf = (p: PrimitiveParams): PrimDraft => ({
   kind: p.kind,
   dims: Object.fromEntries(Object.entries(PRIM_DEFAULT.dims).map(([k, v]) => [k, p[k as keyof PrimitiveParams] == null ? v : String(p[k as keyof PrimitiveParams])])),
@@ -184,12 +199,20 @@ export function primitiveParams(d: PrimDraft): PrimitiveParams | string {
   const out: PrimitiveParams = { kind: d.kind, origin: origin as [number, number, number], axis: d.axis };
   for (const [k, label] of PRIM_DIMS[d.kind]) {
     const v = fin(d.dims[k] ?? "");
-    const zeroOk = k === "radius2" && d.kind === "CONE";
+    const zeroOk = (k === "radius2" && d.kind === "CONE") || k === "bore";
     if (!(zeroOk ? v >= 0 : v > 0) || v > 1e6) return `${label}은(는) ${zeroOk ? "0 이상" : "0보다 커야"} 합니다.`;
     (out as Record<string, unknown>)[k] = v;
   }
   if (d.kind === "CONE" && out.radius === out.radius2) return "원뿔의 두 반지름은 달라야 합니다 (같으면 원통).";
   if (d.kind === "TORUS" && !(out.radius2! < out.radius!)) return "관 반지름은 링 반지름보다 작아야 합니다.";
+  if (d.kind === "SPUR_GEAR") {
+    const [m, z] = [out.module!, out.teeth!];
+    if (m < GEAR_LIMITS.module[0] || m > GEAR_LIMITS.module[1]) return `모듈은 ${GEAR_LIMITS.module[0]}~${GEAR_LIMITS.module[1]} mm입니다.`;
+    if (!Number.isInteger(z) || z < GEAR_LIMITS.teeth[0] || z > GEAR_LIMITS.teeth[1]) return `잇수는 ${GEAR_LIMITS.teeth[0]}~${GEAR_LIMITS.teeth[1]}개의 정수입니다.`;
+    const limit = gearDims(m, z).root / 2 - m;
+    if (out.bore! > 0 && out.bore! >= limit) return `축 구멍 반지름은 ${Math.round(limit * 1000) / 1000} mm보다 작아야 합니다 (이뿌리 아래 1 모듈을 남김).`;
+    out.axis = "Z";
+  }
   return out;
 }
 

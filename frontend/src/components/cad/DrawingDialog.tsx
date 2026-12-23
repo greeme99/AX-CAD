@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { btn2, btnPrimary, Err, field, Field, Modal } from "@/components/ui";
-import { api, errText, type List } from "@/lib/api";
+import { api, ApiError, errText, type List } from "@/lib/api";
 import { DRAWING_DRAFT, drawingRequest, MAX_EXTRA, PAPERS, ROUGHNESS, TOLERANCE, VIEWS, type Detail, type DrawingDraft, type Section } from "@/lib/cad/drawing";
 import { useApi } from "@/lib/useApi";
 
@@ -14,16 +14,19 @@ export default function DrawingDialog({ docId, onDone, onClose }: { docId: strin
   const [d, setD] = useState(DRAWING_DRAFT);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [drafted, setDrafted] = useState<Record<string, unknown> | null>(null); // 12/23: the request a hand-drafted plan refused
   const materials = useApi<List<Material>>("/materials").data?.items ?? [];
   const set = (p: Partial<DrawingDraft>) => setD((v) => ({ ...v, ...p }));
 
   async function post(json: Record<string, unknown>) {
     setBusy(true);
     setError(null);
+    setDrafted(null);
     try {
       onDone((await api<{ revision_id: string }>(`/documents/${encodeURIComponent(docId)}/drawing`, { method: "POST", json })).revision_id);
     } catch (e) {
-      setError(errText(e));
+      if (e instanceof ApiError && e.code === "DRAWING_NOT_GENERATED" && !json.new_sheet) setDrafted(json);
+      else setError(errText(e));
       setBusy(false);
     }
   }
@@ -159,6 +162,14 @@ export default function DrawingDialog({ docId, onDone, onClose }: { docId: strin
         </label>
         <p className="text-xs text-muted-foreground">새 리비전(DXF)으로 저장됩니다. 다시 생성하면 생성된 레이어(AXGEN_*)만 다시 그리고 직접 그린 객체는 남깁니다.</p>
         <Err text={error} />
+        {drafted && (
+          <div role="alert" className="space-y-2 rounded-md border border-line p-3 text-[var(--color-warning-text)]">
+            <p>이 도면의 최신 리비전은 직접 그린 도면입니다(예: 3D로 돌출한 평면도). 그 도면은 이전 리비전으로 그대로 두고, 3D에서 만든 도면을 다음 리비전으로 저장할 수 있습니다.</p>
+            <button type="button" disabled={busy} onClick={() => void post({ ...drafted, new_sheet: true })} className={btnPrimary}>
+              다음 리비전으로 도면 만들기
+            </button>
+          </div>
+        )}
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className={btn2}>
             취소

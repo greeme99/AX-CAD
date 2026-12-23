@@ -156,13 +156,26 @@ def _annotate(
     return callouts
 
 
-def _notes(msp: Any, cfg: dict[str, Any], scale: float) -> None:
-    """General notes at the top left of the sheet (KS B ISO 2768-1 tolerance, default roughness)."""
+def gear_note(g: dict[str, Any]) -> str:
+    """12/23 Playbook-03: the data a gear drawing carries (KS B 0002 요목표), in one line."""
+    return (
+        f"기어 요목: 평기어, 기준 래크 KS B ISO 53 (압력각 20°), 모듈 {g['module']:g}, "
+        f"잇수 {g['teeth']}, 피치원 지름 Ø{g['pitch_diameter_mm']:g}, "
+        f"이끝원 지름 Ø{g['tip_diameter_mm']:g}, 이뿌리원 지름 Ø{g['root_diameter_mm']:g}"
+    )
+
+
+def _notes(
+    msp: Any, cfg: dict[str, Any], scale: float, gears: list[dict[str, Any]] | None = None
+) -> None:
+    """General notes at the top left of the sheet (KS B ISO 2768-1 tolerance, default roughness,
+    the data of each gear drawn)."""
     lines = []
     if cfg.get("tolerance"):
         lines.append(f"일반 공차: KS B ISO 2768-{cfg['tolerance']} ({TOLERANCE[cfg['tolerance']]})")
     if cfg.get("roughness"):
         lines.append(f"지시 없는 면의 표면 거칠기: Ra {cfg['roughness']:g}")
+    lines += [gear_note(g) for g in (gears or [])[:MAX_GEAR_NOTES]]
     if not lines:
         return
     _, ph = sheet_size(cfg)
@@ -177,6 +190,7 @@ def _notes(msp: Any, cfg: dict[str, Any], scale: float) -> None:
     )
 
 
+MAX_GEAR_NOTES = 4
 GAP_MM = 20.0  # paper mm between views
 
 
@@ -378,6 +392,7 @@ def drawing_dxf(
     cfg: dict[str, Any],
     current: bytes | None,
     holes: list[dict[str, Any]] | None = None,
+    gears: list[dict[str, Any]] | None = None,
 ) -> bytes:
     """A new drawing, or the current one with its generated layers redrawn (user entities kept)."""
     if current is None:
@@ -452,7 +467,7 @@ def drawing_dxf(
     callouts = (
         _annotate(msp, views, offsets, scale, holes or []) if cfg.get("dimensions", True) else {}
     )
-    _notes(msp, cfg, scale)
+    _notes(msp, cfg, scale, gears)
     pw, ph = sheet_size(cfg)
     lay = msp.dxf_layout.dxf
     lay.limmin, lay.limmax = (0, 0), (pw / scale, ph / scale)
@@ -472,6 +487,8 @@ def drawing_job(
     cfg: dict[str, Any],
     current: bytes | None,
     holes: list[dict[str, Any]] | None = None,
+    gears: list[dict[str, Any]] | None = None,
 ) -> bytes:
     """Worker entry point: project the bodies and write (or redraw) the drawing."""
-    return drawing_dxf(views_job(breps, cfg["views"], cfg.get("sections")), cfg, current, holes)
+    views = views_job(breps, cfg["views"], cfg.get("sections"))
+    return drawing_dxf(views, cfg, current, holes, gears)

@@ -22,7 +22,7 @@ from sqlalchemy import func, select, update
 from backend.api.auth import CurrentUser, Db, get_document, need
 from backend.api.common import ApiError, body, pick
 from backend.db.models import Document, Feature, Material, Revision, SheetBend, User
-from core.geometry import holes_std, sheetmetal, solver
+from core.geometry import gear, holes_std, sheetmetal, solver
 from core.geometry.dressup import MAX_COPIES, MAX_DRAFT_DEG, MAX_HOLES, dressup_job
 from core.geometry.errors import GeomError
 from core.geometry.exchange import check_file, export_job, import_job
@@ -105,6 +105,10 @@ class ExtrudeParams(_Sketch):
     direction: Literal["+Z", "-Z"]
     taper_deg: Annotated[float, Field(allow_inf_nan=False, gt=-MAX_TAPER_DEG, lt=MAX_TAPER_DEG)] = 0
     up_to: UpTo | None = None
+    # 12/23 Playbook-03: start this far along the sketch normal (stack a 2nd floor at 3000 mm)
+    offset: Annotated[
+        float, Field(allow_inf_nan=False, ge=-MAX_DISTANCE_MM, le=MAX_DISTANCE_MM)
+    ] = 0
 
     @model_validator(mode="after")
     def _lengths(self) -> "ExtrudeParams":
@@ -442,7 +446,7 @@ class StandardParams(_Strict):
 class PrimitiveParams(_Strict):
     """FreeCAD Part primitives (Track 8 P2-2): a box from its corner, round solids on an axis."""
 
-    kind: Literal["BOX", "CYLINDER", "CONE", "SPHERE", "TORUS"]
+    kind: Literal["BOX", "CYLINDER", "CONE", "SPHERE", "TORUS", "SPUR_GEAR"]
     length: Size | None = None
     width: Size | None = None
     height: Size | None = None
@@ -450,9 +454,25 @@ class PrimitiveParams(_Strict):
     radius2: Radius0 | None = None  # cone top radius (0 = pointed) / torus tube radius
     origin: Vec3 = [0, 0, 0]
     axis: Literal["X", "Y", "Z"] = "Z"
+    # 12/23 Playbook-03: SPUR_GEAR (involute, 20°): module, teeth, face width = height, bore radius
+    module: (
+        Annotated[float, Field(allow_inf_nan=False, ge=gear.MIN_MODULE, le=gear.MAX_MODULE)] | None
+    ) = None
+    teeth: Annotated[int, Field(ge=gear.MIN_TEETH, le=gear.MAX_TEETH)] | None = None
+    bore: Radius0 | None = None
 
     @model_validator(mode="after")
     def _dims(self) -> "PrimitiveParams":
+        if self.kind == "SPUR_GEAR":
+            if self.module is None or self.teeth is None or self.height is None:
+                raise ValueError("SPUR_GEAR needs module, teeth, height")
+            if self.axis != "Z":
+                raise ValueError("a gear stands along Z")
+            try:
+                gear.check_bore(self.module, self.teeth, self.bore or 0.0)
+            except gear.GearError as e:
+                raise ValueError(str(e)) from None
+            return self
         need = {
             "BOX": ("length", "width", "height"),
             "CYLINDER": ("radius", "height"),
@@ -2005,6 +2025,10 @@ class DrawingRequest(_Strict):
     material: (
         Annotated[str, Field(min_length=1, max_length=40, pattern=r"^[^\x00-\x1f\x7f]+$")] | None
     ) = None
+    # 12/23 Playbook-03: the latest revision is a drawing drafted by hand (the plan a 3D model was
+    # extruded from): start a fresh sheet as a new revision; the hand drawing stays in the history.
+    # Not stored with the settings.
+    new_sheet: bool = False
 
     @model_validator(mode="after")
     def _unique(self) -> "DrawingRequest":
@@ -2049,9 +2073,27 @@ def _holes_of(db: Db, bodies: list[Feature]) -> list[dict[str, Any]]:
     return out
 
 
+def _gears_of(db: Db, bodies: list[Feature]) -> list[dict[str, Any]]:
+    """12/23 Playbook-03: the gear data (module, teeth, diameters) of the SPUR_GEAR primitives in
+    the history of the drawn bodies, for the drawing's notes."""
+    out: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    stack = [f.feature_id for f in bodies]
+    while stack:
+        f = db.get(Feature, stack.pop())
+        if f is None or f.feature_id in seen:
+            continue
+        seen.add(f.feature_id)
+        gear_data = (f.metrics or {}).get("gear")
+        if f.feature_type == "PRIMITIVE" and not f.suppressed and isinstance(gear_data, dict):
+            out.append(gear_data)
+        stack += _inputs(_params(f.feature_type, f.params))
+    return out
+
+
 def _given(req: DrawingRequest) -> dict[str, Any]:
     """The fields set in a request as plain values; a null one is back to its default."""
-    out = req.model_dump(include=req.model_fields_set)
+    out = req.model_dump(include=req.model_fields_set & DRAWING_DEFAULT.keys())
     return {k: DRAWING_DEFAULT[k] if v is None else v for k, v in out.items()}
 
 
@@ -2059,7 +2101,8 @@ def _given(req: DrawingRequest) -> dict[str, Any]:
 def make_drawing(document_id: int, req: DrawingRequest, user: CurrentUser, db: Db) -> Any:
     """3D -> 2D: the visible bodies projected into a new DXF revision of the same document.
     A drawing made from 3D is regenerated in place: its AXGEN_* layers are redrawn, what the
-    user added stays. A document whose drawing was drafted by hand is refused; a starting sheet
+    user added stays. A document whose drawing was drafted by hand is refused, unless new_sheet
+    asks for a fresh sheet as the next revision (the hand drawing stays in the history); a starting sheet
     nobody drafted on is replaced (it stays in the history as revision A). A field sent
     (null = back to the default) replaces the stored setting; one left out keeps it."""
     from backend.api import main
@@ -2083,10 +2126,11 @@ def make_drawing(document_id: int, req: DrawingRequest, user: CurrentUser, db: D
         found = payload.get("drawing")
         drafted = not isinstance(found, dict) and bool(payload.get("entities"))
         fresh = drafted and main.untouched_sheet(db, doc.current_revision_id)
-        if drafted and not fresh:
+        if drafted and not fresh and not req.new_sheet:
             raise ApiError(
                 409, "DRAWING_NOT_GENERATED", "This drawing was not made from the 3D model"
             )
+        fresh = fresh or drafted  # new_sheet: a blank sheet, the hand drawing kept as a revision
         if not isinstance(found, dict):
             found = None
         else:
@@ -2107,7 +2151,8 @@ def make_drawing(document_id: int, req: DrawingRequest, user: CurrentUser, db: D
         raise GeomError("GEOM_INVALID_PARAM", "A detail must enlarge a view that is on the drawing")
     breps = [_feature_brep(db, f, {}) for f in shown]
     holes = _holes_of(db, shown) if cfg["dimensions"] else []
-    data = run_kernel(drawing_job, breps, cfg, current, holes, timeout_s=DRAWING_TIMEOUT_S)
+    gears = _gears_of(db, shown)
+    data = run_kernel(drawing_job, breps, cfg, current, holes, gears, timeout_s=DRAWING_TIMEOUT_S)
     note = "3D에서 도면 다시 생성" if found is not None else "3D에서 도면 생성"
     return main._save_dxf(db, user, doc, data, note, [])
 

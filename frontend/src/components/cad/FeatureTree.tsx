@@ -16,7 +16,7 @@ function padText(p: ExtrudeParams) {
 }
 
 const primText = (p: PrimitiveParams) =>
-  p.kind === "BOX" ? `${p.length}×${p.width}×${p.height}` : p.kind === "SPHERE" ? `R${p.radius}` : p.kind === "TORUS" ? `R${p.radius}/r${p.radius2}` : `R${p.radius}${p.kind === "CONE" ? `/${p.radius2}` : ""} H${p.height}`;
+  p.kind === "SPUR_GEAR" ? `m${p.module} z${p.teeth} B${p.height}` : p.kind === "BOX" ? `${p.length}×${p.width}×${p.height}` : p.kind === "SPHERE" ? `R${p.radius}` : p.kind === "TORUS" ? `R${p.radius}/r${p.radius2}` : `R${p.radius}${p.kind === "CONE" ? `/${p.radius2}` : ""} H${p.height}`;
 
 function summary(f: Feature, byId: Map<number, Feature>) {
   if (f.feature_type === "SKETCH") return `요소 ${f.params.entities.length} · 구속 ${f.params.constraints.length}`;

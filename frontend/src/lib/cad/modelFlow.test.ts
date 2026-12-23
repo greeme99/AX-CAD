@@ -24,4 +24,17 @@ describe("modelFlow (2D -> 3D Model handoff)", () => {
     // When no closed entities exist, falls back to visible lines/arcs
     expect(pickAllClosedProfiles([ents[2], ents[3]], new Set())).toEqual(["A3"]);
   });
+
+  it("also picks outlines drawn as separate lines and arcs, but not loose lines (Playbook-03)", () => {
+    const L = (h: string, a: number[], b: number[]): RenderEntity => ({ handle: h, type: "LINE", layer: "GEAR", color: null, paths: [], geom: { type: "LINE", start: a, end: b } as RenderEntity["geom"] });
+    const ents: RenderEntity[] = [
+      L("S1", [0, 0], [10, 0]),
+      L("S2", [10, 0], [10, 10]),
+      { handle: "S3", type: "ARC", layer: "GEAR", color: null, paths: [], geom: { type: "ARC", center: [5, 10], radius: 5, start_angle: 0, end_angle: 180 } as RenderEntity["geom"] },
+      L("S4", [0, 10], [0, 0]),
+      { handle: "B", type: "CIRCLE", layer: "GEAR", color: null, paths: [], geom: { type: "CIRCLE", center: [5, 5], radius: 2 } },
+      L("X", [20, 0], [30, 0]),
+    ];
+    expect(pickAllClosedProfiles(ents, new Set())).toEqual(["S1", "S2", "S3", "S4", "B"]);
+  });
 });

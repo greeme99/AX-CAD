@@ -12,7 +12,7 @@ from OCP.Bnd import Bnd_Box
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
 from OCP.BRepBndLib import BRepBndLib
-from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_Transform
 from OCP.BRepOffsetAPI import BRepOffsetAPI_DraftAngle
 from OCP.BRepPrimAPI import (
     BRepPrimAPI_MakeBox,
@@ -24,7 +24,7 @@ from OCP.BRepPrimAPI import (
     BRepPrimAPI_MakeTorus,
 )
 from OCP.GeomAbs import GeomAbs_Plane
-from OCP.gp import gp_Ax2, gp_Dir, gp_Pln, gp_Pnt, gp_Vec
+from OCP.gp import gp_Ax2, gp_Dir, gp_Pln, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCP.TopAbs import TopAbs_FACE
 from OCP.TopExp import TopExp_Explorer
@@ -32,6 +32,7 @@ from OCP.TopoDS import TopoDS, TopoDS_Shape
 
 from core.geometry.errors import GeomError
 from core.geometry.features import DIRECTIONS, MAX_DISTANCE_MM, Plane, _job, _valid, boolean, place
+from core.geometry.gear import GearError, gear_dims, gear_solid
 from core.geometry.metrics import measure
 from core.geometry.serialize import from_brep
 from core.geometry.sketch import profile_face
@@ -116,7 +117,9 @@ def solid(
     taper = float(p.get("taper_deg") or 0.0)
     if mode not in MODES or not abs(taper) < MAX_TAPER_DEG:
         raise _bad("unknown length mode or taper out of range")
-    face = profile_face(geoms, plane is not None)
+    # 12/23 Playbook-03: DXF profiles too may nest (a wall ring, a gear with its bore) and hold
+    # several outlines, like sketches (FreeCAD Pad); one loop gives the same face as before
+    face = profile_face(geoms, True)
     pl = plane or XY
     d, d2 = float(p.get("distance") or 0), float(p.get("distance2") or 0)
     sides = {
@@ -135,6 +138,13 @@ def solid(
         unify = ShapeUpgrade_UnifySameDomain(fuse.Shape(), True, True, True)
         unify.Build()
         shape = unify.Shape()
+    offset = float(p.get("offset") or 0.0)  # start above the sketch plane (a 2nd floor at 3000)
+    if offset:
+        if not abs(offset) <= MAX_DISTANCE_MM:
+            raise _bad("offset out of range")
+        move = gp_Trsf()
+        move.SetTranslation(gp_Vec(0, 0, offset))
+        shape = BRepBuilderAPI_Transform(shape, move, True).Shape()
     shape = place(shape, plane)
     if mode == "UP_TO_FACE":  # cut away what passed the face (FreeCAD Pad "Up to face")
         n = _unit(p["up_to"]["normal"])
@@ -183,6 +193,14 @@ def pocket_job(
 def primitive(p: dict[str, Any]) -> TopoDS_Shape:
     """FreeCAD Part primitives: base at `origin`, round ones standing along `axis`."""
     kind = p["kind"]
+    if kind == "SPUR_GEAR":  # 12/23 Playbook-03: involute spur gear on the XY plane at origin
+        try:
+            shape = gear_solid(p)
+        except GearError as e:
+            raise _bad(str(e)) from None
+        if not _valid(shape):
+            raise GeomError("GEOM_INVALID_RESULT", "result shape is invalid")
+        return shape
     main, xdir = AXES["Z" if kind == "BOX" else p.get("axis") or "Z"]
     ax = gp_Ax2(gp_Pnt(*p["origin"]), gp_Dir(*main), gp_Dir(*xdir))
     if kind == "BOX":  # corner at origin, length X x width Y x height Z (FreeCAD Part Box)
@@ -204,4 +222,11 @@ def primitive(p: dict[str, Any]) -> TopoDS_Shape:
 
 
 def primitive_job(p: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
-    return _job(primitive(p))
+    brep, m = _job(primitive(p))
+    if p["kind"] == "SPUR_GEAR":
+        m["gear"] = {
+            "module": p["module"],
+            "teeth": p["teeth"],
+            **{k: round(v, 4) for k, v in gear_dims(p["module"], p["teeth"]).items()},
+        }
+    return brep, m

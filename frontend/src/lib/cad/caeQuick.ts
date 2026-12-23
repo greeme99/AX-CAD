@@ -27,19 +27,31 @@ export function defaultMesh(b: BBox): number {
   return Math.round(Math.min(50, Math.max(1, big / 10)) * 10) / 10;
 }
 
-export type Steel = { material_code: string; youngs_modulus_mpa: number; poissons_ratio: number; yield_strength_mpa: number; density_kg_m3: number };
+export type Steel = { material_code: string; youngs_modulus_mpa: number; poissons_ratio: number; yield_strength_mpa: number; density_kg_m3: number; note?: string };
 export const MATERIALS: Steel[] = [
   { material_code: "SS400", youngs_modulus_mpa: 206000, poissons_ratio: 0.3, yield_strength_mpa: 245, density_kg_m3: 7850 },
   { material_code: "SUS304", youngs_modulus_mpa: 193000, poissons_ratio: 0.29, yield_strength_mpa: 205, density_kg_m3: 7930 },
   { material_code: "AL6061", youngs_modulus_mpa: 68900, poissons_ratio: 0.33, yield_strength_mpa: 276, density_kg_m3: 2700 },
+  // 12/23 Playbook-03: a small electronics case (PC, ABS) and a building slab (concrete, KDS 14 20 10:
+  // Ec = 8,500·∛(fck+4) ≈ 25,800 MPa for fck 24). For concrete the "yield" is fck, so the safety
+  // factor is only a rough first look (no cracking or reinforcement).
+  { material_code: "PC", youngs_modulus_mpa: 2400, poissons_ratio: 0.37, yield_strength_mpa: 62, density_kg_m3: 1200, note: "폴리카보네이트" },
+  { material_code: "ABS", youngs_modulus_mpa: 2200, poissons_ratio: 0.35, yield_strength_mpa: 40, density_kg_m3: 1050, note: "ABS 수지" },
+  { material_code: "C24", youngs_modulus_mpa: 25800, poissons_ratio: 0.18, yield_strength_mpa: 24, density_kg_m3: 2400, note: "콘크리트 fck 24, 개략 검토" },
 ];
+export const materialLabel = (m: Steel) => `${m.material_code}${m.note ? ` ${m.note}` : ""} (${m.material_code === "C24" ? "압축강도" : "항복"} ${m.yield_strength_mpa} MPa)`;
 
-export type QuickInput = { featureId: number; bbox: BBox; fixed: Side; loaded: Side; forceN: number; dir: Axis; sign: 1 | -1; material: Steel; meshMm: number };
+// 12/23 Playbook-03: static (a force on one side) or modal (natural frequencies with one side fixed)
+export type QuickKind = "STATIC" | "MODAL";
+export const MODE_COUNT = 3;
+
+export type QuickInput = { featureId: number; bbox: BBox; fixed: Side; loaded: Side; forceN: number; dir: Axis; sign: 1 | -1; material: Steel; meshMm: number; kind?: QuickKind };
 
 /** What is wrong with the input, in words, or null when it can be sent. */
 export function quickProblem(q: QuickInput): string | null {
-  if (q.fixed === q.loaded) return "고정면과 하중면은 달라야 합니다";
-  if (!(Number.isFinite(q.forceN) && q.forceN > 0 && q.forceN <= 1e7)) return "하중은 0보다 크고 10,000,000 N 이하여야 합니다";
+  const modal = q.kind === "MODAL";
+  if (!modal && q.fixed === q.loaded) return "고정면과 하중면은 달라야 합니다";
+  if (!modal && !(Number.isFinite(q.forceN) && q.forceN > 0 && q.forceN <= 1e7)) return "하중은 0보다 크고 10,000,000 N 이하여야 합니다";
   if (!(Number.isFinite(q.meshMm) && q.meshMm > 0 && q.meshMm <= 500)) return "요소 크기는 0보다 크고 500 mm 이하여야 합니다";
   if ([0, 1, 2].some((i) => !(q.bbox.max[i] > q.bbox.min[i]))) return "형상 크기를 읽지 못했습니다";
   return null;
@@ -47,12 +59,16 @@ export function quickProblem(q: QuickInput): string | null {
 
 /** The POST /documents/{id}/cae/studies body (routes_cae.CaeStudyCreateIn). */
 export function studyBody(q: QuickInput) {
+  const { material_code, youngs_modulus_mpa, poissons_ratio, yield_strength_mpa, density_kg_m3 } = q.material;
+  const material = { material_code, youngs_modulus_mpa, poissons_ratio, yield_strength_mpa, density_kg_m3 };
+  if (q.kind === "MODAL")
+    return { feature_id: q.featureId, analysis_type: "MODAL" as const, ...material, mesh_size_mm: q.meshMm, mode_count: MODE_COUNT, restraints: [sideRef(q.bbox, q.fixed)], loads: [] };
   const v: [number, number, number] = [0, 0, 0];
   v[AXES.indexOf(q.dir)] = q.sign * q.forceN;
   return {
     feature_id: q.featureId,
     analysis_type: "STATIC" as const,
-    ...q.material,
+    ...material,
     mesh_size_mm: q.meshMm,
     restraints: [sideRef(q.bbox, q.fixed)],
     loads: [{ type: "FORCE", face_ref: sideRef(q.bbox, q.loaded), vector_n: v }],
@@ -80,7 +96,13 @@ export type PastStudy = {
   max_disp_mm: number | null;
   max_von_mises_mpa: number | null;
   min_safety_factor: number | null;
+  analysis_type?: string;
+  summary_metrics?: { frequencies_hz?: number[] };
 };
+
+/** Natural frequencies in words: "1차 120 Hz · 2차 340 Hz". */
+export const freqText = (hz: number[] | undefined) =>
+  hz && hz.length ? hz.map((f, i) => `${i + 1}차 ${f.toLocaleString("ko-KR", { maximumFractionDigits: 1 })} Hz`).join(" · ") : "-";
 
 /** The box side an axis-plane selector stands for, in words, or the plane itself when it is not
  * a side of the body as it is now (the body may have changed since the study). */
@@ -97,6 +119,10 @@ export function sideLabel(ref: { axis?: string; value?: number } | undefined, b:
 /** One line for a past study: when, what was fixed and pushed, how hard, and the result. */
 export function historyLine(s: PastStudy, b: BBox): string {
   const when = new Date(s.created_at).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  if (s.analysis_type === "MODAL") {
+    const head = `${when} · ${s.material_code} · 고정 ${sideLabel(s.restraints[0], b)} · 고유진동수`;
+    return s.status === "SOLVED" ? `${head} ${freqText(s.summary_metrics?.frequencies_hz)}` : `${head} · ${s.status === "FAILED" ? "실패" : "풀지 않음"}`;
+  }
   const load = s.loads[0];
   const n = Math.hypot(...(load?.vector_n ?? [0]));
   const base = `${when} · ${s.material_code} · 고정 ${sideLabel(s.restraints[0], b)} · 하중 ${sideLabel(load?.face_ref, b)} ${Math.round(n).toLocaleString("ko-KR")} N`;
