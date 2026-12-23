@@ -177,3 +177,23 @@ def test_object_quantity_out_of_range_is_refused(tmp_path):
     doc.saveas(tmp_path / "h.dxf")
     with pytest.raises(DxfError):  # 3 x 1e9 x 1e6: no numeric(18,2) amount can hold it
         compute_qto(str(tmp_path / "h.dxf"), objects=huge)
+
+
+def test_default_layers_cover_axcad_templates(tmp_path):
+    """The layers of AX-CAD's own templates (core/dxf/template.py) are measured without any
+    master-data mapping: A-WIND windows, I-WALL partitions, lighting and HVAC blocks as fixtures."""
+    doc = ezdxf.new()
+    doc.units = 4
+    msp = doc.modelspace()
+    sym = doc.blocks.new("SYM")
+    sym.add_line((0, 0), (500, 500))
+    msp.add_blockref("SYM", (0, 0), dxfattribs={"layer": "A-WIND"})
+    msp.add_line((0, 0), (3000, 0), dxfattribs={"layer": "I-WALL"})
+    for x, layer in ((0, "E-LIGHT"), (1000, "I-LIGHT"), (2000, "M-HVAC"), (3000, "E-LTNG")):
+        msp.add_blockref("SYM", (x, 2000), dxfattribs={"layer": layer})
+    msp.add_line((0, 5000), (4000, 5000), dxfattribs={"layer": "M-HVAC"})  # loose: not counted
+    doc.saveas(tmp_path / "t.dxf")
+    m = compute_qto(str(tmp_path / "t.dxf"))["measures"]
+    assert m["window_count"] == 1
+    assert m["partition_length_m"] == pytest.approx(3)
+    assert m["fixture_count"] == 4
