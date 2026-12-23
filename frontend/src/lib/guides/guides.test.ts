@@ -63,6 +63,16 @@ describe("guide registries", () => {
     }
   });
 
+  it("links every crosswalk screen that has a route and cites sources by https", () => {
+    for (const pb of playbooks) {
+      for (const r of pb.crosswalk ?? []) {
+        if (r.screen.to) expect(ROUTES.some((x) => matches(x, r.screen.to!)), `${pb.id}: ${r.task}`).toBe(true);
+        expect(r.autocad && r.fusion && r.nx && r.solidworks && r.use, r.task).toBeTruthy();
+      }
+      for (const src of pb.sources) if (src.url) expect(src.url.startsWith("https://"), src.title).toBe(true);
+    }
+  });
+
   it("keeps the manual to screens and the playbook to cases", () => {
     for (const t of manualTopics) expect(t.steps.length && t.terms.length && t.knowledge.length, t.id).toBeTruthy();
     for (const s of scenarios) expect(s.check && s.meaning && s.decision && s.tips.length, s.id).toBeTruthy();
@@ -70,6 +80,11 @@ describe("guide registries", () => {
 });
 
 describe("sample datasets", () => {
+  it("only references datasets that exist", () => {
+    for (const s of scenarios) for (const d of s.datasets) expect(DATASETS[d], `${s.id}: ${d}`).toBeTruthy();
+  });
+
+
   it.each(Object.keys(DATASETS) as DatasetId[])("%s is the same file as docs/samples", async (id) => {
     const text = await datasetText(id);
     // a Windows checkout may turn the repo file into CRLF; the content must still match

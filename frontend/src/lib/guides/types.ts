@@ -4,7 +4,14 @@
 /** One step of a menu path. `to` is a real route; steps that need an id (a drawing, a quote) have none. */
 export type ScreenLink = { label: string; to?: string };
 
-export type DatasetId = "apartment84" | "office150";
+export type DatasetId =
+  | "apartment84"
+  | "office150"
+  | "officeBefore"
+  | "officeAfter"
+  | "factoryBefore"
+  | "factoryAcAfter"
+  | "factoryCleanroomAfter";
 
 export type Dataset = {
   id: DatasetId;
@@ -37,6 +44,17 @@ export type PlaybookScenario = {
   tips: string[];
 };
 
+/** One row of "the same job in other CAD tools": where users of those tools look, and the AX-CAD screen. */
+export type CrosswalkRow = {
+  task: string;
+  autocad: string;
+  fusion: string;
+  nx: string;
+  solidworks: string;
+  screen: ScreenLink;
+  use: string;
+};
+
 export type PlaybookChapter = { id: string; title: string; intro: string; scenarios: PlaybookScenario[] };
 
 export type Playbook = {
@@ -46,5 +64,6 @@ export type Playbook = {
   summary: string;
   audience: string;
   chapters: PlaybookChapter[];
-  sources: { title: string; note: string }[];
+  crosswalk?: CrosswalkRow[];
+  sources: { title: string; note: string; url?: string }[];
 };
