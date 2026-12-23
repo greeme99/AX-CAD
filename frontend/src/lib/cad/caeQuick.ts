@@ -66,3 +66,40 @@ export function verdict(minSafety: number | null): { ok: boolean; text: string }
   if (minSafety >= 1) return { ok: true, text: "항복 전이지만 여유가 적음 (안전율 1~2)" };
   return { ok: false, text: "항복 응력을 넘음 (안전율 1 미만): 형상·재질·하중을 다시 보세요" };
 }
+
+// 12/23 구조 해석 이력: past studies of this body (GET /documents/{id}/cae/studies?feature_id=)
+export type PastStudy = {
+  study_id: number;
+  status: string;
+  created_at: string;
+  material_code: string;
+  restraints: { axis?: string; value?: number }[];
+  loads: { face_ref?: { axis?: string; value?: number }; vector_n?: number[] }[];
+  node_count: number | null;
+  element_count: number | null;
+  max_disp_mm: number | null;
+  max_von_mises_mpa: number | null;
+  min_safety_factor: number | null;
+};
+
+/** The box side an axis-plane selector stands for, in words, or the plane itself when it is not
+ * a side of the body as it is now (the body may have changed since the study). */
+export function sideLabel(ref: { axis?: string; value?: number } | undefined, b: BBox): string {
+  if (!ref || typeof ref.axis !== "string" || typeof ref.value !== "number") return "-";
+  const tol = 1e-6 * Math.max(1, ...[0, 1, 2].map((i) => Math.abs(b.max[i] - b.min[i])));
+  const hit = SIDES.find(({ side }) => {
+    const r = sideRef(b, side);
+    return r.axis === ref.axis && Math.abs(r.value - (ref.value as number)) <= tol;
+  });
+  return hit ? hit.label : `${ref.axis.toUpperCase()}=${ref.value}`;
+}
+
+/** One line for a past study: when, what was fixed and pushed, how hard, and the result. */
+export function historyLine(s: PastStudy, b: BBox): string {
+  const when = new Date(s.created_at).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const load = s.loads[0];
+  const n = Math.hypot(...(load?.vector_n ?? [0]));
+  const base = `${when} · ${s.material_code} · 고정 ${sideLabel(s.restraints[0], b)} · 하중 ${sideLabel(load?.face_ref, b)} ${Math.round(n).toLocaleString("ko-KR")} N`;
+  if (s.status !== "SOLVED") return `${base} · ${s.status === "FAILED" ? "실패" : "풀지 않음"}`;
+  return `${base} · 안전율 ${s.min_safety_factor === null ? "-" : s.min_safety_factor.toLocaleString("ko-KR", { maximumFractionDigits: 2 })}`;
+}
