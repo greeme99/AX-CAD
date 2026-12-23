@@ -209,9 +209,9 @@ export default function CaeQuickPanel({ docId, featureId, name, bbox, onClose, o
           </details>
         )}
         <div className="flex justify-end gap-2">
-          {study && !modal && onShow && (
+          {study && onShow && (
             <button type="button" className={btn2} disabled={busy} onClick={() => void show()}>
-              3D에 결과 표시
+              {modal ? "3D에 진동 모양 표시" : "3D에 결과 표시"}
             </button>
           )}
           {study && (
