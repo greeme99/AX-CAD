@@ -1,0 +1,26 @@
+# 12/23 속도 점검: the demo API (Render free plan, axcad-api) sleeps after 15 idle minutes and takes
+# about a minute to wake. On weekdays 09:00-18:50 KST this pings its health check every 10 minutes
+# so it stays awake in working hours: about 10 h x 22 days = 220 h a month of the workspace's 750
+# free hours, which StatPro-api shares (a 24 h ping would use about 744 h on its own).
+# GitHub may run a schedule late or skip it under load, and pauses schedules in a repo with no
+# activity for 60 days; run it by hand from the Actions tab to wake the API now.
+name: Keep API warm
+
+on:
+  schedule:
+    - cron: "*/10 0-9 * * 1-5" # UTC = 09:00-18:50 KST, Mon-Fri
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: keep-api-warm
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Ping the health check (waits up to 2 minutes for a cold start)
+        run: curl --fail --silent --show-error --max-time 120 --retry 2 --retry-delay 10 -o /dev/null -w "HTTP %{http_code} in %{time_total}s\n" https://axcad-api.onrender.com/api/health
