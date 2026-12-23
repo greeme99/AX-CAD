@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { abortError, api, ApiError, can, CODE_PATTERN, errText, is3dNotice, nav, qs, warnText } from "./api";
+import { WAKE, WAKE_FAIL_TEXT } from "./serverWake";
 
 const store = new Map<string, string>();
 vi.stubGlobal("sessionStorage", {
@@ -78,6 +79,39 @@ describe("api", () => {
     await expect(api("/p")).rejects.toMatchObject({ code: "AUTH_INVALID" });
     expect(store.size).toBe(0);
     expect(nav.toLogin).toHaveBeenCalledOnce();
+  });
+});
+
+describe("api while the server wakes (12/24 502)", () => {
+  const gateway = (status = 502) => new Response("An error occurred", { status });
+  beforeEach(() => Object.assign(WAKE, { tries: 3, gapMs: 0 }));
+
+  it("waits for the health check, then repeats a read once", async () => {
+    fetchMock.mockResolvedValueOnce(gateway()).mockResolvedValueOnce(gateway(503)).mockResolvedValueOnce(ok({ status: "ok" })).mockResolvedValueOnce(ok("done"));
+    expect(await api("/p")).toBe("done");
+    expect(fetchMock.mock.calls.map((c) => c[0])).toEqual(["/api/p", "/api/health", "/api/health", "/api/p"]);
+  });
+
+  it("repeats a sign-in, which only issues tokens", async () => {
+    fetchMock.mockResolvedValueOnce(gateway(504)).mockResolvedValueOnce(ok({})).mockResolvedValueOnce(ok({ access_token: "A" }));
+    expect(await api("/auth/login", { method: "POST", json: {}, anon: true })).toEqual({ access_token: "A" });
+  });
+
+  it("does not send a save twice; it says the server was waking", async () => {
+    fetchMock.mockResolvedValueOnce(gateway());
+    await expect(api("/p", { method: "POST", json: {} })).rejects.toMatchObject({ code: "SERVER_WAKING", message: WAKE_FAIL_TEXT, status: 502 });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("gives up after WAKE.tries health checks", async () => {
+    fetchMock.mockResolvedValueOnce(gateway()).mockResolvedValue(gateway());
+    await expect(api("/p")).rejects.toMatchObject({ code: "SERVER_WAKING" });
+    expect(fetchMock).toHaveBeenCalledTimes(1 + 3);
+  });
+
+  it("keeps the plain HTTP code for other errors without an envelope", async () => {
+    fetchMock.mockResolvedValueOnce(new Response("oops", { status: 500 }));
+    await expect(api("/p")).rejects.toMatchObject({ code: "ERROR", message: "HTTP 500" });
   });
 });
 

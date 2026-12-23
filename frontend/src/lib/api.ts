@@ -1,5 +1,7 @@
 // Fetch wrapper: base /api, Bearer token, one refresh-on-401, {success,data,error} envelope unwrap.
 // ponytail: sessionStorage tokens (XSS-readable); move to httpOnly cookies via a BFF if exposed beyond the intranet
+import { WAKE_FAIL_TEXT, WAKE_STATUS, waitAwake } from "./serverWake";
+
 const BASE = "/api";
 const A = "ax.access";
 const R = "ax.refresh";
@@ -253,8 +255,13 @@ function refresh() {
   return refreshing;
 }
 
+// a request that changes nothing, or a sign-in, can safely go again once the server is up; a save or a
+// quote may already have reached the server, so it is not sent twice and the user is told to retry
+const repeatable = (init: Init) => !!init.anon || /^(GET|HEAD)$/i.test(init.method ?? "GET");
+
 async function request(path: string, init: Init) {
   let res = await send(path, init);
+  if (WAKE_STATUS.has(res.status) && repeatable(init) && (await waitAwake(init.signal))) res = await send(path, init);
   if (res.status === 401 && !init.anon) {
     if (await refresh()) res = await send(path, init);
     if (res.status === 401) {
@@ -265,9 +272,15 @@ async function request(path: string, init: Init) {
   return res;
 }
 
+/** The error for a response without the API's envelope; a gateway error means the server was still waking. */
+function bare(res: Response): ApiError {
+  return WAKE_STATUS.has(res.status) ? new ApiError("SERVER_WAKING", WAKE_FAIL_TEXT, res.status) : new ApiError("ERROR", `HTTP ${res.status}`, res.status);
+}
+
 async function fail(res: Response): Promise<never> {
   const j = await res.json().catch(() => null);
-  throw new ApiError(j?.error?.code ?? "ERROR", j?.error?.message ?? `HTTP ${res.status}`, res.status, j?.error?.details);
+  if (!j?.error) throw bare(res);
+  throw new ApiError(j.error.code ?? "ERROR", j.error.message ?? `HTTP ${res.status}`, res.status, j.error.details);
 }
 
 export async function api<T>(path: string, init: Init = {}): Promise<T> {
@@ -286,7 +299,8 @@ export async function api<T>(path: string, init: Init = {}): Promise<T> {
     if (stopped) throw stopped;
     return null;
   });
-  if (!j?.success) throw new ApiError(j?.error?.code ?? "ERROR", j?.error?.message ?? `HTTP ${res.status}`, res.status, j?.error?.details);
+  if (!j?.success && !j?.error) throw bare(res);
+  if (!j.success) throw new ApiError(j.error.code ?? "ERROR", j.error.message ?? `HTTP ${res.status}`, res.status, j.error.details);
   return j.data as T;
 }
 
