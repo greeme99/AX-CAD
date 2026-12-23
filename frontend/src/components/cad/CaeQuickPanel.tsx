@@ -3,17 +3,18 @@
 import { useCallback, useEffect, useState } from "react";
 import { btn2, btnPrimary, Err, field, Field, Modal } from "@/components/ui";
 import { api, download, errText } from "@/lib/api";
-import { AXES, defaultMesh, historyLine, MATERIALS, quickProblem, SIDES, studyBody, verdict, type Axis, type PastStudy, type Side } from "@/lib/cad/caeQuick";
+import { AXES, defaultMesh, freqText, historyLine, materialLabel, MATERIALS, MODE_COUNT, quickProblem, SIDES, studyBody, verdict, type Axis, type PastStudy, type QuickKind, type Side } from "@/lib/cad/caeQuick";
 import type { CaeResultData } from "@/lib/cad/cae";
 import type { BBox } from "@/lib/cad/mesh";
 
-type Study = { study_id: number; status: string; node_count: number | null; element_count: number | null; max_disp_mm: number | null; max_von_mises_mpa: number | null; min_safety_factor: number | null };
+type Study = { study_id: number; status: string; node_count: number | null; element_count: number | null; max_disp_mm: number | null; max_von_mises_mpa: number | null; min_safety_factor: number | null; analysis_type?: string; summary_metrics?: { frequencies_hz?: number[] } };
 const SOLVE_TIMEOUT_MS = 3 * 60 * 1000; // S11: past 3 minutes the page stops waiting
 const num = (v: number | null, d = 2) => (v === null ? "-" : v.toLocaleString("ko-KR", { maximumFractionDigits: d }));
 
 /** 12/22 점검 S1 1단계: fix one side of the selected body, push another, and read the largest
  * displacement, von Mises stress and the lowest safety factor (static, linear, tet4). */
 export default function CaeQuickPanel({ docId, featureId, name, bbox, onClose, onShow }: { docId: string; featureId: number; name: string; bbox: BBox; onClose: () => void; onShow?: (r: CaeResultData) => void }) {
+  const [kind, setKind] = useState<QuickKind>("STATIC");
   const [fixed, setFixed] = useState<Side>("X-");
   const [loaded, setLoaded] = useState<Side>("X+");
   const [force, setForce] = useState("1000");
@@ -38,7 +39,8 @@ export default function CaeQuickPanel({ docId, featureId, name, bbox, onClose, o
   }, [loadPast]);
 
   const material = MATERIALS.find((m) => m.material_code === mat) ?? MATERIALS[0];
-  const input = { featureId, bbox, fixed, loaded, forceN: Number(force), dir, sign, material, meshMm: Number(meshMm) };
+  const input = { featureId, bbox, fixed, loaded, forceN: Number(force), dir, sign, material, meshMm: Number(meshMm), kind };
+  const modal = study?.analysis_type === "MODAL";
   const problem = quickProblem(input);
   const v = verdict(study?.min_safety_factor ?? null);
 
@@ -88,42 +90,68 @@ export default function CaeQuickPanel({ docId, featureId, name, bbox, onClose, o
     <Modal title={`구조 해석 (간이) · ${name}`} onClose={onClose} wide>
       <div className="space-y-3 text-sm">
         <p className="text-muted-foreground">
-          형상의 바깥 상자 면 하나를 고정하고 다른 면에 힘을 줍니다. 선형 정적 해석(사면체 요소)이라 설계 초기 점검용이며, 최종 판정은 상세 해석으로 확인하세요.
+          형상의 바깥 상자 면 하나를 고정하고 다른 면에 힘을 주거나(정적), 고정한 채 흔들리기 쉬운 진동수를 구합니다(고유진동수). 사면체 요소 선형 해석이라 설계 초기 점검용이며, 최종 판정은 상세 해석으로 확인하세요.
         </p>
+        <div className="flex gap-1" role="group" aria-label="해석 종류">
+          {(
+            [
+              ["STATIC", "정적 (힘·응력)"],
+              ["MODAL", `고유진동수 (${MODE_COUNT}차까지)`],
+            ] as const
+          ).map(([k, label]) => (
+            <button key={k} type="button" onClick={() => (setKind(k), setStudy(null))} className={`rounded px-2 py-0.5 text-xs font-medium ${kind === k ? "bg-[var(--color-primary)] text-white" : "border border-line bg-card text-foreground hover:bg-hover"}`}>
+              {label}
+            </button>
+          ))}
+        </div>
         <div className="grid gap-2 sm:grid-cols-3">
           {sideSelect("고정면", fixed, setFixed)}
-          {sideSelect("하중면", loaded, setLoaded)}
+          {kind === "STATIC" && sideSelect("하중면", loaded, setLoaded)}
           <Field label="재질">
             <select value={mat} onChange={(e) => setMat(e.target.value)} className={field}>
               {MATERIALS.map((m) => (
                 <option key={m.material_code} value={m.material_code}>
-                  {m.material_code} (항복 {m.yield_strength_mpa} MPa)
+                  {materialLabel(m)}
                 </option>
               ))}
             </select>
           </Field>
-          <Field label="하중 (N)">
-            <input type="number" min="1" value={force} onChange={(e) => setForce(e.target.value)} className={`${field} font-mono`} />
-          </Field>
-          <Field label="하중 방향">
-            <select value={`${sign}${dir}`} onChange={(e) => (setSign(e.target.value.startsWith("-") ? -1 : 1), setDir(e.target.value.slice(-1) as Axis))} className={field}>
-              {AXES.flatMap((a) => [
-                <option key={`-1${a}`} value={`-1${a}`}>
-                  −{a.toUpperCase()}
-                </option>,
-                <option key={`1${a}`} value={`1${a}`}>
-                  +{a.toUpperCase()}
-                </option>,
-              ])}
-            </select>
-          </Field>
+          {kind === "STATIC" && (
+            <Field label="하중 (N)">
+              <input type="number" min="1" value={force} onChange={(e) => setForce(e.target.value)} className={`${field} font-mono`} />
+            </Field>
+          )}
+          {kind === "STATIC" && (
+            <Field label="하중 방향">
+              <select value={`${sign}${dir}`} onChange={(e) => (setSign(e.target.value.startsWith("-") ? -1 : 1), setDir(e.target.value.slice(-1) as Axis))} className={field}>
+                {AXES.flatMap((a) => [
+                  <option key={`-1${a}`} value={`-1${a}`}>
+                    −{a.toUpperCase()}
+                  </option>,
+                  <option key={`1${a}`} value={`1${a}`}>
+                    +{a.toUpperCase()}
+                  </option>,
+                ])}
+              </select>
+            </Field>
+          )}
           <Field label="요소 크기 (mm)">
             <input type="number" min="0.1" step="0.1" value={meshMm} onChange={(e) => setMeshMm(e.target.value)} className={`${field} font-mono`} />
           </Field>
         </div>
         {problem && <p className="text-amber-800">{problem}</p>}
         <Err text={err} />
-        {study && (
+        {study && modal && (
+          <section aria-label="해석 결과" className="space-y-1 rounded-md border border-line p-3">
+            <p>
+              고유진동수 <b className="font-mono">{freqText(study.summary_metrics?.frequencies_hz)}</b>
+            </p>
+            <p className="text-xs text-muted-foreground">
+              모터·팬 회전수(rpm÷60)나 맞물림 주파수가 1차 진동수 가까이 오면 공진 위험이 있습니다. 절점 {num(study.node_count, 0)} · 요소 {num(study.element_count, 0)}
+            </p>
+          </section>
+        )}
+        {study && !modal && (
           <section aria-label="해석 결과" className="space-y-1 rounded-md border border-line p-3">
             <p>
               최대 변위 <b className="font-mono">{num(study.max_disp_mm, 4)} mm</b> · 최대 von Mises 응력 <b className="font-mono">{num(study.max_von_mises_mpa)} MPa</b> · 최소 안전율{" "}
@@ -155,7 +183,7 @@ export default function CaeQuickPanel({ docId, featureId, name, bbox, onClose, o
           </details>
         )}
         <div className="flex justify-end gap-2">
-          {study && onShow && (
+          {study && !modal && onShow && (
             <button type="button" className={btn2} disabled={busy} onClick={() => void show()}>
               3D에 결과 표시
             </button>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { atBar, type SurfDraft, rampColors, SURF_DEFAULT, surfParams, axisLine, createBody, massKg, pickWhat, rollbackBar, booleanCandidates, failedDependent, featureName, MACH_DEFAULT, machDraftOf, machiningParams, PAD_DEFAULT, padDraftOf, padParams, holeDraftFromCopilot, SHEET_DEFAULT, sheetBaseParams, sheetFlangeParams, sheetSides, SHEET_CUT_DEFAULT, sheetCutParams, sheetConvertParams, type SheetInfo, PRIM_DEFAULT, primDraftOf, primitiveParams, revolveParams, holeText, pitches, type Feature, type MachDraft, type MachParams, type Sig } from "./features";
+import { atBar, type SurfDraft, rampColors, SURF_DEFAULT, surfParams, axisLine, createBody, massKg, pickWhat, rollbackBar, booleanCandidates, failedDependent, featureName, MACH_DEFAULT, machDraftOf, machiningParams, PAD_DEFAULT, padDraftOf, padParams, holeDraftFromCopilot, SHEET_DEFAULT, sheetBaseParams, sheetFlangeParams, sheetSides, SHEET_CUT_DEFAULT, sheetCutParams, sheetConvertParams, type SheetInfo, PRIM_DEFAULT, primDraftOf, primitiveParams, gearDims, revolveParams, holeText, pitches, type Feature, type MachDraft, type MachParams, type Sig } from "./features";
 
 const ok = { px: "0", py: "0", dx: "0", dy: "1", angle: "360" };
 
@@ -138,6 +138,11 @@ describe("pad / pocket / primitive forms (Track 8 P2-2)", () => {
     expect(padParams({ ...PAD_DEFAULT, mode: "UP_TO_FACE", upTo: { origin: [...up.origin], normal: [...up.normal] } })).toMatchObject({ distance: null, up_to: up });
     expect(padParams({ ...PAD_DEFAULT, mode: "THROUGH_ALL", direction: "-Z" })).toMatchObject({ mode: "THROUGH_ALL", distance: null });
     expect(padParams({ ...PAD_DEFAULT, taper: "75" })).toMatch(/테이퍼/);
+    // 12/23 Playbook-03: a start height stacks a 2nd floor; 0 or blank is not sent
+    expect(padParams({ ...PAD_DEFAULT, offset: "3000" })).toMatchObject({ offset: 3000, distance: 10 });
+    expect("offset" in (padParams({ ...PAD_DEFAULT, offset: "" }) as object)).toBe(false);
+    expect(padParams({ ...PAD_DEFAULT, offset: "x" })).toMatch(/시작 높이/);
+    expect(padDraftOf({ direction: "+Z", offset: 200 }).offset).toBe("200");
     expect(padDraftOf({ mode: "TWO_SIDED", distance: 3, distance2: 2, direction: "-Z", taper_deg: 1.5 })).toMatchObject({ distance: "3", distance2: "2", taper: "1.5" });
   });
 
@@ -150,6 +155,20 @@ describe("pad / pocket / primitive forms (Track 8 P2-2)", () => {
     const box = { feature_id: 4, seq: 4, feature_type: "PRIMITIVE", params: { kind: "BOX", length: 1, width: 1, height: 1, origin: [0, 0, 0], axis: "Z" } } as unknown as Feature;
     expect(featureName(box)).toBe("Box004");
     expect(primDraftOf((box as Extract<Feature, { feature_type: "PRIMITIVE" }>).params).dims.length).toBe("1");
+  });
+
+  it("builds an involute spur gear (Playbook-03) and checks module, teeth and bore", () => {
+    const g = { ...PRIM_DEFAULT, kind: "SPUR_GEAR" as const, axis: "X" as const, dims: { module: "2", teeth: "20", height: "10", bore: "5" } };
+    expect(primitiveParams(g)).toEqual({ kind: "SPUR_GEAR", origin: [0, 0, 0], axis: "Z", module: 2, teeth: 20, height: 10, bore: 5 });
+    expect(primitiveParams({ ...g, dims: { ...g.dims, bore: "0" } })).toMatchObject({ bore: 0 });
+    expect(primitiveParams({ ...g, dims: { ...g.dims, teeth: "7" } })).toMatch(/잇수/);
+    expect(primitiveParams({ ...g, dims: { ...g.dims, teeth: "20.5" } })).toMatch(/잇수/);
+    expect(primitiveParams({ ...g, dims: { ...g.dims, module: "0.1" } })).toMatch(/모듈/);
+    // root circle Ø35 → bore must stay under 17.5 − 2 = 15.5
+    expect(primitiveParams({ ...g, dims: { ...g.dims, bore: "15.5" } })).toMatch(/축 구멍/);
+    expect(gearDims(2, 20)).toMatchObject({ pitch: 40, tip: 44, root: 35 });
+    const gear = { feature_id: 7, seq: 7, feature_type: "PRIMITIVE", params: primitiveParams(g) } as unknown as Feature;
+    expect(featureName(gear)).toBe("Gear007");
   });
 });
 

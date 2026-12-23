@@ -22,7 +22,7 @@ from sqlalchemy import func, select, update
 from backend.api.auth import CurrentUser, Db, get_document, need
 from backend.api.common import ApiError, body, pick
 from backend.db.models import Document, Feature, Material, Revision, SheetBend, User
-from core.geometry import holes_std, sheetmetal, solver
+from core.geometry import gear, holes_std, sheetmetal, solver
 from core.geometry.dressup import MAX_COPIES, MAX_DRAFT_DEG, MAX_HOLES, dressup_job
 from core.geometry.errors import GeomError
 from core.geometry.exchange import check_file, export_job, import_job
@@ -105,6 +105,10 @@ class ExtrudeParams(_Sketch):
     direction: Literal["+Z", "-Z"]
     taper_deg: Annotated[float, Field(allow_inf_nan=False, gt=-MAX_TAPER_DEG, lt=MAX_TAPER_DEG)] = 0
     up_to: UpTo | None = None
+    # 12/23 Playbook-03: start this far along the sketch normal (stack a 2nd floor at 3000 mm)
+    offset: Annotated[
+        float, Field(allow_inf_nan=False, ge=-MAX_DISTANCE_MM, le=MAX_DISTANCE_MM)
+    ] = 0
 
     @model_validator(mode="after")
     def _lengths(self) -> "ExtrudeParams":
@@ -442,7 +446,7 @@ class StandardParams(_Strict):
 class PrimitiveParams(_Strict):
     """FreeCAD Part primitives (Track 8 P2-2): a box from its corner, round solids on an axis."""
 
-    kind: Literal["BOX", "CYLINDER", "CONE", "SPHERE", "TORUS"]
+    kind: Literal["BOX", "CYLINDER", "CONE", "SPHERE", "TORUS", "SPUR_GEAR"]
     length: Size | None = None
     width: Size | None = None
     height: Size | None = None
@@ -450,9 +454,25 @@ class PrimitiveParams(_Strict):
     radius2: Radius0 | None = None  # cone top radius (0 = pointed) / torus tube radius
     origin: Vec3 = [0, 0, 0]
     axis: Literal["X", "Y", "Z"] = "Z"
+    # 12/23 Playbook-03: SPUR_GEAR (involute, 20°): module, teeth, face width = height, bore radius
+    module: (
+        Annotated[float, Field(allow_inf_nan=False, ge=gear.MIN_MODULE, le=gear.MAX_MODULE)] | None
+    ) = None
+    teeth: Annotated[int, Field(ge=gear.MIN_TEETH, le=gear.MAX_TEETH)] | None = None
+    bore: Radius0 | None = None
 
     @model_validator(mode="after")
     def _dims(self) -> "PrimitiveParams":
+        if self.kind == "SPUR_GEAR":
+            if self.module is None or self.teeth is None or self.height is None:
+                raise ValueError("SPUR_GEAR needs module, teeth, height")
+            if self.axis != "Z":
+                raise ValueError("a gear stands along Z")
+            try:
+                gear.check_bore(self.module, self.teeth, self.bore or 0.0)
+            except gear.GearError as e:
+                raise ValueError(str(e)) from None
+            return self
         need = {
             "BOX": ("length", "width", "height"),
             "CYLINDER": ("radius", "height"),

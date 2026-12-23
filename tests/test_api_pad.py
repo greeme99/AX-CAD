@@ -144,8 +144,25 @@ def test_primitives(client, world, params, vol):
         {"kind": "CONE", "radius": 5, "radius2": 5, "height": 3},
         {"kind": "TORUS", "radius": 2, "radius2": 3},
         {"kind": "SPHERE", "radius": 0},
+        {"kind": "SPUR_GEAR", "module": 2, "teeth": 20},
+        {"kind": "SPUR_GEAR", "module": 2, "teeth": 7, "height": 10},
+        {"kind": "SPUR_GEAR", "module": 2, "teeth": 20, "height": 10, "bore": 16},
+        {"kind": "SPUR_GEAR", "module": 2, "teeth": 20, "height": 10, "axis": "X"},
+        {"kind": "SPUR_GEAR", "module": 0.1, "teeth": 20, "height": 10},
     ],
 )
 def test_primitive_validation(client, world, params):
     r = post(client, world, world.doc, "PRIMITIVE", params)
     assert r.status_code == 422 and r.json()["error"]["code"] == "GEOM_INVALID_PARAM"
+
+
+def test_spur_gear_primitive(client, world):
+    """12/23 Playbook-03: an involute spur gear m2 z20, face width 10, bore r5."""
+    p = {"kind": "SPUR_GEAR", "module": 2, "teeth": 20, "height": 10, "bore": 5}
+    r = post(client, world, world.doc, "PRIMITIVE", p)
+    assert r.status_code == 200, r.text
+    m = r.json()["data"]["metrics"]
+    # between the root-circle and tip-circle discs, minus the bore
+    assert math.pi * (17.5**2 - 25) * 10 < m["volume_mm3"] < math.pi * (22**2 - 25) * 10
+    assert m["bbox"]["size"][2] == pytest.approx(10)
+    assert m["gear"]["tip_diameter_mm"] == 44 and m["gear"]["root_diameter_mm"] == 35

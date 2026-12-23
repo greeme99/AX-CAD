@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultMesh, historyLine, MATERIALS, quickProblem, sideLabel, sideRef, studyBody, verdict, type PastStudy, type QuickInput } from "./caeQuick";
+import { defaultMesh, freqText, historyLine, materialLabel, MATERIALS, quickProblem, sideLabel, sideRef, studyBody, verdict, type PastStudy, type QuickInput } from "./caeQuick";
 import type { BBox } from "./mesh";
 
 const bbox = { min: [0, 0, 0] as [number, number, number], max: [200, 20, 10] as [number, number, number] };
@@ -31,6 +31,27 @@ describe("studyBody", () => {
       restraints: [{ axis: "x", value: 0 }],
       loads: [{ type: "FORCE", face_ref: { axis: "x", value: 200 }, vector_n: [0, 0, -100] }],
     });
+  });
+  it("asks for natural frequencies with one side fixed and no load (Playbook-03)", () => {
+    const pc = MATERIALS.find((m) => m.material_code === "PC")!;
+    const b = studyBody({ ...q, kind: "MODAL", material: pc, loaded: "X-", forceN: 0 });
+    expect(b).toEqual({
+      feature_id: 7,
+      analysis_type: "MODAL",
+      material_code: "PC",
+      youngs_modulus_mpa: 2400,
+      poissons_ratio: 0.37,
+      yield_strength_mpa: 62,
+      density_kg_m3: 1200,
+      mesh_size_mm: 5,
+      mode_count: 3,
+      restraints: [{ axis: "x", value: 0 }],
+      loads: [],
+    });
+    expect(quickProblem({ ...q, kind: "MODAL", loaded: "X-", forceN: 0 })).toBeNull();
+    expect("note" in studyBody({ ...q, material: pc })).toBe(false);
+    expect(materialLabel(MATERIALS.find((m) => m.material_code === "C24")!)).toBe("C24 콘크리트 fck 24, 개략 검토 (압축강도 24 MPa)");
+    expect(materialLabel(MATERIALS[0])).toBe("SS400 (항복 245 MPa)");
   });
 });
 
@@ -80,5 +101,8 @@ describe("history", () => {
     expect(line.includes("SS400 · 고정 왼쪽 (X−) · 하중 오른쪽 (X+) 1,000 N · 안전율 4.08")).toBe(true);
     expect(historyLine(past({ status: "PENDING" }), B).endsWith("풀지 않음")).toBe(true);
     expect(historyLine(past({ status: "FAILED" }), B).endsWith("실패")).toBe(true);
+    const modal = past({ analysis_type: "MODAL", loads: [], summary_metrics: { frequencies_hz: [812.34, 2051] } });
+    expect(historyLine(modal, B).endsWith("SS400 · 고정 왼쪽 (X−) · 고유진동수 1차 812.3 Hz · 2차 2,051 Hz")).toBe(true);
+    expect(freqText([])).toBe("-");
   });
 });

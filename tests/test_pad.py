@@ -164,3 +164,23 @@ def test_nested_and_separate_outlines():
     # a pocket with two separate outlines cuts both
     cut = pocket_job(HOLE + beside, p | {"direction": "-Z"}, TOP, extrude_job(RECT, 10, "+Z")[0])
     assert cut[1]["volume_mm3"] == pytest.approx(8000 - math.pi * 16 * 10, rel=1e-9)
+
+
+def test_dxf_profile_nests_and_starts_at_an_offset():
+    """12/23 Playbook-03: a DXF profile (no sketch plane) takes holes and several outlines like a
+    sketch, and an offset starts the pad above the plane (a 2nd floor at 3000)."""
+    ring = RECT + [
+        {
+            "type": "LWPOLYLINE",
+            "points": [[2, 2, 0], [38, 2, 0], [38, 18, 0], [2, 18, 0]],
+            "closed": True,
+        }
+    ]
+    v, lo, hi = m(solid(ring, {"distance": 30, "direction": "+Z", "offset": 300}, None))
+    assert v == pytest.approx((800 - 36 * 16) * 30, rel=1e-9)
+    assert lo[2] == pytest.approx(300) and hi[2] == pytest.approx(330)
+    beside = [{"type": "CIRCLE", "center": [60, 10], "radius": 5}]
+    v, _, _ = m(solid(RECT + HOLE + beside, {"distance": 10, "direction": "-Z"}, None))
+    assert v == pytest.approx((800 - math.pi * 16 + math.pi * 25) * 10, rel=1e-9)
+    with pytest.raises(GeomError):
+        solid(RECT, {"distance": 10, "direction": "+Z", "offset": math.inf}, None)
