@@ -16,6 +16,7 @@ const LABELS: Record<Tool, string> = {
   SPLINE: "스플라인", LEADER: "지시선", SPLIT: "분할", DIST: "거리", AREA: "면적", LIST: "목록",
   DIMLINEAR: "선형치수", DIMALIGNED: "정렬치수", DIMANGULAR: "각도치수", DIMRADIUS: "반지름치수",
   DIMDIAMETER: "지름치수", DIMBASELINE: "기준선치수", DIMCONTINUE: "연속치수",
+  WALL: "벽(중심선)", ROOM: "실 이름·면적",
 };
 type Suggestion = { alias: string; tool: Tool; label: string };
 const SUGGESTIONS: Suggestion[] = Object.entries(ALIAS)

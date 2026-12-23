@@ -57,6 +57,20 @@ export const DATASETS: Record<DatasetId, Dataset> = {
     fileName: "AXCAD_Sample_Electronics_Case.dxf",
     note: "120 × 80 mm 모서리 R8(선 4·호 4, CASE-OUTLINE), 나사 보스 Ø7/Ø2.5 4개(CASE-BOSS)",
   },
+  housePlanImage: {
+    id: "housePlanImage",
+    label: "단층 주택 평면도 이미지 (치수 없음)",
+    fileName: "AXCAD_Sample_House_Plan_Image.jpg",
+    note: "720 × 509 픽셀, 150 dpi JPG. 방 3·욕실 2·거실·주방·다용도실·드레스룸·현관, 데크·포치. 치수·축척 표기 없음",
+    mime: "image/jpeg",
+  },
+  housePlanTraced: {
+    id: "housePlanTraced",
+    label: "단층 주택 평면도 따라 그린 결과 (정답 예시)",
+    fileName: "AXCAD_Sample_House_Plan_Traced.dxf",
+    note: "벽 중심선 12,300 × 7,400 mm. 레이어 S-WALL·A-DOOR·A-WIND·ROOM(실 11개, 이름·면적)·A-DIM",
+    mime: "application/dxf",
+  },
   spurGear: {
     id: "spurGear",
     label: "평기어 m2 z20 치형 도면",
@@ -76,15 +90,20 @@ const loaders: Record<DatasetId, () => Promise<{ default: string }>> = {
   house2f: () => import("./samples/house2f"),
   electronicsCase: () => import("./samples/electronicsCase"),
   spurGear: () => import("./samples/spurGear"),
+  housePlanImage: () => import("./samples/housePlanImage"),
+  housePlanTraced: () => import("./samples/housePlanTraced"),
 };
 
 export async function datasetText(id: DatasetId): Promise<string> {
   return (await loaders[id]()).default;
 }
 
-/** Save the sample DXF through the browser's download (no server round trip). */
+/** Save the sample file through the browser's download (no server round trip). */
 export async function downloadDataset(id: DatasetId): Promise<void> {
-  const blob = new Blob([await datasetText(id)], { type: "application/dxf" });
+  const { mime } = DATASETS[id];
+  const blob = mime
+    ? new Blob([Uint8Array.from(atob(await datasetText(id)), (c) => c.charCodeAt(0))], { type: mime })
+    : new Blob([await datasetText(id)], { type: "application/dxf" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

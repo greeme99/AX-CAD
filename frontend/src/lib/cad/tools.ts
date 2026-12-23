@@ -4,6 +4,7 @@ import { arcFrom3Points, toPaths, translate, type Geom } from "./geom";
 import { fmt, measureGeom, pathLength, polyArea } from "./measure";
 import { breakAt, chamferLines, explodeGeom, extendPolyline, filletCurves, joinGeoms, stretchGeom, trimPolyline } from "./modify";
 import type { Pt } from "./view";
+import { ROOM_TEXT_DEFAULT, WALL_DEFAULT, WALL_LIMITS, roomGeoms, wallGeoms } from "./wall";
 
 export type Tool =
   | "SELECT" | "LINE" | "CIRCLE" | "ARC" | "PLINE" | "TEXT" | "MOVE" | "COPY"
@@ -16,7 +17,9 @@ export type Tool =
   | "DIMDIAMETER" | "DIMBASELINE" | "DIMCONTINUE" | "HATCH" | "BLOCK" | "INSERT"
   | "POINT" | "ELLIPSE" | "SPLINE" | "LEADER" | "SPLIT"
   // P1-4 measuring
-  | "DIST" | "AREA" | "LIST";
+  | "DIST" | "AREA" | "LIST"
+  // 12/23 Playbook-04: walls by centre line, rooms with name and area
+  | "WALL" | "ROOM";
 export type Sel = { handle: string; layer: string; geom: Geom }; // editable, unlocked selection
 // pts = picks of the in-progress command; n = its number (sides, count, distance, radius);
 // target = an entity picked earlier in the command, with where it was picked;
@@ -167,6 +170,15 @@ function promptFor(s: ToolState): string {
         : ["ARC  첫 번째 점 지정 · [C] 중심점·시작점·끝점 방식", "ARC  두 번째 점 지정", "ARC  세 번째 점 지정"][n];
     case "PLINE":
       return n ? "PLINE  다음 점 지정 · [C] 닫기 · [Enter] 완료 · [Esc] 취소" : "PLINE  시작점 지정";
+    case "WALL":
+      return n
+        ? `WALL  다음 중심선 점 지정 · [C] 닫기 · [Enter] 완료 · 두께 숫자 (현재 ${num ?? WALL_DEFAULT} mm)`
+        : `WALL  벽 중심선 시작점 지정 · 두께 숫자 입력 (현재 ${num ?? WALL_DEFAULT} mm)`;
+    case "ROOM":
+      if (naming(s)) return "ROOM  실 이름 입력 후 Enter (예: 거실)";
+      return n < 3
+        ? `ROOM  실 윤곽 ${n + 1}번째 꼭짓점 지정 (벽 안쪽 면) · 문자 높이 숫자 (현재 ${num ?? ROOM_TEXT_DEFAULT} mm)`
+        : "ROOM  다음 꼭짓점 지정 · [C]/[Enter] 닫고 이름 입력";
     case "TEXT":
       return !n ? "TEXT  삽입점 지정" : num === undefined ? `TEXT  문자 높이 입력 (Enter = ${s.h ?? TEXT_HEIGHT} mm)` : "TEXT  문자열 입력 후 Enter";
     case "MOVE":
@@ -176,6 +188,9 @@ function promptFor(s: ToolState): string {
       return `${tool}  ${DIM_PROMPTS[tool]![n]}`;
   }
 }
+
+/** ROOM after its outline is closed: the next input is the room's name. */
+const naming = (s: ToolState) => s.tool === "ROOM" && s.n2 === 1 && s.pts.length >= 3;
 
 export function start(tool: Tool, selCount: number): StepOut {
   if (SEL_TOOLS.includes(tool) && selCount === 0)
@@ -244,6 +259,31 @@ export function step(s: ToolState, ev: ToolEvent, sel: Sel[], ctx: Ctx = { bound
       }
       if (ev.kind === "close") return s.pts.length >= 3 ? commit(true) : reject("닫으려면 점이 3개 이상 필요합니다");
       if (ev.kind === "enter") return s.pts.length >= 2 ? commit(false) : reject("점이 2개 이상 필요합니다");
+      break;
+    }
+    case "WALL": {
+      if (ev.kind === "number")
+        return ev.n >= WALL_LIMITS.min && ev.n <= WALL_LIMITS.max ? go(s.pts, [], "WALL", { n: ev.n }) : reject(`벽 두께는 ${WALL_LIMITS.min}~${WALL_LIMITS.max.toLocaleString("ko-KR")} mm입니다`);
+      if (ev.kind === "point") {
+        if (last && dist(last, ev.p) < EPS) return reject("직전 점과 같은 점입니다");
+        return go([...s.pts, ev.p]);
+      }
+      if (ev.kind !== "close" && ev.kind !== "enter") break;
+      const g = wallGeoms(s.pts, s.n ?? WALL_DEFAULT, ev.kind === "close");
+      return typeof g === "string" ? reject(g) : go([], [{ created: g.map((geom) => ({ geom })) }], "WALL", { n: s.n });
+    }
+    case "ROOM": {
+      if (naming(s)) {
+        if (ev.kind !== "text" && ev.kind !== "enter") return reject("실 이름을 입력하세요");
+        const g = roomGeoms(s.pts, ev.kind === "text" ? ev.s : "", s.n ?? ROOM_TEXT_DEFAULT);
+        return typeof g === "string" ? reject(g) : go([], [{ created: g.map((geom) => ({ geom })) }], "ROOM", { n: s.n });
+      }
+      if (ev.kind === "number") return ev.n > 0 && ev.n <= 1e4 ? go(s.pts, [], "ROOM", { n: ev.n }) : reject("문자 높이는 0보다 크고 10,000 mm 이하입니다");
+      if (ev.kind === "point") {
+        if (last && dist(last, ev.p) < EPS) return reject("직전 점과 같은 점입니다");
+        return go([...s.pts, ev.p], [], "ROOM", { n: s.n });
+      }
+      if (ev.kind === "close" || ev.kind === "enter") return s.pts.length >= 3 ? go(s.pts, [], "ROOM", { n: s.n, n2: 1 }) : reject("닫으려면 점이 3개 이상 필요합니다");
       break;
     }
     case "TEXT":
@@ -577,6 +617,12 @@ export function preview(s: ToolState, cur: Pt, sel: Sel[]): Pt[][] {
       return [[last, cur]];
     case "AREA":
       return [[...s.pts, cur, s.pts[0]]];
+    case "ROOM":
+      return naming(s) ? [[...s.pts, s.pts[0]]] : [[...s.pts, cur, s.pts[0]]];
+    case "WALL": {
+      const g = wallGeoms([...s.pts, cur], s.n ?? WALL_DEFAULT, false);
+      return [[...s.pts, cur], ...(typeof g === "string" ? [] : g.flatMap(toPaths))];
+    }
     case "STRETCH": {
       const [lo, hi] = box(s.pts[0], s.pts.length > 1 ? s.pts[1] : cur);
       const frame: Pt[] = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]], lo];
@@ -640,6 +686,7 @@ export const ALIAS: Record<string, Tool> = {
   PO: "POINT", POINT: "POINT", EL: "ELLIPSE", ELLIPSE: "ELLIPSE", SPL: "SPLINE", SPLINE: "SPLINE",
   LE: "LEADER", LEADER: "LEADER", SP: "SPLIT", SPLIT: "SPLIT",
   DI: "DIST", DIST: "DIST", AA: "AREA", AREA: "AREA", LI: "LIST", LIST: "LIST",
+  WA: "WALL", WALL: "WALL", RM: "ROOM", ROOM: "ROOM",
 };
 const N = "[-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)"; // no nested quantifiers: linear on bad input
 const COORD = new RegExp(`^(@)?(${N})\\s*,\\s*(${N})$`);
@@ -657,6 +704,8 @@ export function parseInput(raw: string, s: ToolState): Parsed {
   if (!t) return { ev: { kind: "enter" } };
   const u = t.toUpperCase();
   if (s.tool === "PLINE" && u === "C") return { ev: { kind: "close" } };
+  if (naming(s)) return { ev: { kind: "text", s: t } }; // the room's name, even "C" or a number
+  if ((s.tool === "WALL" || s.tool === "ROOM") && u === "C") return { ev: { kind: "close" } };
   if (s.tool === "ARC" && !s.pts.length && u === "C") return { ev: { kind: "option", s: "C" } };
   if (s.tool === "HATCH" && HATCH_PATTERNS.includes(u)) return { ev: { kind: "option", s: u } };
   if ((s.tool === "BLOCK" || s.tool === "INSERT") && s.pat === undefined) return { ev: { kind: "text", s: t } }; // the block name

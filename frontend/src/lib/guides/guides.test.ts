@@ -87,6 +87,7 @@ describe("sample datasets", () => {
 
   it.each(Object.keys(DATASETS) as DatasetId[])("%s is the same file as docs/samples", async (id) => {
     const text = await datasetText(id);
+    if (DATASETS[id].mime) return expect(text).toBe(readFileSync(join(SAMPLES, DATASETS[id].fileName)).toString("base64"));
     // a Windows checkout may turn the repo file into CRLF; the content must still match
     expect(text).toBe(readFileSync(join(SAMPLES, DATASETS[id].fileName), "utf8").replace(/\r\n/g, "\n"));
     expect(text.startsWith("  0\nSECTION")).toBe(true);

@@ -1503,6 +1503,7 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
                 onJournal={() => (journal.current ? stopJournal() : startJournal())}
                 onJournalCancel={cancelJournal}
                 onParamBlock={openParamBlock}
+                onUnderlay={ul.openAttach}
               />
               ) : (
                 <div className="flex items-center gap-2 border-b border-line bg-card px-2 py-1">

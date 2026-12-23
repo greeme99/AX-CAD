@@ -13,6 +13,8 @@ export type DatasetId =
   | "factoryAcAfter"
   | "factoryCleanroomAfter"
   | "house2f"
+  | "housePlanImage"
+  | "housePlanTraced"
   | "electronicsCase"
   | "spurGear";
 
@@ -21,6 +23,8 @@ export type Dataset = {
   label: string;
   fileName: string;
   note: string;
+  /** A binary file (an image, a DXF in a Korean code page): its module holds base64, downloaded as this type. */
+  mime?: string;
 };
 
 export type ManualTopic = {
