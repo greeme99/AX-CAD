@@ -5,10 +5,11 @@
 | 항목 | 내용 |
 |---|---|
 | 주요 사용자 | 설계·기술 엔지니어, 생산·품질 관리자, 영업·원가 견적 담당자 |
-| 현재 기준 | **`origin/main` (`7cc52fd`, PR #137 머지 완료)** — R3.0/R3.1 + CAM C11~C14 · 곡면 S9 · STL 역설계 · PMI/GD&T · 유사 견적 검색 반영 |
+| 현재 기준 | **`origin/main` (`36005cd`, PR #256 머지 완료, 2026-12-24)** — R3.0/R3.1 + CAM·CAE 간이 패널 · 기어 · 플레이북 01~04 · 웹 데모 안정화 반영 |
 | 운영 방식 | 서버 없이 **PC마다 Windows 설치**, 로그인·결재 없음(`127.0.0.1` 전용), 데이터는 해당 PC에만 저장 |
+| 웹 데모 | **[ax-cad.vercel.app](https://ax-cad.vercel.app)** — 화면은 Vercel(`main` 자동 배포), API는 Render 무료(`axcad-api`, 수동 배포), DB는 Neon. 체험용 계정은 로그인 화면에 안내 |
 
-## 진행 현황 (2026-11-29)
+## 진행 현황 (2026-12-24)
 
 | 구분 | 상태 |
 |---|---|
@@ -20,7 +21,12 @@
 | UI/UX 1~4차 고도화 (디자인 토큰·듀얼 테마·시각 회귀·키보드 접근성·크로스 패널 동기화·WebGL 오류 복구) | 완료 (PR #119~#124, 콘솔/페이지 오류 0건) |
 | 결함 & 안정화 | BUG-01~64 Fixed + 런처/프록시 500·Hydration Mismatch 해소(PR #120) + `ezdxf` CRLF 파싱 수정(PR #126) |
 | 개발 거버넌스 & 토큰 최적화 | `COLLAB-02 rev` (`ANTIGRAVITY-PM` + `CLAUDE-PARTNER`/`AUDITOR`) 및 Cost Engineering v2.1 적용 (PR #127~#128) |
-| 테스트 | pytest 920+ · vitest 459(53개 파일) · Playwright E2E 4종 · 시각 회귀 11종 · CI 5/5 GREEN (`backend`·`frontend`·`deploy`·`windows`·`sdk-dotnet`) |
+| AI 3단계 대체 · 관리자 에이전트 · 정적 데모 (TASK-038) | 완료 (PR #139·#143): 규칙 기반 → Gemini API → Antigravity SDK(읽기 전용), 관리자 에이전트 허용 목록·감사 로그 |
+| 업무 흐름 점검 S1~S12 · I1~I7 | 완료 (PR #223, #228~#244): 도면→견적→BOM→ERP 흐름 연결, 확인창·작업 취소/시간 제한, 공급자 정보·회사 블록 편집 화면, 2D 구속 API 로그인 요구(#234) |
+| 간이 해석·가공 패널 · 기어 · 건축 모델링 | 완료 (PR #237~#250): 구조 해석(3D 면 선택·결과 색·고유진동수 애니메이션·이력), CAM 2.5D(G코드 다운로드·컨트롤러별 검증·절삭 깊이 지도), 기어 생성·맞물림·Lewis 강도, 레이어별 일괄 돌출·문/창 개구부 |
+| 사용설명서 · 플레이북 01~04 | 완료 (PR #226, #227, #246, #251): 현장 사례별 화면 경로·샘플 도면, 이미지 밑그림 따라 그리기 + 벽·실 면적 |
+| 웹 데모 속도·안정화 | 완료 (PR #252~#256): 로그인 화면 서버 미리 깨우기, 밑그림 창 이미지 재사용, 평일 09~19시 API 깨우기 예약, 깨어나는 중 502 자동 재시도, 따라 그리기 422 수정 |
+| 테스트 | pytest 테스트 함수 1,015개 · vitest 516건(70개 파일) · Playwright E2E 8종 · CI 5/5 GREEN (`backend`·`frontend`·`deploy`·`windows`·`sdk-dotnet`) |
 
 남은 일과 알려진 문제는 [`docs/HANDOFF.md`](docs/HANDOFF.md), [`docs/TASKS.md`](docs/TASKS.md), [`docs/7`](docs/7.AX-CAD_테스트계획_및_결과보고서.md)에 있다.
 
@@ -34,12 +40,14 @@
 - **조립(Assembly, A1~A7)**: 12종 메이트·DOF·과구속 판정, 패턴·미러·계층·교체, 간섭·여유·기구학 모션, 분해도(2D DXF·풍선·다단 BOM), 대형 어셈블리 BVH/LOD, STEP AP242 XDE 다단 라운드트립
 - **CAM (C1~C14)**: 2.5D 윤곽/포켓/드릴, 3축 자유곡면·HSM 고속가공·2축 선반·3+2 인덱싱·동시 5축 RTCP, 덱셀 스톡 시뮬레이션, Fanuc/Siemens/Heidenhain/레이저 후처리, G코드 역파싱/한계 검증, `CAM_TOOLPATH` 견적 연계
 - **CAE (E1~E10)**: Tet4/Tet10 메셔, 선형 정적 FEA·모달·좌굴·정상/과도 열전달·열응력, 다물체 접촉·비선형 J2 탄소성, PDF 해석 보고서
+- **간이 해석·가공 패널**: 3D 화면에서 고정면·하중면을 골라 구조 해석, 결과 색 표시·고유진동수 진동 모양·해석 이력, CAM 2.5D 경로와 G코드 다운로드·컨트롤러 문법 검증·절삭 깊이 지도
+- **기어**: 평기어 생성·맞물릴 기어 배치, Lewis 굽힘강도·걸치기 이두께, 기어 요목 도면
 - **제작도면**: 3D에서 투상도(제3각/제1각)·단면도·상세도·치수·구멍 지시·주석·표제란을 DXF로 생성, 다시 생성, 시트 그대로 PDF
 - **견적 & BOM**: 도면 형상·3D 가공·PMI/GD&T 품질 원가 계측 기반 재료비·가공비·경비 산출, 유사 견적 검색, 원천 객체 → 공정/규칙 → 단가 → 견적 라인 추적성(`calculated_*`/`override_*` 분리), 견적서 PDF/Excel, BOM 집계·ERP 업로드 파일(Excel)
 - **공사 견적 & 시뮬레이션**: 철거/신설/유지 수량산출, 공종 단가·표준품셈 일위대가(고시·페이지·SHA-256 출처), 지역·시점 보정, 시나리오 비교, 공사원가계산서·내역서, Revit/IFC 수량 JSON 가져오기
-- **AI-assistant (`Ctrl+.`) · AX-LISP · Text to Draw**: 모든 화면 우측 패널에서 설계 점검(DFM)·견적 조언·자연어 도면 생성 실행, AutoLISP 안전한 부분집합 해석기 및 PC 라이브러리 지원(규칙 기반 기본, LLM은 K-EXAONE 2.5 → 로컬 Ollama 선택)
+- **AI-assistant (`Ctrl+.`) · AX-LISP · Text to Draw**: 모든 화면 우측 패널에서 설계 점검(DFM)·견적 조언·자연어 도면 생성 실행, AutoLISP 안전한 부분집합 해석기 및 PC 라이브러리 지원(규칙 기반 → Gemini API → Antigravity SDK(읽기 전용) 순서로 대체, 로컬 Ollama는 직접 고를 때만)
 - **자동화**: 2D 파라미터 블록(내장 6종 + 회사 템플릿), 명령 스크립트(`.axs`)·저널, 화면 내 AX-LISP·VBA 매크로, Python SDK(`sdk/axcad.py`) · `.NET C# SDK`(`sdk/dotnet`)
-- **언더레이**: PDF·DWFx 참조 도면 부착(`PDFATTACH`, 정렬·클립·스냅)·벡터 가져오기(`PDFIMPORT`) 및 이미지 오버레이(PNG/JPG/SVG/WEBP/BMP, 자동 트레이스·자동 치수 기입)
+- **언더레이**: PDF·DWFx 참조 도면 부착(`PDFATTACH`, 정렬·클립·스냅)·벡터 가져오기(`PDFIMPORT`) 및 이미지 오버레이(PNG/JPG/SVG/WEBP/BMP, 자동 트레이스·자동 치수 기입), 치수 없는 평면도 따라 그리기와 벽·실 면적 계산, 레이어별 일괄 돌출로 3D 전환
 - **패치 업데이트**: Ed25519 서명 패치, 앱 화면 "업데이트"(검사 → 백업 → 교체 → 재시작, 실패 시 자동 원복)
 
 ## 구조
@@ -51,7 +59,7 @@ backend/     FastAPI api(routes_*) · db(Alembic 마이그레이션 0001~0048) �
 frontend/    Next.js 15 · React 19 · TypeScript · Tailwind CSS v4 · Three.js · Canvas 2D
 sdk/         Python SDK(표준 라이브러리) · .NET C# SDK(`sdk/dotnet`) · 예제
 installer/   Windows 설치본 · 서명 패치(patcher.py) · 릴리스 노트(`1.0.0`~`3.0.0`)
-deploy/      docker compose(개발·CI용 배포 패키지)
+deploy/      docker compose(개발·CI용 배포 패키지) · api.Dockerfile(웹 데모 API, `render.yaml`)
 tests/       pytest(도면 샘플 기반 기하·견적·CAM·CAE 검증)
 docs/        7단계 개발 문서 · 거버넌스(`AGENT_CONTRACT`, `RACI`) · 설치·UAT·인계 가이드
 ```
@@ -81,6 +89,12 @@ pnpm --dir frontend typecheck && pnpm --dir frontend lint && pnpm --dir frontend
 - **개발자**: GitHub Actions **Windows release**(수동 실행, `main` 브랜치, `release` 환경 승인)가 설치본과 서명 패치를 만든다. 변경 내역은 `installer/release-notes/<버전>.txt`.
 - 작은 패치는 설치본과 Python 런타임이 같아야 한다(빌드 작업 폴더를 `dist\stage`로 고정한 이유, BUG-53).
 - 서명 개인키는 저장소에 두지 않는다(GitHub `release` 환경 시크릿 `AXCAD_PATCH_KEY`). 공개키는 `installer/patch_pub.hex`.
+
+## 웹 데모 배포
+
+- **화면**: Vercel 프로젝트(루트 `frontend/`, `vercel.json`)가 `main`에 병합될 때마다 운영 배포한다. `/api/*`는 `AXCAD_API_ORIGIN`(Render API 주소)으로 넘긴다.
+- **API**: `render.yaml`(Render 무료, 싱가포르, `autoDeploy: false`). 백엔드가 바뀌면 Render에서 수동 배포하고, 시작할 때 `alembic upgrade head`를 실행한다. DB는 Neon Postgres.
+- **잠듦**: 무료 플랜은 15분 동안 요청이 없으면 잠들고 깨어나는 데 1~2분 걸린다. 화면은 이 동안 기다렸다가 조회·로그인을 다시 시도하고, 저장은 다시 해 달라고 안내한다. `.github/workflows/keep-api-warm.yml`이 평일 09:00~18:50(KST) 10분마다 `/api/health`를 불러 깨워 둔다.
 
 ## 문서
 
