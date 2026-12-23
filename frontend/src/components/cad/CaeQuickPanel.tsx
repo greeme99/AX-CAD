@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { btn2, btnPrimary, Err, field, Field, Modal } from "@/components/ui";
 import { api, download, errText } from "@/lib/api";
-import { AXES, defaultMesh, MATERIALS, quickProblem, SIDES, studyBody, verdict, type Axis, type Side } from "@/lib/cad/caeQuick";
+import { AXES, defaultMesh, historyLine, MATERIALS, quickProblem, SIDES, studyBody, verdict, type Axis, type PastStudy, type Side } from "@/lib/cad/caeQuick";
 import type { CaeResultData } from "@/lib/cad/cae";
 import type { BBox } from "@/lib/cad/mesh";
 
@@ -24,6 +24,18 @@ export default function CaeQuickPanel({ docId, featureId, name, bbox, onClose, o
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [study, setStudy] = useState<Study | null>(null);
+  const [past, setPast] = useState<PastStudy[] | null>(null); // 12/23: this body's earlier studies, newest first
+
+  const loadPast = useCallback(
+    () =>
+      api<{ studies: PastStudy[] }>(`/documents/${encodeURIComponent(docId)}/cae/studies?feature_id=${featureId}&limit=10`)
+        .then((r) => setPast(r.studies))
+        .catch(() => setPast([])),
+    [docId, featureId],
+  );
+  useEffect(() => {
+    void loadPast();
+  }, [loadPast]);
 
   const material = MATERIALS.find((m) => m.material_code === mat) ?? MATERIALS[0];
   const input = { featureId, bbox, fixed, loaded, forceN: Number(force), dir, sign, material, meshMm: Number(meshMm) };
@@ -42,6 +54,7 @@ export default function CaeQuickPanel({ docId, featureId, name, bbox, onClose, o
       setErr(errText(e));
     } finally {
       setBusy(false);
+      void loadPast();
     }
   }
 
@@ -121,6 +134,25 @@ export default function CaeQuickPanel({ docId, featureId, name, bbox, onClose, o
               절점 {num(study.node_count, 0)} · 요소 {num(study.element_count, 0)}
             </p>
           </section>
+        )}
+        {past && past.length > 0 && (
+          <details className="rounded-md border border-line p-2" open={!study}>
+            <summary className="cursor-pointer text-sm font-medium">지난 해석 {past.length}건</summary>
+            <ul className="mt-1 space-y-1">
+              {past.map((p) => (
+                <li key={p.study_id} className="flex items-center justify-between gap-2 text-xs">
+                  <span className={study?.study_id === p.study_id ? "font-semibold" : ""}>
+                    #{p.study_id} {historyLine(p, bbox)}
+                  </span>
+                  {p.status === "SOLVED" && (
+                    <button type="button" className={btn2} disabled={busy || study?.study_id === p.study_id} onClick={() => (setErr(null), setStudy(p))}>
+                      열기
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </details>
         )}
         <div className="flex justify-end gap-2">
           {study && onShow && (

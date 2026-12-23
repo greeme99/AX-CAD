@@ -6,15 +6,16 @@ import io
 import json
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
+from sqlalchemy import select
 
 from backend.api.auth import CurrentUser, Db, get_document, need
 from backend.api.common import ApiError, body
@@ -405,6 +406,25 @@ def solve_cae_study(
     db.commit()
     db.refresh(row)
     return body(_study_dict(row))
+
+
+@router.get("/api/documents/{doc_id}/cae/studies")
+def list_cae_studies(
+    doc_id: int,
+    db: Db,
+    user: CurrentUser,
+    feature_id: Annotated[int | None, Query(ge=1)] = None,
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+) -> dict[str, Any]:
+    """12/23: the document's past studies, newest first, so a solved one can be opened again."""
+    doc = get_document(db, user, doc_id)
+    q = select(CaeStudy).where(CaeStudy.document_id == doc.document_id)
+    if feature_id is not None:
+        q = q.where(CaeStudy.feature_id == feature_id)
+    rows = db.scalars(q.order_by(CaeStudy.created_at.desc(), CaeStudy.study_id.desc()).limit(limit))
+    return body(
+        {"studies": [{**_study_dict(r), "created_at": r.created_at.isoformat()} for r in rows]}
+    )
 
 
 @router.get("/api/cae/studies/{study_id}")
