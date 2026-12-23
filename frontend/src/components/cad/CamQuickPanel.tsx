@@ -1,10 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import type * as THREE from "three";
+import CamPanel from "@/components/cad/CamPanel";
 import { btn2, btnPrimary, Err, field, Field, Modal } from "@/components/ui";
-import { api, errText } from "@/lib/api";
+import { api, download, errText } from "@/lib/api";
 import type { CamToolpathData } from "@/lib/cad/cam";
-import { cycleText, drills, endmills, initialPlan, planOps, POSTS, type CamTool, type Plan, type Post, type Recognized } from "@/lib/cad/camQuick";
+import { cycleText, drills, endmills, initialPlan, planOps, POSTS, programOk, type CamTool, type Plan, type Post, type Recognized } from "@/lib/cad/camQuick";
 import type { BBox } from "@/lib/cad/mesh";
 
 type Setup = { setup_id: number; post_target: Post };
@@ -160,5 +162,29 @@ export default function CamQuickPanel({ docId, featureId, name, bbox, onClose, o
         )}
       </div>
     </Modal>
+  );
+}
+
+/** The built toolpath over the model: play it back, then download the G-code for the chosen post. */
+export function CamPathView({ toolpath, onGroup, onClose }: { toolpath: CamToolpathData; onGroup: (g: THREE.Object3D | null) => void; onClose: () => void }) {
+  const [err, setErr] = useState<string | null>(null);
+  return (
+    <div role="dialog" aria-label="공구 경로 표시" className="absolute top-3 right-3 w-80 space-y-1">
+      <div className="flex justify-end">
+        <button type="button" className="rounded bg-card px-2 py-0.5 text-xs text-muted-foreground shadow hover:text-foreground" onClick={onClose}>
+          닫기
+        </button>
+      </div>
+      <CamPanel
+        toolpath={toolpath}
+        onGroup={onGroup}
+        onDownloadGcode={(prog) => {
+          setErr(null);
+          if (!programOk(prog)) return setErr("프로그램 이름은 영문·숫자·_ . - 로 32자까지 씁니다 (예: O0001).");
+          download(`/cam/setups/${toolpath.setup_id}/gcode?program_name=${encodeURIComponent(prog)}`, `${prog}.nc`).catch((e) => setErr(errText(e)));
+        }}
+      />
+      <Err text={err} />
+    </div>
   );
 }

@@ -78,6 +78,8 @@ import AssemblyWorkbench from "@/components/cad/AssemblyWorkbench";
 import Photo3dDialog from "@/components/cad/Photo3dDialog";
 import CaeQuickPanel from "@/components/cad/CaeQuickPanel";
 import CaeResultOverlay from "@/components/cad/CaeResultOverlay";
+import CamQuickPanel, { CamPathView } from "@/components/cad/CamQuickPanel";
+import type { CamToolpathData } from "@/lib/cad/cam";
 import type { CaeResultData } from "@/lib/cad/cae";
 import type { Object3D } from "three";
 import SheetDialog from "@/components/cad/SheetDialog";
@@ -1417,6 +1419,10 @@ function Workbench({
   // S1 2단계: a solved study drawn over the model; the analysed body is hidden while it shows
   const [caeView, setCaeView] = useState<{ featureId: number; result: CaeResultData } | null>(null);
   const [caeDrawing, setCaeDrawing] = useState<Object3D | null>(null);
+  // CAM 간이 가공: holes and pockets of the selected body as a 2.5D toolpath, played over the model
+  const [cam, setCam] = useState(false);
+  const [camPath, setCamPath] = useState<CamToolpathData | null>(null);
+  const [camDrawing, setCamDrawing] = useState<Object3D | null>(null);
   const toggleMeasure = (s: Sig) => setMeasure((m) => m && { ...m, picks: m.picks.some((x) => sigKey(x) === sigKey(s)) ? m.picks.filter((x) => sigKey(x) !== sigKey(s)) : [...m.picks, s].slice(-MAX_PICKS) });
   const focus = refPick?.bodyId ?? measure?.bodyId ?? null;
   const key = (f: Feature) => `${f.feature_id}:${f.updated_at}`;
@@ -1711,6 +1717,15 @@ function Workbench({
                   >
                     구조 해석
                   </button>
+                  <button
+                    type="button"
+                    disabled={!canEdit || !sel || !drawn(sel) || !meshes[key(sel)]}
+                    title={sel && drawn(sel) ? "선택한 형상의 구멍·포켓을 찾아 공구 경로와 G코드를 만듭니다" : "화면에 보이는 형상을 먼저 선택하세요"}
+                    onClick={() => setCam(true)}
+                    className={btn2}
+                  >
+                    가공 경로
+                  </button>
                   <label className={`${btn2} cursor-pointer has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50`}>
                     가져오기
                     <input
@@ -1760,7 +1775,7 @@ function Workbench({
               refPick={viewPick}
               zebraId={zebra ? selectedId : null}
               cloud={cloud}
-              extra={caeDrawing}
+              extra={caeDrawing ?? camDrawing}
               onFacePick={
                 facePick
                   ? (point, normal) => {
@@ -1771,6 +1786,7 @@ function Workbench({
               }
             />
             {measure && <MeasurePanel bodyId={measure.bodyId} picks={measure.picks} onClose={() => setMeasure(null)} />}
+            {camPath && !caeView && !measure && <CamPathView key={camPath.setup_id} toolpath={camPath} onGroup={setCamDrawing} onClose={() => setCamPath(null)} />}
             {caeView && !measure && <CaeResultOverlay key={caeView.result.study_id} result={caeView.result} onGroup={setCaeDrawing} onClose={() => setCaeView(null)} />}
             {refPick && (
               <div role="dialog" aria-label="3D 선택" className="absolute top-3 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-md border border-line bg-card px-3 py-2 text-sm shadow">
@@ -1914,8 +1930,24 @@ function Workbench({
           bbox={meshes[key(sel)].bbox}
           onClose={() => setCae(false)}
           onShow={(result) => {
+            setCamPath(null);
             setCaeView({ featureId: sel.feature_id, result });
             setCae(false);
+          }}
+        />
+      )}
+      {cam && sel && meshes[key(sel)] && (
+        <CamQuickPanel
+          key={sel.feature_id}
+          docId={docId}
+          featureId={sel.feature_id}
+          name={`#${sel.seq} ${sel.feature_type}`}
+          bbox={meshes[key(sel)].bbox}
+          onClose={() => setCam(false)}
+          onShow={(tp) => {
+            setCaeView(null);
+            setCamPath(tp);
+            setCam(false);
           }}
         />
       )}
