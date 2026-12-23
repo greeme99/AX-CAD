@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { companyText, copyBuiltin, parseCompany } from "./companyBlocks";
+import { companyText, copyBuiltin, parseCompany, toEditorDef, withDynamic } from "./companyBlocks";
 
 const builtin = new Set(["DOOR", "WINDOW"]);
 
@@ -33,5 +33,29 @@ describe("copyBuiltin", () => {
   it("copies under a free CO_ name in the 회사 category", () => {
     expect(copyBuiltin({ name: "DOOR", builtin: true, category: "창호·문", label: "문" }, new Set())).toEqual({ name: "CO_DOOR", category: "회사", label: "문" });
     expect(copyBuiltin({ name: "DOOR" }, new Set(["CO_DOOR"])).name).toBe("CO_DOOR_2");
+  });
+});
+
+describe("block editor link", () => {
+  const T = {
+    name: "SLIDE_PLATE",
+    label: "판",
+    params: [{ name: "W", label: "폭", default: 100, min: 20, max: 500 }],
+    entities: [{ type: "RECT", x: "0", y: "0", w: "W", h: "50" }],
+    dynamic: { actions: [{ action_type: "Move", trigger_param: "W" }], grips: [] },
+  };
+  it("opens a template with its parameters as linear ones and its saved actions", () => {
+    const d = toEditorDef(T);
+    expect(d.dynamic_params).toEqual([{ name: "W", param_type: "Linear", label: "폭", default: 100, min: 20, max: 500 }]);
+    expect(d.base_entities.length).toBe(1);
+    expect(d.actions.length).toBe(1);
+    expect(d.states).toEqual([]);
+  });
+  it("puts the editor's actions back on that template only, and drops an empty part", () => {
+    const other = { name: "OTHER", params: [] };
+    const out = withDynamic([T, other], "SLIDE_PLATE", [{ action_type: "Rotate" }], []);
+    expect(out[0].dynamic).toEqual({ actions: [{ action_type: "Rotate" }], grips: [] });
+    expect(out[1]).toBe(other);
+    expect("dynamic" in withDynamic([T], "SLIDE_PLATE", [], [])[0]).toBe(false);
   });
 });

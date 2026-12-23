@@ -21,6 +21,7 @@ from core.dxf.param_blocks import (
     PARAM_RE,
     ParamBlockError,
     _ev,
+    _formula,
     _geom,
     _num,
 )
@@ -367,6 +368,133 @@ _ACTION_DISPATCH = {
 }
 
 
+def apply_actions(
+    geoms: list[dict[str, Any]],
+    actions: list[dict[str, Any]],
+    env: dict[str, Decimal],
+    order: list[int] | None = None,
+) -> list[dict[str, Any]]:
+    """Run actions over drawn geometry, in `order` (default: as listed). An action with no entity
+    numbers acts on every entity (12/23: an empty list used to make the action do nothing)."""
+    for ai in range(len(actions)) if order is None else order:
+        if not 0 <= ai < len(actions):
+            continue
+        action = actions[ai]
+        affected = action.get("entities") or list(range(len(geoms)))
+        handler = _ACTION_DISPATCH.get(action["action_type"])
+        if handler:
+            geoms = handler(geoms, action, env, affected)
+    return geoms
+
+
+def graph_order(actions: list[dict[str, Any]]) -> list[int]:
+    """Action numbers in evaluation-graph order: grouped by trigger parameter, as evaluate_instance."""
+    graph: dict[str, list[int]] = {}
+    for i, a in enumerate(actions):
+        if a.get("trigger_param"):
+            graph.setdefault(a["trigger_param"], []).append(i)
+    return [i for ais in graph.values() for i in ais]
+
+
+# 12/23 블록 편집기 통합: a company template (core/dxf/param_blocks) may carry the actions and
+# grips of the dynamic block editor under "dynamic". They run on every placement, so they are
+# checked strictly here: only the actions that do something, numbers that are numbers, formulas
+# over the template's own parameters, entity numbers in range.
+TEMPLATE_ACTIONS = ("Move", "Scale", "Rotate", "Flip", "Stretch")
+MAX_FRAME_POINTS = 50
+
+
+def _pt(v: Any, what: str) -> list[float]:
+    if (
+        not isinstance(v, list | tuple)
+        or len(v) != 2
+        or not all(_num(c) and abs(c) <= 1e7 for c in v)
+    ):
+        raise ParamBlockError(f"{what}은(는) [x, y] 숫자 두 개입니다")
+    return [float(v[0]), float(v[1])]
+
+
+def validate_template_dynamic(t: dict[str, Any], dyn: Any) -> dict[str, Any]:
+    """The {"actions", "grips"} of a validated company template `t`, normalised."""
+    if not isinstance(dyn, dict) or set(dyn) - {"actions", "grips"}:
+        raise ParamBlockError("dynamic은 {actions, grips} 형식입니다")
+    actions, grips = dyn.get("actions", []), dyn.get("grips", [])
+    if not isinstance(actions, list) or len(actions) > MAX_ACTIONS:
+        raise ParamBlockError(f"동작은 {MAX_ACTIONS}개 이내입니다")
+    if not isinstance(grips, list) or len(grips) > MAX_GRIPS:
+        raise ParamBlockError(f"그립은 {MAX_GRIPS}개 이내입니다")
+    names = {p["name"] for p in t["params"]}
+    for i, a in enumerate(actions, start=1):
+        if not isinstance(a, dict) or a.get("action_type") not in TEMPLATE_ACTIONS:
+            raise ParamBlockError(
+                f"{i}번째 동작: 유형은 {', '.join(TEMPLATE_ACTIONS)} 중 하나입니다"
+            )
+        if not a.get("trigger_param"):
+            # the editor's preview runs only triggered actions (eval_graph); placement does the same
+            raise ParamBlockError(f"{i}번째 동작: 어떤 매개변수가 움직일지(트리거)를 고르세요")
+        ents = a.get("entities", [])
+        if not isinstance(ents, list) or not all(
+            isinstance(n, int) and not isinstance(n, bool) and 0 <= n < MAX_GEOMS for n in ents
+        ):
+            raise ParamBlockError(f"{i}번째 동작: 대상은 0~{MAX_GEOMS - 1} 엔티티 번호입니다")
+        for k in ("distance_x", "distance_y", "scale_expr", "angle_expr"):
+            if k in a:
+                _formula(a[k], names)
+        if "base_point" in a:
+            _pt(a["base_point"], f"{i}번째 동작의 기준점")
+        if "mirror_line" in a:
+            ml = a["mirror_line"]
+            if not isinstance(ml, list) or len(ml) != 2:
+                raise ParamBlockError(f"{i}번째 동작: 대칭선은 점 두 개입니다")
+            pts = [_pt(q, f"{i}번째 동작의 대칭선 점") for q in ml]
+            if pts[0] == pts[1]:
+                raise ParamBlockError(f"{i}번째 동작: 대칭선의 두 점이 같습니다")
+        if "stretch_frame" in a:
+            fr = a["stretch_frame"]
+            if not isinstance(fr, list) or not 3 <= len(fr) <= MAX_FRAME_POINTS:
+                raise ParamBlockError(f"{i}번째 동작: 신축 틀은 점 3~{MAX_FRAME_POINTS}개입니다")
+            for q in fr:
+                _pt(q, f"{i}번째 동작의 신축 틀 점")
+    for i, g in enumerate(grips, start=1):
+        if not isinstance(g, dict):
+            raise ParamBlockError(f"{i}번째 그립 형식이 틀렸습니다")
+        for k in ("position_x", "position_y"):
+            _formula(str(g.get(k, "0")), names)
+        ai = g.get("action_index")
+        if ai is not None and (
+            not isinstance(ai, int) or isinstance(ai, bool) or not 0 <= ai < len(actions)
+        ):
+            raise ParamBlockError(f"{i}번째 그립: 연결 동작 번호가 범위를 벗어납니다")
+        if not isinstance(g.get("tooltip", ""), str) or len(g.get("tooltip", "")) > 50:
+            raise ParamBlockError(f"{i}번째 그립: 설명은 50자 이내입니다")
+    v = validate_dynamic_block(
+        {
+            "name": t["name"],
+            "dynamic_params": [
+                {
+                    "name": p["name"],
+                    "param_type": "Linear",
+                    "label": p.get("label", p["name"]),
+                    "default": p["default"],
+                    "min": p["min"],
+                    "max": p["max"],
+                }
+                for p in t["params"]
+            ],
+            "actions": actions,
+            "grips": [
+                {
+                    **g,
+                    "position_x": str(g.get("position_x", "0")),
+                    "position_y": str(g.get("position_y", "0")),
+                }
+                for g in grips
+            ],
+        }
+    )
+    return {"actions": v["actions"], "grips": v["grips"]}
+
+
 def evaluate_instance(
     block_def: dict[str, Any],
     param_values: dict[str, Any],
@@ -420,18 +548,8 @@ def evaluate_instance(
             raise ParamBlockError(f"블록 엔티티는 {MAX_GEOMS}개까지")
 
     # Apply actions in evaluation graph order (topological)
-    executed: set[int] = set()
-    for action_indices in eval_graph.values():
-        for ai in action_indices:
-            if ai in executed or ai >= len(actions):
-                continue
-            executed.add(ai)
-            action = actions[ai]
-            atype = action["action_type"]
-            affected = action.get("entities", list(range(len(geoms))))
-            handler = _ACTION_DISPATCH.get(atype)
-            if handler:
-                geoms = handler(geoms, action, env, affected)
+    order = list(dict.fromkeys(ai for ais in eval_graph.values() for ai in ais))
+    geoms = apply_actions(geoms, actions, env, order)
 
     # Compute grip positions
     grip_points = []

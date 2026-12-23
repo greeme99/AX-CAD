@@ -3,6 +3,7 @@
 import { useCallback, useState } from "react";
 import { btn2, btnPrimary, Err, field, Modal, Field } from "@/components/ui";
 import { api } from "@/lib/api";
+import { ACTION_TYPES, defaultAction, parseEntities, parsePoints, pointsText } from "@/lib/blockEditor";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -32,6 +33,7 @@ type Action = {
   angle_expr?: string;
   mirror_line?: number[][];
   stretch_frame?: number[][];
+  [k: string]: unknown;
 };
 
 type Grip = {
@@ -70,17 +72,6 @@ const PARAM_TYPES: Record<string, string> = {
   Alignment: "정렬",
 };
 
-const ACTION_TYPES: Record<string, string> = {
-  Move: "이동",
-  Scale: "축척",
-  Stretch: "신축",
-  PolarStretch: "극 신축",
-  Rotate: "회전",
-  Flip: "반전",
-  Array: "배열",
-  Lookup: "검색",
-};
-
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
@@ -93,20 +84,24 @@ interface Props {
     base_entities: Entity[];
     states: string[];
     dynamic_params: DynParam[];
-    actions: Action[];
-    grips: Grip[];
+    // stored JSON (a company template's "dynamic" part), read as the editor's actions and grips
+    actions: Record<string, unknown>[];
+    grips: Record<string, unknown>[];
   };
   onClose: () => void;
   onSave: (def: Record<string, unknown>, result: EvalResult) => void;
+  /** 12/23 회사 블록 통합: the parameters and entities come from the company template's JSON and
+   * stay as they are; here only actions and grips are edited. */
+  lockParams?: boolean;
 }
 
-export default function BlockEditorDialog({ initialDef, onClose, onSave }: Props) {
+export default function BlockEditorDialog({ initialDef, onClose, onSave, lockParams = false }: Props) {
   const [name, setName] = useState(initialDef?.name ?? "");
   const [label, setLabel] = useState(initialDef?.label ?? "");
   const [category, setCategory] = useState(initialDef?.category ?? "기계");
   const [params, setParams] = useState<DynParam[]>(initialDef?.dynamic_params ?? []);
-  const [actions, setActions] = useState<Action[]>(initialDef?.actions ?? []);
-  const [grips, setGrips] = useState<Grip[]>(initialDef?.grips ?? []);
+  const [actions, setActions] = useState<Action[]>((initialDef?.actions ?? []) as Action[]);
+  const [grips, setGrips] = useState<Grip[]>((initialDef?.grips ?? []) as Grip[]);
   const [entities] = useState<Entity[]>(initialDef?.base_entities ?? []);
   const [states] = useState<string[]>(initialDef?.states ?? []);
 
@@ -121,7 +116,10 @@ export default function BlockEditorDialog({ initialDef, onClose, onSave }: Props
 
   // -- add action form
   const [aaType, setAaType] = useState("Move");
-  const [aaTrigger, setAaTrigger] = useState("");
+  const [aaTrigger, setAaTrigger] = useState(initialDef?.dynamic_params[0]?.name ?? "");
+  const [fieldErr, setFieldErr] = useState<string | null>(null);
+  const updateAction = (i: number, patch: Partial<Action>) => setActions((prev) => prev.map((a, j) => (j === i ? { ...a, ...patch } : a)));
+  const updateGrip = (i: number, patch: Partial<Grip>) => setGrips((prev) => prev.map((g, j) => (j === i ? { ...g, ...patch } : g)));
 
   const buildDef = useCallback(
     () => ({
@@ -191,17 +189,8 @@ export default function BlockEditorDialog({ initialDef, onClose, onSave }: Props
 
   // Add action
   const addAction = () => {
-    setActions((prev) => [
-      ...prev,
-      {
-        action_type: aaType,
-        trigger_param: aaTrigger,
-        entities: [],
-        distance_x: "0",
-        distance_y: "0",
-      },
-    ]);
-    setAaTrigger("");
+    if (!aaTrigger) return;
+    setActions((prev) => [...prev, defaultAction(aaType, aaTrigger) as Action]);
   };
 
   // Add grip
@@ -242,17 +231,19 @@ export default function BlockEditorDialog({ initialDef, onClose, onSave }: Props
         {/* Block info */}
         <div className="flex items-end gap-3">
           <Field label="블록 이름">
-            <input value={name} onChange={(e) => setName(e.target.value)} className={`${field} w-32`} placeholder="MY_BLOCK" />
+            <input value={name} disabled={lockParams} onChange={(e) => setName(e.target.value)} className={`${field} w-32`} placeholder="MY_BLOCK" />
           </Field>
           <Field label="표시 이름">
-            <input value={label} onChange={(e) => setLabel(e.target.value)} className={`${field} w-32`} placeholder="내 블록" />
+            <input value={label} disabled={lockParams} onChange={(e) => setLabel(e.target.value)} className={`${field} w-32`} placeholder="내 블록" />
           </Field>
           <Field label="카테고리">
-            <input value={category} onChange={(e) => setCategory(e.target.value)} className={`${field} w-24`} placeholder="기계" />
+            <input value={category} disabled={lockParams} onChange={(e) => setCategory(e.target.value)} className={`${field} w-24`} placeholder="기계" />
           </Field>
         </div>
 
         <Err text={err} />
+        <Err text={fieldErr} />
+        {lockParams && <p className="text-xs text-muted-foreground">매개변수·엔티티는 회사 블록 JSON에서 고칩니다. 여기서는 매개변수가 바뀔 때 엔티티를 움직이는 동작과 그립을 정합니다. 엔티티 번호는 JSON의 entities 순서(0부터)입니다.</p>}
 
         {/* Parameters */}
         <details open>
@@ -269,45 +260,108 @@ export default function BlockEditorDialog({ initialDef, onClose, onSave }: Props
                 <button type="button" className="text-xs text-blue-500" onClick={() => addGrip(p.name)}>
                   +그립
                 </button>
-                <button type="button" className="text-red-500" onClick={() => setParams((prev) => prev.filter((_, j) => j !== i))}>
-                  ×
-                </button>
+                {!lockParams && (
+                  <button type="button" className="text-red-500" onClick={() => setParams((prev) => prev.filter((_, j) => j !== i))}>
+                    ×
+                  </button>
+                )}
               </div>
             ))}
           </div>
-          <div className="mt-2 flex items-end gap-2">
-            <Field label="이름">
-              <input value={apName} onChange={(e) => setApName(e.target.value)} className={`${field} w-24`} placeholder="W" />
-            </Field>
-            <Field label="유형">
-              <select value={apType} onChange={(e) => setApType(e.target.value)} className={`${field} w-24`}>
-                {Object.entries(PARAM_TYPES).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="기본값">
-              <input value={apDefault} onChange={(e) => setApDefault(e.target.value)} className={`${field} w-20`} />
-            </Field>
-            <button type="button" className={btn2} onClick={addParam}>
-              추가
-            </button>
-          </div>
+          {!lockParams && (
+            <div className="mt-2 flex items-end gap-2">
+              <Field label="이름">
+                <input value={apName} onChange={(e) => setApName(e.target.value)} className={`${field} w-24`} placeholder="W" />
+              </Field>
+              <Field label="유형">
+                <select value={apType} onChange={(e) => setApType(e.target.value)} className={`${field} w-24`}>
+                  {Object.entries(PARAM_TYPES).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="기본값">
+                <input value={apDefault} onChange={(e) => setApDefault(e.target.value)} className={`${field} w-20`} />
+              </Field>
+              <button type="button" className={btn2} onClick={addParam}>
+                추가
+              </button>
+            </div>
+          )}
         </details>
 
         {/* Actions */}
-        <details>
+        <details open={lockParams}>
           <summary className="cursor-pointer font-medium">액션 ({actions.length})</summary>
           <div className="mt-2 max-h-40 space-y-1 overflow-auto">
             {actions.map((a, i) => (
-              <div key={i} className="flex items-center gap-2 rounded border border-line px-2 py-1">
-                <span className="rounded bg-muted px-1 text-xs">{ACTION_TYPES[a.action_type] ?? a.action_type}</span>
-                <span className="flex-1 text-xs text-muted-foreground">
-                  트리거: {a.trigger_param || "(없음)"}
+              <div key={i} className="flex flex-wrap items-center gap-2 rounded border border-line px-2 py-1 text-xs">
+                <span className="rounded bg-muted px-1">
+                  {i}. {ACTION_TYPES[a.action_type] ?? a.action_type}
                 </span>
-                <button type="button" className="text-red-500" onClick={() => setActions((prev) => prev.filter((_, j) => j !== i))}>
+                <select aria-label={`${i}번 동작 트리거`} value={a.trigger_param} onChange={(e) => updateAction(i, { trigger_param: e.target.value })} className={`${field} w-20 py-0.5`}>
+                  {params.map((p) => (
+                    <option key={p.name} value={p.name}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  aria-label={`${i}번 동작 대상 엔티티`}
+                  defaultValue={(a.entities ?? []).join(", ")}
+                  placeholder="대상 번호, 비우면 전체"
+                  onBlur={(e) => {
+                    const v = parseEntities(e.target.value);
+                    setFieldErr(v ? null : `${i}번 동작: 대상은 0 이상의 엔티티 번호를 쉼표로 씁니다`);
+                    if (v) updateAction(i, { entities: v });
+                  }}
+                  className={`${field} w-36 py-0.5`}
+                />
+                {(a.action_type === "Move" || a.action_type === "Stretch") && (
+                  <>
+                    <input aria-label={`${i}번 동작 X 이동식`} value={String(a.distance_x ?? "0")} onChange={(e) => updateAction(i, { distance_x: e.target.value })} className={`${field} w-24 py-0.5 font-mono`} placeholder="ΔX 식" />
+                    <input aria-label={`${i}번 동작 Y 이동식`} value={String(a.distance_y ?? "0")} onChange={(e) => updateAction(i, { distance_y: e.target.value })} className={`${field} w-24 py-0.5 font-mono`} placeholder="ΔY 식" />
+                  </>
+                )}
+                {(a.action_type === "Scale" || a.action_type === "Rotate") && (
+                  <>
+                    <input
+                      aria-label={`${i}번 동작 기준점`}
+                      defaultValue={pointsText([a.base_point ?? [0, 0]])}
+                      onBlur={(e) => {
+                        const v = parsePoints(e.target.value);
+                        setFieldErr(v && v.length === 1 ? null : `${i}번 동작: 기준점은 x,y 숫자 두 개입니다`);
+                        if (v && v.length === 1) updateAction(i, { base_point: v[0] });
+                      }}
+                      className={`${field} w-20 py-0.5 font-mono`}
+                      placeholder="기준 x,y"
+                    />
+                    <input
+                      aria-label={`${i}번 동작 ${a.action_type === "Scale" ? "배율" : "각도"}식`}
+                      value={String((a.action_type === "Scale" ? a.scale_expr : a.angle_expr) ?? "")}
+                      onChange={(e) => updateAction(i, a.action_type === "Scale" ? { scale_expr: e.target.value } : { angle_expr: e.target.value })}
+                      className={`${field} w-24 py-0.5 font-mono`}
+                      placeholder={a.action_type === "Scale" ? "배율 식" : "각도(°) 식"}
+                    />
+                  </>
+                )}
+                {(a.action_type === "Flip" || a.action_type === "Stretch") && (
+                  <input
+                    aria-label={`${i}번 동작 ${a.action_type === "Flip" ? "대칭선" : "신축 틀"}`}
+                    defaultValue={pointsText(a.action_type === "Flip" ? a.mirror_line : a.stretch_frame)}
+                    onBlur={(e) => {
+                      const v = parsePoints(e.target.value);
+                      const ok = !!v && (a.action_type === "Flip" ? v.length === 2 : v.length >= 3);
+                      setFieldErr(ok ? null : `${i}번 동작: ${a.action_type === "Flip" ? "대칭선은 점 두 개(x,y; x,y)" : "신축 틀은 점 3개 이상"}입니다`);
+                      if (ok && v) updateAction(i, a.action_type === "Flip" ? { mirror_line: v } : { stretch_frame: v });
+                    }}
+                    className={`${field} w-44 py-0.5 font-mono`}
+                    placeholder={a.action_type === "Flip" ? "x,y; x,y" : "x,y; x,y; x,y"}
+                  />
+                )}
+                <button type="button" className="ml-auto text-red-500" onClick={() => setActions((prev) => prev.filter((_, j) => j !== i))}>
                   ×
                 </button>
               </div>
@@ -325,7 +379,7 @@ export default function BlockEditorDialog({ initialDef, onClose, onSave }: Props
             </Field>
             <Field label="트리거 파라미터">
               <select value={aaTrigger} onChange={(e) => setAaTrigger(e.target.value)} className={`${field} w-24`}>
-                <option value="">(없음)</option>
+                <option value="">고르세요</option>
                 {params.map((p) => (
                   <option key={p.name} value={p.name}>
                     {p.name}
@@ -333,7 +387,7 @@ export default function BlockEditorDialog({ initialDef, onClose, onSave }: Props
                 ))}
               </select>
             </Field>
-            <button type="button" className={btn2} onClick={addAction}>
+            <button type="button" className={btn2} disabled={!aaTrigger} onClick={addAction}>
               추가
             </button>
           </div>
@@ -346,7 +400,8 @@ export default function BlockEditorDialog({ initialDef, onClose, onSave }: Props
             {grips.map((g, i) => (
               <div key={i} className="flex items-center gap-2 rounded border border-line px-2 py-1">
                 <span className="rounded bg-muted px-1 text-xs">{g.grip_type}</span>
-                <span className="font-mono text-xs">({g.position_x}, {g.position_y})</span>
+                <input aria-label={`${i}번 그립 X 식`} value={g.position_x} onChange={(e) => updateGrip(i, { position_x: e.target.value })} className={`${field} w-20 py-0.5 font-mono text-xs`} />
+                <input aria-label={`${i}번 그립 Y 식`} value={g.position_y} onChange={(e) => updateGrip(i, { position_y: e.target.value })} className={`${field} w-20 py-0.5 font-mono text-xs`} />
                 <span className="flex-1 text-xs text-muted-foreground">→ {g.param || "(없음)"}</span>
                 <button type="button" className="text-red-500" onClick={() => setGrips((prev) => prev.filter((_, j) => j !== i))}>
                   ×
@@ -382,8 +437,8 @@ export default function BlockEditorDialog({ initialDef, onClose, onSave }: Props
           <button type="button" className={btn2} onClick={onClose}>
             닫기
           </button>
-          <button type="button" className={btnPrimary} onClick={handleSave} disabled={!name}>
-            저장
+          <button type="button" className={btnPrimary} onClick={handleSave} disabled={!name || !!fieldErr}>
+            {lockParams ? "블록에 넣기" : "저장"}
           </button>
         </div>
       </div>

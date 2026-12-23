@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.api.auth import CurrentUser, need
 from backend.api.common import ApiError, body
+from core.dxf import dynamic_blocks as dyn
 from core.dxf import param_blocks as pb
 
 router = APIRouter()
@@ -39,6 +40,14 @@ def _path() -> Path:
     return Path(main.VAR_DIR) / "param_blocks.json"
 
 
+def _check(t: Any) -> dict[str, Any]:
+    """A company template as stored, with the editor's actions and grips (12/23) when it has them."""
+    v = pb.validate(t)
+    if isinstance(t, dict) and t.get("dynamic") is not None:
+        v["dynamic"] = dyn.validate_template_dynamic(v, t["dynamic"])
+    return v
+
+
 _cache: tuple[tuple[str, int, int], list[dict[str, Any]]] | None = None
 
 
@@ -60,7 +69,7 @@ def _user() -> list[dict[str, Any]]:
     out = []
     for t in data if isinstance(data, list) else []:
         try:
-            out.append(pb.validate(t))
+            out.append(_check(t))
         except pb.ParamBlockError:
             continue  # an edited file with a bad entry loses that entry, not the list
     _cache = (key, out)
@@ -84,7 +93,12 @@ def instantiate(name: str, req: InstantiateIn, user: CurrentUser) -> Any:
     if t is None:
         raise ApiError(404, "PARAM_BLOCK_NOT_FOUND", "No such parametric block")
     try:
-        return body(pb.instantiate(t, req.values, req.state))
+        res = pb.instantiate(t, req.values, req.state)
+        acts = (t.get("dynamic") or {}).get("actions")
+        if acts:  # 12/23: the block editor's actions move, scale, turn or mirror what was drawn
+            vals, _ = pb.values_of(t, req.values, req.state)
+            res["geoms"] = dyn.apply_actions(res["geoms"], acts, vals, dyn.graph_order(acts))
+        return body(res)
     except pb.ParamBlockError as e:
         raise ApiError(422, "PARAM_BLOCK_INVALID", str(e)) from None
 
@@ -97,7 +111,7 @@ def put_templates(req: TemplatesIn, user: CurrentUser) -> Any:
     clean = []
     for i, t in enumerate(req.templates):
         try:
-            v = pb.validate(t)
+            v = _check(t)
         except pb.ParamBlockError as e:
             raise ApiError(422, "PARAM_BLOCK_INVALID", f"{i + 1}번째 템플릿: {e}") from None
         if v["name"] in builtin:
