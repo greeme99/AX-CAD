@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { ApiError, errText } from "@/lib/api";
+import { SLOW_MS, WAKE_TEXT } from "@/lib/serverWake";
 
 const b = "rounded-lg px-3 py-1.5 text-sm font-medium transition-all duration-150 active:translate-y-px focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50";
 export const btnPrimary = `${b} bg-[var(--color-primary-solid)] text-white shadow-xs hover:bg-[var(--color-primary-solid-hover)]`;
@@ -46,11 +47,26 @@ export const QuoteErr = ({ error }: { error: unknown }) =>
     </div>
   ) : null;
 
-export const Loading = () => (
-  <p role="status" className="text-sm text-muted-foreground">
-    불러오는 중...
-  </p>
-);
+/** "Loading…", and after SLOW_MS why it may take a while (a sleeping free-plan API wakes in about a minute). */
+export function Loading() {
+  const slow = useSlow(SLOW_MS);
+  return (
+    <div role="status" className="space-y-1 text-sm text-muted-foreground">
+      <p>불러오는 중...</p>
+      {slow && <p className="text-xs">{WAKE_TEXT}</p>}
+    </div>
+  );
+}
+
+/** True once `ms` have passed since the component appeared. */
+export function useSlow(ms: number): boolean {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setSlow(true), ms);
+    return () => clearTimeout(t);
+  }, [ms]);
+  return slow;
+}
 
 // DESIGN §1.3: color + icon + text, never color alone
 const BADGE: Record<string, [string, string, string]> = {
