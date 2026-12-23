@@ -110,6 +110,8 @@ def test_mating_gears_turned_into_each_others_gaps():
     the gaps (no overlap); not turned, tooth meets tooth."""
     pytest.importorskip("OCP")
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
 
     from core.geometry.metrics import measure
     from core.geometry.pad import primitive
@@ -122,7 +124,9 @@ def test_mating_gears_turned_into_each_others_gaps():
     def overlap(angle: float) -> float:
         p = {"kind": "SPUR_GEAR", "module": 2, "teeth": 40, "height": 10, "origin": [60, 0, 0]}
         g2 = primitive({**p, "angle_deg": angle})
-        return float(measure(BRepAlgoAPI_Common(g1, g2).Shape())["volume_mm3"])
+        props = GProp_GProps()  # an empty common has no bounding box, so read the volume directly
+        BRepGProp.VolumeProperties_s(BRepAlgoAPI_Common(g1, g2).Shape(), props)
+        return abs(props.Mass())
 
     assert overlap(4.5) < 1e-3 * one
     assert overlap(0) > 0.5  # mm³: two teeth tip against tip
