@@ -2,7 +2,8 @@
 // Self-contained against origin/main (same pattern as tc82.e2e.ts).
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext } from "@playwright/test";
+import { apiToken, uiLogin } from "./helpers";
 
 const ADMIN = process.env.E2E_ADMIN_LOGIN ?? "e2e";
 const ADMIN_PW =
@@ -12,11 +13,9 @@ const run = Date.now().toString(36);
 const need = (ok: boolean, why: string) =>
   process.env.E2E_REQUIRE ? expect(ok, why).toBeTruthy() : test.skip(!ok, why);
 
-async function token(api: APIRequestContext, login: string, password: string) {
-  const r = await api.post("/api/auth/login", { data: { login_id: login, password } });
-  expect(r.ok(), `login ${login}`).toBeTruthy();
-  return (await r.json()).data.access_token as string;
-}
+// the login rate limit can trip once more suites run before this one: log in through the helpers'
+// retrying versions (429/503 -> wait and try again)
+const token = apiToken;
 
 async function call(api: APIRequestContext, tok: string, method: "GET" | "POST", path: string, data?: unknown) {
   const r = await api.fetch(path, { method, data, headers: { Authorization: `Bearer ${tok}` } });
@@ -24,13 +23,7 @@ async function call(api: APIRequestContext, tok: string, method: "GET" | "POST",
   return (await r.json()).data;
 }
 
-async function login(page: Page, id: string, password: string) {
-  await page.goto("/login");
-  await page.fill("input[name=login_id]", id);
-  await page.fill("input[name=password]", password);
-  await page.click("button[type=submit]");
-  await page.waitForURL((u) => !u.pathname.startsWith("/login"));
-}
+const login = uiLogin;
 
 test("3D modeler: Surface boundary create + curvature/continuity/draft/zebra analysis", async ({
   browser,
