@@ -33,6 +33,7 @@ export default function AppShell({ title, children }: { title: string; children:
   const links: [string, string][] = [["/", "홈"], ["/cad", "캐드 메뉴"], ["/projects", "프로젝트"]];
   if (user && can(user, "ADMIN") && !user.local) links.push(["/admin/users", "사용자"]);
   if (user && can(user, "ESTIMATOR")) links.push(["/admin/master-data", "기준정보"]);
+  if (user && can(user, "ESTIMATOR")) links.push(["/admin/supplier", "공급자 정보"]); // 12/22 점검 S6
   if (user && can(user, "ADMIN")) links.push(["/admin/blocks", "회사 블록"]); // 12/22 점검 S2 후속
   if (reviewer) links.push(["/admin/audit", "감사 로그"]);
   if (user && can(user, "ADMIN") && user.local) links.push(["/admin/updates", "업데이트"]); // per-PC install (P5)

@@ -2,9 +2,10 @@
 
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
+from backend.api.auth import current_user
 from backend.api.common import body
 from core.dxf.dynamic_blocks import (
     ActionType,
@@ -15,7 +16,8 @@ from core.dxf.dynamic_blocks import (
     validate_dynamic_block,
 )
 
-router = APIRouter(tags=["dynamic_blocks"])
+# 12/22 점검: pure computation, but only signed-in users may spend the server's CPU on it
+router = APIRouter(tags=["dynamic_blocks"], dependencies=[Depends(current_user)])
 
 
 # ---------------------------------------------------------------------------

@@ -2,14 +2,16 @@
 
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
+from backend.api.auth import current_user
 from backend.api.common import body
 from core.geometry.constraint2d import auto_constrain, solve_2d
 from core.geometry.parameters import ParamTable, link_constraints
 
-router = APIRouter(tags=["constraint2d"])
+# 12/22 점검: pure computation, but only signed-in users may spend the server's CPU on it
+router = APIRouter(tags=["constraint2d"], dependencies=[Depends(current_user)])
 
 # ---------------------------------------------------------------------------
 # Pydantic models
