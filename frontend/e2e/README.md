@@ -9,6 +9,7 @@ suffix). `tc82.e2e.ts` needs an ACTIVE master data version **in effect today**.
 | `model3d.sheet.e2e.ts` | 3D modeler: Sheet Metal base/flange, flat pattern DXF download, UI Phase 3 `InlinePanel` & `FeatureTimeline` |
 | `flow.e2e.ts` | New drawing form (codes, retry), unsaved-edit guard, save before quote, 재산출 chain, 확정 |
 | `viewer.ui.e2e.ts` | 2D viewer: UI Phase 3 `DynamicInput` (`F12`), AI Copilot rule-based check, BOM navigation |
+| `playbook03.e2e.ts` | Playbook-03 on the real screens: house plan batch extrude by layer with door/window cuts → drawing as the next revision; spur gear with its mating gear → natural frequencies → mode shape view |
 
 CI runs all `*.e2e.ts` on every PR in the `deploy` job against the docker compose stack (through the nginx proxy),
 with a CLI-created admin, the fake bundle `fixtures/master.json` and `E2E_REQUIRE=1` (a missing
