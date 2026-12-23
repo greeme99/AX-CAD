@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import type * as THREE from "three";
 import CamPanel from "@/components/cad/CamPanel";
+import type { StockMap } from "@/components/cad/StockMapView";
 import { btn2, btnPrimary, Err, field, Field, Modal } from "@/components/ui";
 import { api, download, errText } from "@/lib/api";
 import type { CamToolpathData } from "@/lib/cad/cam";
@@ -10,14 +11,14 @@ import { blank, cycleText, drills, endmills, footprint, initialPlan, planOps, PO
 import type { MeshJson } from "@/lib/cad/mesh";
 
 type Setup = { setup_id: number; post_target: Post };
-type Sim = { initial_volume_mm3: number; removed_volume_mm3: number; remaining_volume_mm3: number; rapid_collision_count: number; gouge_count: number; max_gouge_mm: number };
+type Sim = { initial_volume_mm3: number; removed_volume_mm3: number; remaining_volume_mm3: number; rapid_collision_count: number; gouge_count: number; max_gouge_mm: number; heights?: number[][] };
 type Verify = { post_target?: Post; ok: boolean; line_count: number; errors: string[]; warnings: string[]; max_rpm_seen: number; max_feed_seen: number };
 const vol = (v: number) => (v >= 10000 ? `${(v / 1000).toLocaleString("ko-KR", { maximumFractionDigits: 1 })} cm³` : `${Math.round(v).toLocaleString("ko-KR")} mm³`);
 const STEP_TIMEOUT_MS = 2 * 60 * 1000; // S11: past 2 minutes a step stops waiting
 
 /** 12/22 점검 다음 단계(CAM): recognise the holes and pockets of the selected body, give each a tool,
  * and build the 2.5D toolpath. The result is drawn over the model by onShow, with the G-code. */
-export default function CamQuickPanel({ docId, featureId, name, mesh, onClose, onShow }: { docId: string; featureId: number; name: string; mesh: MeshJson; onClose: () => void; onShow: (tp: CamToolpathData) => void }) {
+export default function CamQuickPanel({ docId, featureId, name, mesh, onClose, onShow, onShowStock }: { docId: string; featureId: number; name: string; mesh: MeshJson; onClose: () => void; onShow: (tp: CamToolpathData) => void; onShowStock?: (m: StockMap) => void }) {
   const bbox = mesh.bbox;
   const outline = useMemo(() => footprint(mesh), [mesh]); // the real outside shape, when the body has a flat bottom
   const [post, setPost] = useState<Post>("FANUC_MILL");
@@ -67,7 +68,7 @@ export default function CamQuickPanel({ docId, featureId, name, mesh, onClose, o
     setBusy(true);
     setErr(null);
     try {
-      if (kind === "sim") setSim(await api<Sim>(`/cam/setups/${tp.setup_id}/simulate-stock`, { method: "POST", json: { ...checkBody(), is_ball_nose: false }, timeoutMs: STEP_TIMEOUT_MS }));
+      if (kind === "sim") setSim(await api<Sim>(`/cam/setups/${tp.setup_id}/simulate-stock`, { method: "POST", json: { ...checkBody(), is_ball_nose: false, include_heights: true }, timeoutMs: STEP_TIMEOUT_MS }));
       else setCheck(await api<Verify>(`/cam/setups/${tp.setup_id}/verify-gcode`, { method: "POST", json: checkBody(), timeoutMs: STEP_TIMEOUT_MS }));
     } catch (e) {
       setErr(errText(e));
@@ -218,6 +219,11 @@ export default function CamQuickPanel({ docId, featureId, name, mesh, onClose, o
                     ? `급속 이동 충돌 ${sim.rapid_collision_count}건 · 과절삭 ${sim.gouge_count}건(최대 ${sim.max_gouge_mm} mm)이 있습니다. 경로를 확인하세요.`
                     : "급속 이동 충돌과 과절삭이 없습니다."}
                 </p>
+                {sim.heights && onShowStock && simD !== null && (
+                  <button type="button" className={btn2} onClick={() => onShowStock({ heights: sim.heights!, blank: blank(bbox), toolD: simD })}>
+                    3D에 깎인 모양 표시
+                  </button>
+                )}
               </div>
             )}
             {check && (
