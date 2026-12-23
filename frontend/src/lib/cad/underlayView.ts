@@ -5,6 +5,7 @@
 // Appearance (fade, contrast, monochrome, background adjust) and the clip are applied here, on the
 // bitmap, so changing them needs no new image.
 import { pageImage, type ImageWindow } from "@/lib/underlayApi";
+import { paddedWindow, WINDOW_PX, windowCovers } from "./underlayWindow";
 import { clipPolygon, toModel, toPage, type UnderlayGeom } from "./underlay";
 import type { Pt, View } from "./view";
 import { worldToScreen } from "./view";
@@ -18,11 +19,11 @@ export type DrawItem = {
 };
 
 const BUCKETS = [400, 800, 1600, 2400];
-export const LIMITS = { full: 6, windows: 4, windowPx: 3000, settleMs: 200 };
+export const LIMITS = { full: 6, windows: 4, windowPx: WINDOW_PX, settleMs: 350 };
 const FILTER_OK = typeof CanvasRenderingContext2D !== "undefined" && "filter" in CanvasRenderingContext2D.prototype;
 
 type Full = { bmp: ImageBitmap; px: number; used: number };
-type Win = { bmp: ImageBitmap; box: ImageWindow; used: number };
+type Win = { bmp: ImageBitmap; box: ImageWindow; px: number; used: number };
 
 export class UnderlayView {
   private full = new Map<string, Full>();
@@ -119,12 +120,17 @@ export class UnderlayView {
       y1: Math.min(i.size[1], Math.max(...corners.map((c) => c[1]))),
     };
     if (box.x1 - box.x0 < 1e-3 || box.y1 - box.y0 < 1e-3) return;
-    const px = Math.min(LIMITS.windowPx, Math.ceil((box.x1 - box.x0) * i.g.scale * view.scale));
+    const pxPerMm = i.g.scale * view.scale;
+    const have = this.windowOf(i);
+    if (have && windowCovers(have, box, pxPerMm)) return; // the window already here still shows this view well enough
+    const want = paddedWindow(box, i.size, pxPerMm);
+    const px = want.px;
     const r = (v: number) => Math.round(v * 1000) / 1000;
-    const k = `${this.base(i)}w${r(box.x0)},${r(box.y0)},${r(box.x1)},${r(box.y1)}@${px}`;
+    const wb = want.box;
+    const k = `${this.base(i)}w${r(wb.x0)},${r(wb.y0)},${r(wb.x1)},${r(wb.y1)}@${px}`;
     if (this.win.has(k) || this.busy.has(k)) return;
     this.busy.add(k);
-    pageImage(i.fileId, i.g.page, px, i.hidden, box).then(
+    pageImage(i.fileId, i.g.page, px, i.hidden, wb).then(
       (bmp) => {
         this.busy.delete(k);
         for (const [old, wv] of this.win) {
@@ -132,7 +138,7 @@ export class UnderlayView {
           wv.bmp.close(); // one window per page: the newest
           this.win.delete(old);
         }
-        this.win.set(k, { bmp, box, used: ++this.tick });
+        this.win.set(k, { bmp, box: wb, px, used: ++this.tick });
         this.bump();
       },
       () => this.busy.delete(k), // the full-page bitmap is still shown
