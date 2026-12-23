@@ -91,9 +91,14 @@ function Detail({ docId }: { docId: string }) {
         !doc.error && <Loading />
       ) : (
         <>
-          <Link href={`/documents/${docId}`} className={link}>
-            ← {d.doc_no} {d.title}
-          </Link>
+          <div className="flex flex-wrap gap-4">
+            <Link href={`/documents/${docId}`} className={link}>
+              ← {d.doc_no} {d.title}
+            </Link>
+            <Link href={`/documents/${docId}#quotes`} className={link}>
+              이 도면의 견적
+            </Link>
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             {canEdit && (
               <>

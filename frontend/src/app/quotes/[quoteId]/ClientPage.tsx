@@ -6,7 +6,7 @@ import { use, useEffect, useState } from "react";
 import AppShell from "@/components/shell/AppShell";
 import { btn2, btnPrimary, card, Err, field, Field, fmt, link, Loading, Modal, QuoteErr, StatusBadge, td, th } from "@/components/ui";
 import { api, ApiError, can, download, errText, type Doc, type User } from "@/lib/api";
-import { categoryLabel, lineStatus, recalcBody, sourceLink, TOTAL_KEYS, totalLabel, unitPriceText, won, type Log, type Quote, type QuoteLine, type Scenario, type Totals } from "@/lib/quote";
+import { categoryLabel, lineStatus, recalcBody, scoreText, sourceLink, TOTAL_KEYS, totalLabel, unitPriceText, won, type Log, type Quote, type QuoteLine, type Scenario, type SimilarQuote, type Totals } from "@/lib/quote";
 import { useApi } from "@/lib/useApi";
 
 const BADGE = { AUTO: "border border-line text-muted-foreground", MANUAL: "bg-[var(--color-primary-light)] text-[var(--color-primary-hover)]", ERR: "bg-red-100 text-red-700" } as const;
@@ -276,6 +276,41 @@ function ScenarioPanel({ q }: { q: Quote }) {
   );
 }
 
+const KIND = { REVISION: "2D 도면", DOCUMENT_3D: "3D 모델", CONSTRUCTION: "공사(수량산출)" } as const;
+
+// S8: GET /quotes/{id}/similar (same project, same kind of source) as links to compare against
+function SimilarPanel({ q }: { q: Quote }) {
+  const { data, error } = useApi<{ results: SimilarQuote[] }>(`/quotes/${q.quote_id}/similar?limit=5`);
+  return (
+    <section aria-label="유사 견적" className={card}>
+      <h2 className="mb-2 font-semibold text-foreground">유사 견적</h2>
+      <p className="mb-2 text-xs text-muted-foreground">같은 프로젝트에서 형상·원가 구성이 비슷한 견적입니다. 금액을 비교할 때 참고하세요.</p>
+      {error ? (
+        <Err text={errText(error)} />
+      ) : !data ? (
+        <Loading />
+      ) : !data.results.length ? (
+        <p className="text-sm text-muted-foreground">비슷한 견적이 없습니다.</p>
+      ) : (
+        <ul className="space-y-1 text-sm">
+          {data.results.map((r) => (
+            <li key={r.quote_id} className="flex flex-wrap items-baseline gap-x-2">
+              <Link href={`/quotes/${r.quote_id}`} className={`${link} font-mono`}>
+                {r.quote_no}
+              </Link>
+              <span className="text-muted-foreground">
+                유사도 {scoreText(r.score)} · {KIND[r.source_kind] ?? r.source_kind}
+                {r.material_match ? " · 같은 재질" : ""}
+              </span>
+              <span className="ml-auto font-mono">₩{won(String(r.total_amount))}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 export default function QuotePage({ params }: { params: Promise<{ quoteId: string }> }) {
   const { quoteId } = use(params);
   const router = useRouter();
@@ -359,8 +394,11 @@ export default function QuotePage({ params }: { params: Promise<{ quoteId: strin
         <Link href={`/documents/${quote.document_id}`} className={link}>
           ← 원천 도면
         </Link>
+        <Link href={`/documents/${quote.document_id}/bom`} className={link}>
+          BOM
+        </Link>
         <span className="text-muted-foreground">
-          {{ REVISION: "2D 도면", DOCUMENT_3D: "3D 모델", CONSTRUCTION: "공사(수량산출)" }[quote.source_kind]} · 기준정보 #{quote.master_version_id} · {fmt(quote.created_at)}
+          {KIND[quote.source_kind]} · 기준정보 #{quote.master_version_id} · {fmt(quote.created_at)}
         </span>
         {(quote.inputs.region || quote.inputs.escalation || quote.inputs.scenario) && (
           <span>
@@ -475,6 +513,7 @@ export default function QuotePage({ params }: { params: Promise<{ quoteId: strin
             )}
           </section>
           {me && can(me, "ESTIMATOR", "REVIEWER") && <ScenarioPanel q={quote} />}
+          {me && can(me, "ESTIMATOR", "REVIEWER") && <SimilarPanel key={quote.quote_id} q={quote} />}
           <section aria-label="검증" className={card}>
             <h2 className="mb-2 font-semibold text-foreground">검증</h2>
             {check ? <Logs logs={check.logs} onLine={(no) => setSelected(quote.lines.find((l) => l.line_no === no)?.quote_line_id ?? null)} /> : <Loading />}

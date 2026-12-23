@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { categoryLabel, lineStatus, parseSelect, recalcBody, sourceLink, totalLabel, unitPriceText, won, type Quote, type QuoteLine, type Trace } from "./quote";
+import { categoryLabel, lineStatus, parseSelect, recalcBody, scoreText, sourceLink, totalLabel, unitPriceText, won, type Quote, type QuoteLine, type Trace } from "./quote";
 
 const line = (over: Partial<QuoteLine> = {}): QuoteLine => ({
   quote_line_id: 1,
@@ -93,5 +93,18 @@ describe("recalcBody", () => {
   it("a model quote stays on the document, a construction quote keeps its base", () => {
     expect(recalcBody(quote({ source_kind: "DOCUMENT_3D", revision_id: null }), "new")).toMatchObject({ document_id: 3, parts: [], parent_quote_id: 7 });
     expect(recalcBody(quote({ source_kind: "CONSTRUCTION", inputs: { base_revision_id: "b" } }), "new")).toMatchObject({ kind: "CONSTRUCTION", revision_id: "new", base_revision_id: "b" });
+  });
+});
+
+describe("scoreText", () => {
+  it("shows a similarity score as a whole percent", () => {
+    expect(scoreText(0.8734)).toBe("87%");
+    expect(scoreText(1)).toBe("100%");
+    expect(scoreText(0)).toBe("0%");
+  });
+  it("hides values outside 0..1", () => {
+    expect(scoreText(Number.NaN)).toBe("-");
+    expect(scoreText(1.2)).toBe("-");
+    expect(scoreText(-0.1)).toBe("-");
   });
 });
