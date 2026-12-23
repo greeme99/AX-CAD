@@ -1,10 +1,11 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { api, errText, setTokens } from "@/lib/api";
 import { btnPrimary, card, Err, field, Field } from "@/components/ui";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { SLOW_MS, wakeServer, WAKE_TEXT } from "@/lib/serverWake";
 
 // public demo only (e.g. Vercel): "id:password" of a non-admin trial account, inlined at build time.
 // Unset in intranet/desktop builds, so no hint is shown there.
@@ -15,6 +16,21 @@ function LoginForm() {
   const next = useSearchParams().get("next");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // wake the API while the user types (free-plan servers sleep); say so only if it is slow to answer
+  const [waking, setWaking] = useState(false);
+  useEffect(() => {
+    let done = false;
+    const t = setTimeout(() => !done && setWaking(true), SLOW_MS);
+    void wakeServer().then(() => {
+      done = true;
+      clearTimeout(t);
+      setWaking(false);
+    });
+    return () => {
+      done = true;
+      clearTimeout(t);
+    };
+  }, []);
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -64,6 +80,11 @@ function LoginForm() {
           <p className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
             체험용 계정 — 아이디: <code className="font-mono text-foreground">{demo[0]}</code> / 비밀번호:{" "}
             <code className="font-mono text-foreground">{demo[1]}</code>
+          </p>
+        )}
+        {waking && (
+          <p role="status" className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
+            {WAKE_TEXT}
           </p>
         )}
         <Err text={error} />
