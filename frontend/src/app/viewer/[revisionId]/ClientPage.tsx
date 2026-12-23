@@ -21,6 +21,8 @@ import { runInputs } from "@/lib/cad/script";
 import { runScript } from "@/lib/cad/axs";
 import { eventText, journalText, newJournal, note as journalNote, onPaths, record, toolText, type Journal } from "@/lib/cad/journal";
 import { ParamBlockDialog, ScriptDialog, type ParamInitial, type Placed } from "@/components/cad/AutomationDialogs";
+import ConstraintDialog from "@/components/cad/ConstraintDialog";
+import { applySolved, constraintInput, solvedOk, type ConstraintEntity, type SolvedEntity } from "@/lib/cad/constraintBridge";
 import { buildInsertSpecs, ghostPathsForBlock, type PlaceOptions } from "@/lib/cad/blockPalette";
 import { SaveAs } from "@/components/cad/DwgTools";
 import { fireReactors, LispError, newSession, runLisp, type DialogRun, type Host, type InputKind, type Outcome, type ReactorEvent } from "@/lib/cad/lisp";
@@ -177,6 +179,8 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
   pend.current = { newLayers, pendingTables, pendingLayerOps, pendingDicts, pendingW6 };
   const [dcl, setDcl] = useState<{ run: DialogRun; done: (status: number) => void; fail: (e: unknown) => void } | null>(null);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; world: [number, number] } | null>(null);
+  // S2: the 2D constraint dialog on the selected lines, circles, arcs and points
+  const [constraintOn, setConstraintOn] = useState<ConstraintEntity[] | null>(null);
   const [objSnaps, setObjSnaps] = useState<Set<SnapKind>>(new Set(["END", "MID", "CEN", "QUA", "INT"]));
   const [objSnapOn, setObjSnapOn] = useState(true); // F3
   const [gridSnap, setGridSnap] = useState(false);
@@ -800,6 +804,18 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
     if (unsaved) setQuoting(which);
     else if (which === "METRICS") setMetrics(true);
     else setConstruction(true);
+  };
+
+  // S2: the solver's answer moves the sent entities, as one undoable step; a conflict changes nothing
+  const applyConstraints = (r: { entities: SolvedEntity[]; status: string; dof: number }) => {
+    if (!constraintOn) return;
+    if (!solvedOk(r.status)) return setPrompt("구속 조건이 서로 충돌해 도면을 바꾸지 않았습니다. 구속을 지우고 다시 풀어 보세요");
+    const { next, changed } = applySolved(ents, new Set(constraintOn.map((e) => e.handle)), r.entities);
+    if (changed) {
+      commit(next);
+      jot("구속 조건 풀기");
+    }
+    setPrompt(changed ? `구속 조건을 풀어 객체 ${changed}개를 맞췄습니다 (자유도 ${r.dof}). 실행 취소로 되돌릴 수 있습니다` : `바뀐 객체가 없습니다 (자유도 ${r.dof})`);
   };
 
   const renameLayer = (name: string) => {
@@ -1501,6 +1517,9 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
                   }}
                 />
               )}
+              {constraintOn && (
+                <ConstraintDialog entities={constraintOn} constraints={[]} parameters={[]} onClose={() => setConstraintOn(null)} onApply={(r) => applyConstraints(r)} />
+              )}
               {automation && automation !== "SCRIPT" && (
                 <ParamBlockDialog
                   initial={automation.initial}
@@ -1656,12 +1675,14 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
                     { label: "실행 취소", key: "undo", disabled: !hist || hist.past.length === 0 },
                     { label: "다시 실행", key: "redo", disabled: !hist || hist.future.length === 0 },
                     { label: "선택 삭제", key: "delete", disabled: selected.size === 0 },
+                    { label: "구속 조건 (선·원·호·점)", key: "constraint", disabled: !canEdit || !!sheet || constraintInput(selEntities, locked).length === 0 },
                   ] satisfies MenuItem[]}
                   onSelect={(key) => {
                     if (key === "copy-coord") navigator.clipboard.writeText(`${ctxMenu.world[0].toFixed(4)},${ctxMenu.world[1].toFixed(4)}`);
                     else if (key === "undo") doUndo();
                     else if (key === "redo") doRedo();
                     else if (key === "delete") del();
+                    else if (key === "constraint") setConstraintOn(constraintInput(selEntities, locked));
                   }}
                   onClose={() => setCtxMenu(null)}
                 />
