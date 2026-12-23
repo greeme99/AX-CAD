@@ -25,6 +25,7 @@ import { buildInsertSpecs, ghostPathsForBlock, type PlaceOptions } from "@/lib/c
 import { SaveAs } from "@/components/cad/DwgTools";
 import { fireReactors, LispError, newSession, runLisp, type DialogRun, type Host, type InputKind, type Outcome, type ReactorEvent } from "@/lib/cad/lisp";
 import { DrawingModel, NO_TABLES, withTableOps, type Changes, type DictOp, type DictTree, type LayerEdit, type ObjectIds, type TableOp, type Tables } from "@/lib/cad/objmodel";
+import { mergeLayerEdit, viewLayers } from "@/lib/cad/layerview";
 import DclDialog from "@/components/cad/DclDialog";
 import { eventHandlers as vbaEventHandlers, fireVbaEvent, macros as vbaMacros, parse as parseVba, runVba, VbaError, type VbaDocEvent } from "@/lib/cad/vba";
 import { libraryFiles, lispSettings } from "@/lib/lispFiles";
@@ -230,7 +231,15 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
 
   const ents = hist?.present ?? EMPTY_ENTS;
   const sheet = sheetName === null ? undefined : data?.sheets?.find((s) => s.name === sheetName);
-  const locked = useMemo(() => new Set(data?.layers.filter((l) => l.locked).map((l) => l.name)), [data]);
+  // S10: the layer list as shown: saved layers plus this session's new layers and unsaved lock/color changes
+  const layerRows = useMemo(() => (data ? viewLayers(data.layers, newLayers, pendingLayerOps) : []), [data, newLayers, pendingLayerOps]);
+  const locked = useMemo(() => new Set(layerRows.filter((l) => l.locked).map((l) => l.name)), [layerRows]);
+  // S10: BYLAYER entities take an unsaved layer color on screen at once (saved with the next save)
+  const shownEnts = useMemo(() => {
+    const col = new Map(pendingLayerOps.filter((o) => o.color !== undefined).map((o) => [o.name, layerRows.find((l) => l.name === o.name)?.color ?? null]));
+    if (!col.size) return ents;
+    return ents.map((e) => ((e.aci === undefined || e.aci === BYLAYER) && col.has(e.layer) ? { ...e, color: col.get(e.layer) ?? null } : e));
+  }, [ents, pendingLayerOps, layerRows]);
   const selEntities = useMemo(() => ents.filter((e) => selected.has(e.handle)), [ents, selected]);
   const selEdit = useMemo<Sel[]>(
     () => selEntities.flatMap((e) => (e.geom && !locked.has(e.layer) ? [{ handle: e.handle, layer: e.layer, geom: e.geom }] : [])),
@@ -322,8 +331,8 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
       if (r.created) {
         const made = r.created.map((c): RenderEntity => {
           const ly = c.layer ?? layer;
-          const dash = dashFor(data?.linetype_dash, data?.layers ?? [], undefined, ly); // BYLAYER
-          return { handle: `new-${nextId.current++}`, type: c.geom.type, layer: ly, color: data?.layers.find((l) => l.name === ly)?.color ?? null, paths: placed(c.geom), geom: c.geom, dash };
+          const dash = dashFor(data?.linetype_dash, layerRows, undefined, ly); // BYLAYER
+          return { handle: `new-${nextId.current++}`, type: c.geom.type, layer: ly, color: layerRows.find((l) => l.name === ly)?.color ?? null, paths: placed(c.geom), geom: c.geom, dash };
         });
         next = [...next, ...made];
       }
@@ -335,8 +344,8 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
   // property inspector does (ACI colour or the layer's, the linetype's dashes)
   const styled = (e: RenderEntity): RenderEntity => {
     const own = ACI_COLORS.find(([a]) => a === e.aci);
-    const layerColor = data?.layers.find((l) => l.name === e.layer)?.color ?? null;
-    return { ...e, color: e.aci === undefined || e.aci === BYLAYER || !own ? layerColor : own[2], dash: dashFor(data?.linetype_dash, data?.layers ?? [], e.linetype, e.layer, e.lts) };
+    const layerColor = layerRows.find((l) => l.name === e.layer)?.color ?? null;
+    return { ...e, color: e.aci === undefined || e.aci === BYLAYER || !own ? layerColor : own[2], dash: dashFor(data?.linetype_dash, layerRows, e.linetype, e.layer, e.lts) };
   };
   const changesOn = (base: RenderEntity[], ch: Changes | null): RenderEntity[] => {
     if (!ch || (!ch.created.length && !ch.updated.length && !ch.deleted.length)) return base;
@@ -728,11 +737,11 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
     if (patch.geom && JSON.stringify(patch.geom) === JSON.stringify(e.geom)) return;
     const aci = patch.aci ?? e.aci;
     const own = ACI_COLORS.find(([a]) => a === aci);
-    const layerColor = data?.layers.find((l) => l.name === (patch.layer ?? e.layer))?.color ?? null;
+    const layerColor = layerRows.find((l) => l.name === (patch.layer ?? e.layer))?.color ?? null;
     const color = aci === BYLAYER ? layerColor : own ? own[2] : patch.layer ? (layerColor ?? e.color) : e.color;
     // a new linetype (or a BYLAYER entity's new layer) shows at once, not only after saving
     const restyle = patch.linetype !== undefined || patch.layer !== undefined;
-    const dash = restyle ? dashFor(data?.linetype_dash, data?.layers ?? [], patch.linetype ?? e.linetype, patch.layer ?? e.layer, e.lts) : e.dash;
+    const dash = restyle ? dashFor(data?.linetype_dash, layerRows, patch.linetype ?? e.linetype, patch.layer ?? e.layer, e.lts) : e.dash;
     commit(ents.map((x) => (x.handle === handle ? { ...x, ...patch, color, dash } : x)));
     jot("속성 창에서 객체 속성 변경");
     setPrompt("속성을 적용했습니다");
@@ -805,8 +814,14 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
   const renameLayer = (name: string) => {
     const to = window.prompt(`'${name}' 레이어의 새 이름`, name)?.trim();
     if (!to || to === name) return;
-    if (data?.layers.some((l) => l.name.toUpperCase() === to.toUpperCase() && l.name !== name)) return setPrompt("같은 이름의 레이어가 있습니다");
-    void save([{ name, rename: to }]);
+    if (layerRows.some((l) => l.name.toUpperCase() === to.toUpperCase() && l.name !== name)) return setPrompt("같은 이름의 레이어가 있습니다");
+    void save([{ name, rename: to }]); // a rename touches every entity on the layer, so it saves at once
+  };
+
+  // S10: lock, color and new layers wait for the next save and go into one revision with the other edits
+  const queueLayer = (edit: LayerEdit) => {
+    setPendingLayerOps((p) => mergeLayerEdit(p, edit));
+    setPrompt("레이어 변경은 저장(Ctrl+S)할 때 새 리비전에 함께 들어갑니다");
   };
 
   const submit = (text: string) => {
@@ -1325,7 +1340,7 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
             <ResizablePanel storageKey="ax-layer-w" defaultWidth={240} edge="right" aria-label="레이어" className="border-r border-line bg-card p-3">
               <h2 className="mb-2 text-sm font-semibold text-foreground">레이어</h2>
               <ul className="space-y-1">
-                {data.layers.map((l) => {
+                {layerRows.map((l) => {
                   const isVis = !hidden.has(l.name);
                   return (
                   <li key={l.name}>
@@ -1374,7 +1389,7 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
                           aria-pressed={l.locked}
                           aria-label={`${l.name} ${l.locked ? "잠금 해제" : "잠금"}`}
                           title={l.locked ? "잠금 해제" : "레이어 잠금"}
-                          onClick={() => void save([{ name: l.name, locked: !l.locked }])}
+                          onClick={() => queueLayer({ name: l.name, locked: !l.locked })}
                           className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-40 ${
                             l.locked ? "bg-[var(--color-cad-warning)]/15 text-[var(--color-cad-warning)]" : "text-muted-foreground/70"
                           }`}
@@ -1409,7 +1424,7 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
                           className={layerBtn}
                           disabled={saving}
                           value={ACI_COLORS.some(([a]) => a === l.aci) ? l.aci : ""}
-                          onChange={(e) => void save([{ name: l.name, color: Number(e.target.value) }])}
+                          onChange={(e) => queueLayer({ name: l.name, color: Number(e.target.value) })}
                         >
                           {!ACI_COLORS.some(([a]) => a === l.aci) && <option value="">색상</option>}
                           {ACI_COLORS.map(([aci, label]) => (
@@ -1431,8 +1446,10 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
                     e.preventDefault();
                     const name = newLayer.trim();
                     if (!name) return;
-                    if (data.layers.some((l) => l.name.toUpperCase() === name.toUpperCase())) return setPrompt("같은 이름의 레이어가 있습니다");
-                    void save([{ name, create: true }]).then(() => setNewLayer(""));
+                    if (layerRows.some((l) => l.name.toUpperCase() === name.toUpperCase())) return setPrompt("같은 이름의 레이어가 있습니다");
+                    setNewLayers((p) => [...p, name]);
+                    setNewLayer("");
+                    setPrompt(`'${name}' 레이어는 저장(Ctrl+S)할 때 새 리비전에 함께 들어갑니다`);
                   }}
                 >
                   <input aria-label="새 레이어 이름" placeholder="새 레이어" maxLength={255} value={newLayer} onChange={(e) => setNewLayer(e.target.value)} className="w-full min-w-0 rounded-md border border-line bg-background px-2 py-1 text-sm text-foreground" />
@@ -1447,7 +1464,7 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
               <ToolPalette
                 tool={ts.tool}
                 onTool={changeTool}
-                layers={data.layers}
+                layers={layerRows}
                 layer={layer}
                 onLayer={setLayer}
                 canDelete={selEntities.length > 0}
@@ -1623,7 +1640,7 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
                 />
                 <CanvasViewport
                   key={sheetName ?? "\0model"}
-                  entities={sheet ? sheet.entities : ents}
+                  entities={sheet ? sheet.entities : shownEnts}
                   extents={sheet ? sheet.extents : data.extents}
                   sheet={sheet ? { paper: sheet.paper, viewports: sheet.viewports, model: ents } : undefined}
                   hidden={hidden}
@@ -1672,7 +1689,7 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
             <PropertyInspector
               entity={one}
               count={selEntities.length}
-              layers={data.layers}
+              layers={layerRows}
               linetypes={data.linetypes ?? []}
               lockedLayer={!canEdit || (one ? locked.has(one.layer) : false)}
               onApply={applyPatch}
