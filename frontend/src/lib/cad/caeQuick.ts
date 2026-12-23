@@ -1,4 +1,4 @@
-import type { BBox } from "./mesh";
+import type { BBox, Sig } from "./mesh";
 
 /** 12/22 점검 S1 1단계: a quick static check of one body (POST /documents/{id}/cae/studies, then
  * /cae/studies/{id}/solve). Faces are the body's bounding-box sides, sent as the solver's axis-plane
@@ -45,12 +45,17 @@ export const materialLabel = (m: Steel) => `${m.material_code}${m.note ? ` ${m.n
 export type QuickKind = "STATIC" | "MODAL";
 export const MODE_COUNT = 3;
 
-export type QuickInput = { featureId: number; bbox: BBox; fixed: Side; loaded: Side; forceN: number; dir: Axis; sign: 1 | -1; material: Steel; meshMm: number; kind?: QuickKind };
+// 12/23: faces picked in the 3D view instead of a box side (sent as their signatures)
+export type QuickInput = { featureId: number; bbox: BBox; fixed: Side; loaded: Side; forceN: number; dir: Axis; sign: 1 | -1; material: Steel; meshMm: number; kind?: QuickKind; fixedFaces?: Sig[]; loadedFaces?: Sig[] };
+export const MAX_PICKED_FACES = 20; // core/cae/faces.py
+const where = (b: BBox, side: Side, faces?: Sig[]) => (faces?.length ? { face_sigs: faces } : sideRef(b, side));
 
 /** What is wrong with the input, in words, or null when it can be sent. */
 export function quickProblem(q: QuickInput): string | null {
   const modal = q.kind === "MODAL";
-  if (!modal && q.fixed === q.loaded) return "고정면과 하중면은 달라야 합니다";
+  if ((q.fixedFaces?.length ?? 0) > MAX_PICKED_FACES || (q.loadedFaces?.length ?? 0) > MAX_PICKED_FACES) return `면은 ${MAX_PICKED_FACES}개까지 고를 수 있습니다`;
+  if (!modal && !q.fixedFaces?.length && !q.loadedFaces?.length && q.fixed === q.loaded) return "고정면과 하중면은 달라야 합니다";
+  if (!modal && q.fixedFaces?.length && q.loadedFaces?.length && q.fixedFaces.some((a) => q.loadedFaces!.some((b) => sameFace(a, b)))) return "고정면과 하중면은 달라야 합니다";
   if (!modal && !(Number.isFinite(q.forceN) && q.forceN > 0 && q.forceN <= 1e7)) return "하중은 0보다 크고 10,000,000 N 이하여야 합니다";
   if (!(Number.isFinite(q.meshMm) && q.meshMm > 0 && q.meshMm <= 500)) return "요소 크기는 0보다 크고 500 mm 이하여야 합니다";
   if ([0, 1, 2].some((i) => !(q.bbox.max[i] > q.bbox.min[i]))) return "형상 크기를 읽지 못했습니다";
@@ -62,7 +67,7 @@ export function studyBody(q: QuickInput) {
   const { material_code, youngs_modulus_mpa, poissons_ratio, yield_strength_mpa, density_kg_m3 } = q.material;
   const material = { material_code, youngs_modulus_mpa, poissons_ratio, yield_strength_mpa, density_kg_m3 };
   if (q.kind === "MODAL")
-    return { feature_id: q.featureId, analysis_type: "MODAL" as const, ...material, mesh_size_mm: q.meshMm, mode_count: MODE_COUNT, restraints: [sideRef(q.bbox, q.fixed)], loads: [] };
+    return { feature_id: q.featureId, analysis_type: "MODAL" as const, ...material, mesh_size_mm: q.meshMm, mode_count: MODE_COUNT, restraints: [where(q.bbox, q.fixed, q.fixedFaces)], loads: [] };
   const v: [number, number, number] = [0, 0, 0];
   v[AXES.indexOf(q.dir)] = q.sign * q.forceN;
   return {
@@ -70,8 +75,8 @@ export function studyBody(q: QuickInput) {
     analysis_type: "STATIC" as const,
     ...material,
     mesh_size_mm: q.meshMm,
-    restraints: [sideRef(q.bbox, q.fixed)],
-    loads: [{ type: "FORCE", face_ref: sideRef(q.bbox, q.loaded), vector_n: v }],
+    restraints: [where(q.bbox, q.fixed, q.fixedFaces)],
+    loads: [{ type: "FORCE", face_ref: where(q.bbox, q.loaded, q.loadedFaces), vector_n: v }],
   };
 }
 
@@ -89,8 +94,8 @@ export type PastStudy = {
   status: string;
   created_at: string;
   material_code: string;
-  restraints: { axis?: string; value?: number }[];
-  loads: { face_ref?: { axis?: string; value?: number }; vector_n?: number[] }[];
+  restraints: Ref[];
+  loads: { face_ref?: Ref; vector_n?: number[] }[];
   node_count: number | null;
   element_count: number | null;
   max_disp_mm: number | null;
@@ -106,7 +111,11 @@ export const freqText = (hz: number[] | undefined) =>
 
 /** The box side an axis-plane selector stands for, in words, or the plane itself when it is not
  * a side of the body as it is now (the body may have changed since the study). */
-export function sideLabel(ref: { axis?: string; value?: number } | undefined, b: BBox): string {
+type Ref = { axis?: string; value?: number; face_sigs?: unknown[] };
+export const sameFace = (a: Sig, b: Sig) => a.kind === b.kind && a.mid.every((v, i) => Math.abs(v - b.mid[i]) < 1e-6);
+
+export function sideLabel(ref: Ref | undefined, b: BBox): string {
+  if (ref && Array.isArray(ref.face_sigs)) return `선택한 면 ${ref.face_sigs.length}개`;
   if (!ref || typeof ref.axis !== "string" || typeof ref.value !== "number") return "-";
   const tol = 1e-6 * Math.max(1, ...[0, 1, 2].map((i) => Math.abs(b.max[i] - b.min[i])));
   const hit = SIDES.find(({ side }) => {

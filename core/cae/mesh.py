@@ -53,6 +53,14 @@ class TetMesh:
         diag = math.hypot(xmax - xmin, ymax - ymin, zmax - zmin) or 1.0
         tol = float(face_ref.get("tol", max(1e-3, diag * 1e-4)))
 
+        # 0. Faces picked in the 3D view, found on the body by core/cae/faces.attach_faces
+        if face_ref.get("_faces") is not None:
+            from core.cae.faces import nodes_on_faces
+
+            return nodes_on_faces(face_ref["_faces"], pts, float(face_ref["reach"]))
+        if face_ref.get("face_sigs") is not None:
+            raise CaeError("CAE_INVALID_PARAM", "picked faces were not attached to the body")
+
         # 1. Explicit perimeter rim selector (for simply-supported plate boundary z=zmin around 4 edges)
         if face_ref.get("rim"):
             z_target = float(face_ref.get("z", zmin))

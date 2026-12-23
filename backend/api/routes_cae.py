@@ -22,6 +22,7 @@ from backend.api.common import ApiError, body
 from backend.db.models import CaeStudy, Feature
 from core.cae.buckling import solve_buckling
 from core.cae.contact import ContactBodySpec, ContactPairSpec, solve_contact_assembly
+from core.cae.faces import attach_faces
 from core.cae.fea import solve_linear_static
 from core.cae.mesh import CaeError, generate_tet4_mesh
 from core.cae.modal import solve_modal
@@ -203,6 +204,9 @@ def solve_cae_study(
             float(row.mesh_size_mm),
             box_dims=box_dims,
         )
+        # 12/23: faces picked in the 3D view become the faces themselves for node selection
+        restraints = attach_faces(shape, row.restraints or [], float(row.mesh_size_mm))
+        loads = attach_faces(shape, row.loads or [], float(row.mesh_size_mm))
         summary: dict[str, Any] = {}
         result_payload: dict[str, Any]
         if row.analysis_type == "MODAL":
@@ -211,7 +215,7 @@ def solve_cae_study(
                 youngs_modulus_mpa=float(row.youngs_modulus_mpa),
                 poissons_ratio=float(row.poissons_ratio),
                 density_kg_m3=float(row.density_kg_m3),
-                restraints=row.restraints,
+                restraints=restraints,
                 mode_count=row.mode_count,
             )
             result_payload = m_res.to_dict(t10)
@@ -223,8 +227,8 @@ def solve_cae_study(
                 mesh,
                 youngs_modulus_mpa=float(row.youngs_modulus_mpa),
                 poissons_ratio=float(row.poissons_ratio),
-                restraints=row.restraints,
-                loads=row.loads,
+                restraints=restraints,
+                loads=loads,
                 mode_count=row.mode_count,
             )
             result_payload = b_res.to_dict(t10)
@@ -242,7 +246,7 @@ def solve_cae_study(
                 poissons_ratio=float(row.poissons_ratio),
                 yield_strength_mpa=float(row.yield_strength_mpa),
                 thermal_expansion_1_k=float(row.thermal_expansion_1_k),
-                restraints=row.restraints,
+                restraints=restraints,
             )
             result_payload = th_res.to_dict(mesh)
             row.node_count = th_res.node_count
@@ -283,8 +287,8 @@ def solve_cae_study(
                 poissons_ratio=float(row.poissons_ratio),
                 yield_strength_mpa=float(row.yield_strength_mpa),
                 tangent_modulus_mpa=float(row.tangent_modulus_mpa),
-                restraints=row.restraints,
-                loads=row.loads,
+                restraints=restraints,
+                loads=loads,
             )
             result_payload = nl_res.to_dict(mesh)
             row.node_count = nl_res.node_count
@@ -334,8 +338,8 @@ def solve_cae_study(
                     ),
                 ],
                 [ContactPairSpec(0, 1, contact_type=ctype, normal=(1.0, 0.0, 0.0))],
-                restraints=row.restraints,
-                loads=row.loads,
+                restraints=restraints,
+                loads=loads,
             )
             result_payload = c_res.to_dict()
             row.node_count = c_res.total_nodes
@@ -354,8 +358,8 @@ def solve_cae_study(
                 youngs_modulus_mpa=float(row.youngs_modulus_mpa),
                 poissons_ratio=float(row.poissons_ratio),
                 yield_strength_mpa=float(row.yield_strength_mpa),
-                restraints=row.restraints,
-                loads=row.loads,
+                restraints=restraints,
+                loads=loads,
             )
             result_payload = {
                 "node_count": res.node_count,
@@ -379,8 +383,8 @@ def solve_cae_study(
                 youngs_modulus_mpa=float(row.youngs_modulus_mpa),
                 poissons_ratio=float(row.poissons_ratio),
                 yield_strength_mpa=float(row.yield_strength_mpa),
-                restraints=row.restraints,
-                loads=row.loads,
+                restraints=restraints,
+                loads=loads,
             )
             result_payload = res.to_dict(mesh)
             row.node_count = res.node_count
