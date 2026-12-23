@@ -18,11 +18,31 @@ export type DrawItem = {
 };
 
 const BUCKETS = [400, 800, 1600, 2400];
-export const LIMITS = { full: 6, windows: 4, windowPx: 3000, settleMs: 200 };
+export const LIMITS = { full: 6, windows: 4, windowPx: 3000, settleMs: 350, pad: 0.5, reuseDensity: 0.8 };
 const FILTER_OK = typeof CanvasRenderingContext2D !== "undefined" && "filter" in CanvasRenderingContext2D.prototype;
 
 type Full = { bmp: ImageBitmap; px: number; used: number };
-type Win = { bmp: ImageBitmap; box: ImageWindow; used: number };
+type Win = { bmp: ImageBitmap; box: ImageWindow; px: number; used: number };
+
+/** 12/23 속도 점검: the visible box grown by `pad` of its size on each side (within the page), so small
+ * pans and zooms stay inside the window already fetched; its width in pixels stays under `maxPx`. */
+export function paddedWindow(box: ImageWindow, page: [number, number], pxPerMm: number, pad = LIMITS.pad, maxPx = LIMITS.windowPx): { box: ImageWindow; px: number } {
+  const w = box.x1 - box.x0;
+  const h = box.y1 - box.y0;
+  const room = Math.max(0, (maxPx / pxPerMm - w) / 2); // extra mm per side the pixel cap still allows
+  const dx = Math.min(w * pad, room);
+  const dy = Math.min(h * pad, room * (h / Math.max(w, 1e-9)));
+  const out = { x0: Math.max(0, box.x0 - dx), y0: Math.max(0, box.y0 - dy), x1: Math.min(page[0], box.x1 + dx), y1: Math.min(page[1], box.y1 + dy) };
+  return { box: out, px: Math.min(maxPx, Math.ceil((out.x1 - out.x0) * pxPerMm)) };
+}
+
+/** True when a window already here shows all of `box` at least `reuse` of the wanted sharpness. */
+export function windowCovers(have: { box: ImageWindow; px: number }, box: ImageWindow, pxPerMm: number, reuse = LIMITS.reuseDensity): boolean {
+  const e = 1e-6;
+  const inside = have.box.x0 <= box.x0 + e && have.box.y0 <= box.y0 + e && have.box.x1 >= box.x1 - e && have.box.y1 >= box.y1 - e;
+  const density = have.px / Math.max(have.box.x1 - have.box.x0, 1e-9);
+  return inside && density >= Math.min(pxPerMm, LIMITS.windowPx / Math.max(box.x1 - box.x0, 1e-9)) * reuse;
+}
 
 export class UnderlayView {
   private full = new Map<string, Full>();
@@ -119,12 +139,17 @@ export class UnderlayView {
       y1: Math.min(i.size[1], Math.max(...corners.map((c) => c[1]))),
     };
     if (box.x1 - box.x0 < 1e-3 || box.y1 - box.y0 < 1e-3) return;
-    const px = Math.min(LIMITS.windowPx, Math.ceil((box.x1 - box.x0) * i.g.scale * view.scale));
+    const pxPerMm = i.g.scale * view.scale;
+    const have = this.windowOf(i);
+    if (have && windowCovers(have, box, pxPerMm)) return; // the window already here still shows this view well enough
+    const want = paddedWindow(box, i.size, pxPerMm);
+    const px = want.px;
     const r = (v: number) => Math.round(v * 1000) / 1000;
-    const k = `${this.base(i)}w${r(box.x0)},${r(box.y0)},${r(box.x1)},${r(box.y1)}@${px}`;
+    const wb = want.box;
+    const k = `${this.base(i)}w${r(wb.x0)},${r(wb.y0)},${r(wb.x1)},${r(wb.y1)}@${px}`;
     if (this.win.has(k) || this.busy.has(k)) return;
     this.busy.add(k);
-    pageImage(i.fileId, i.g.page, px, i.hidden, box).then(
+    pageImage(i.fileId, i.g.page, px, i.hidden, wb).then(
       (bmp) => {
         this.busy.delete(k);
         for (const [old, wv] of this.win) {
@@ -132,7 +157,7 @@ export class UnderlayView {
           wv.bmp.close(); // one window per page: the newest
           this.win.delete(old);
         }
-        this.win.set(k, { bmp, box, used: ++this.tick });
+        this.win.set(k, { bmp, box: wb, px, used: ++this.tick });
         this.bump();
       },
       () => this.busy.delete(k), // the full-page bitmap is still shown
