@@ -7,6 +7,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
+import numpy as np
 from fastapi import APIRouter, Query
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -98,6 +99,12 @@ class StockSimIn(BaseModel):
     grid_step_mm: float = Field(default=2.0, gt=0, le=50.0)
     tool_diameter_mm: float = Field(default=10.0, gt=0, le=500.0)
     is_ball_nose: bool = False
+    # 12/23: also send the cut stock height per grid point (for the 3D depth map)
+    include_heights: bool = False
+
+
+# a height map is sent back only up to this many grid points (about 0.5 MB of JSON)
+MAX_HEIGHT_MAP_PTS = 60_000
 
 
 class GCodeVerifyIn(BaseModel):
@@ -679,7 +686,16 @@ def simulate_cam_stock(
         )
     except CamError as e:
         raise ApiError(422, e.code, e.message) from e
-    return body({"setup_id": setup.setup_id, **sim.to_dict()})
+    out: dict[str, Any] = {"setup_id": setup.setup_id, **sim.to_dict()}
+    if payload.include_heights and sim.heights is not None:
+        if sim.heights.size > MAX_HEIGHT_MAP_PTS:
+            raise ApiError(
+                422,
+                "CAM_LIMIT_EXCEEDED",
+                f"깊이 지도는 격자 {MAX_HEIGHT_MAP_PTS:,}점까지 보냅니다. 격자 간격을 키우세요",
+            )
+        out["heights"] = np.round(sim.heights, 3).tolist()
+    return body(out)
 
 
 @router.post("/api/cam/setups/{setup_id}/verify-gcode")

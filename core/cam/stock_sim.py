@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -22,6 +22,8 @@ class StockSimResult:
     gouge_count: int
     max_gouge_mm: float
     grid_shape: tuple[int, int]
+    # 12/23: the stock top height per grid point after cutting (nx, ny), for the 3D depth map
+    heights: np.ndarray | None = field(default=None, repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -147,4 +149,5 @@ def simulate_stock_removal(
         gouge_count=gouge_count,
         max_gouge_mm=max_gouge,
         grid_shape=(nx, ny),
+        heights=stock_z,
     )
