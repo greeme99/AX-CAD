@@ -20,7 +20,8 @@ export const MAX_UNDERLAY_MB = 100;
 export const listUnderlays = (projectId: number) => api<{ items: UnderlayFile[] }>(`/projects/${projectId}/underlays`).then((r) => r.items);
 
 export function uploadUnderlay(projectId: number, file: File): Promise<UnderlayFile> {
-  if (!/\.(pdf|dwfx)$/i.test(file.name)) return Promise.reject(new Error(/\.dwf$/i.test(file.name) ? "고전 DWF(.dwf)는 지원하지 않습니다. AutoCAD에서 PDF 또는 DWFx로 내보내세요" : ".pdf 또는 .dwfx 파일만 올릴 수 있습니다"));
+  // images (the attach dialog takes them) become a one-page PDF on the server
+  if (!/\.(pdf|dwfx|png|jpe?g|svg|webp|bmp)$/i.test(file.name)) return Promise.reject(new Error(/\.dwf$/i.test(file.name) ? "고전 DWF(.dwf)는 지원하지 않습니다. AutoCAD에서 PDF 또는 DWFx로 내보내세요" : "PDF, DWFx 또는 이미지 파일(.pdf, .dwfx, .png, .jpg, .svg, .webp, .bmp)만 올릴 수 있습니다"));
   if (file.size > MAX_UNDERLAY_MB * 1024 * 1024) return Promise.reject(new Error(`참조 파일은 ${MAX_UNDERLAY_MB} MB까지입니다`));
   const body = new FormData();
   body.set("file", file);
