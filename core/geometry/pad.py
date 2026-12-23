@@ -32,7 +32,7 @@ from OCP.TopoDS import TopoDS, TopoDS_Shape
 
 from core.geometry.errors import GeomError
 from core.geometry.features import DIRECTIONS, MAX_DISTANCE_MM, Plane, _job, _valid, boolean, place
-from core.geometry.gear import GearError, gear_dims, gear_solid
+from core.geometry.gear import GearError, gear_dims, gear_solid, span_measurement
 from core.geometry.metrics import measure
 from core.geometry.serialize import from_brep
 from core.geometry.sketch import profile_face
@@ -224,9 +224,12 @@ def primitive(p: dict[str, Any]) -> TopoDS_Shape:
 def primitive_job(p: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
     brep, m = _job(primitive(p))
     if p["kind"] == "SPUR_GEAR":
+        span_k, span_w = span_measurement(p["module"], p["teeth"])
         m["gear"] = {
             "module": p["module"],
             "teeth": p["teeth"],
             **{k: round(v, 4) for k, v in gear_dims(p["module"], p["teeth"]).items()},
+            "span_teeth": span_k,
+            "span_mm": round(span_w, 3),
         }
     return brep, m

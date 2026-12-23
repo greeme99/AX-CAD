@@ -44,7 +44,7 @@ import {
   pitches,
   PRIM_DEFAULT,
   PRIM_DIMS,
-  PRIM_COUNT_DIMS,
+  PRIM_UNIT,
   PRIM_LABEL,
   primDraftOf,
   gearDims,
@@ -65,6 +65,7 @@ import {
   type TreeNode,
   type UpTo,
 } from "@/lib/cad/features";
+import { lewis, loadProblem, pair, span } from "@/lib/cad/gearCalc";
 import { distToPaths, hitPaths, toPaths } from "@/lib/cad/geom";
 import { sigKey, type MeshJson, type Sig } from "@/lib/cad/mesh";
 import { parseFrom2dParams, pickAllClosedProfiles } from "@/lib/cad/modelFlow";
@@ -271,11 +272,14 @@ function PrimFields({ v, onChange, kindFixed }: { v: PrimDraft; onChange: (v: Pr
         )}
       </div>
       <div className="grid grid-cols-2 gap-3">
-        {PRIM_DIMS[v.kind].map(([k, label]) => (
-          <Field key={k} label={PRIM_COUNT_DIMS.has(k) ? label : `${label} (mm)`}>
-            <input type="number" min="0" step="any" value={v.dims[k] ?? ""} onChange={(e) => onChange({ ...v, dims: { ...v.dims, [k]: e.target.value } })} className={`${field} font-mono`} />
-          </Field>
-        ))}
+        {PRIM_DIMS[v.kind].map(([k, label]) => {
+          const unit = PRIM_UNIT[k] ?? "mm";
+          return (
+            <Field key={k} label={unit ? `${label} (${unit})` : label}>
+              <input type="number" min={k === "angle_deg" ? "-360" : "0"} max={k === "angle_deg" ? "360" : undefined} step="any" value={v.dims[k] ?? ""} onChange={(e) => onChange({ ...v, dims: { ...v.dims, [k]: e.target.value } })} className={`${field} font-mono`} />
+            </Field>
+          );
+        })}
       </div>
       <Field label={v.kind === "BOX" ? "기준 모서리 x,y,z" : v.kind === "SPHERE" || v.kind === "TORUS" ? "중심 x,y,z" : "밑면 중심 x,y,z"}>
         <input value={v.origin} onChange={(e) => onChange({ ...v, origin: e.target.value })} className={`${field} font-mono`} />
@@ -297,19 +301,85 @@ function GearNote({ m, z }: { m: number; z: number }) {
   );
 }
 
+// 12/23 Playbook-03 follow-up: the mating gear and a first strength check (Lewis), in the gear form
+type Mate = { on: boolean; z2: string; power: string; rpm: string; allow: string };
+const MATE_DEFAULT: Mate = { on: false, z2: "40", power: "1.5", rpm: "1500", allow: "200" };
+const r2 = (n: number) => n.toLocaleString("ko-KR", { maximumFractionDigits: 2 });
+
+function GearPair({ v, mate, onChange }: { v: PrimDraft; mate: Mate; onChange: (m: Mate) => void }) {
+  const [m, z1, b] = [Number(v.dims.module), Number(v.dims.teeth), Number(v.dims.height)];
+  const z2 = Number(mate.z2);
+  const ok = m > 0 && Number.isInteger(z1) && z1 >= 8 && Number.isInteger(z2) && z2 >= 8 && z2 <= 200;
+  const load = { m, z: z1, faceWidth: b, powerKw: Number(mate.power), rpm: Number(mate.rpm), allowMpa: Number(mate.allow) };
+  const problem = ok ? loadProblem(load) ?? loadProblem({ ...load, z: z2 }) : "맞물릴 기어 잇수는 8~200개의 정수입니다";
+  const pr = ok ? pair(m, z1, z2) : null;
+  const g1 = ok && !problem ? lewis(load) : null;
+  const g2 = ok && !problem && pr ? lewis({ ...load, z: z2, rpm: load.rpm / pr.ratio }) : null;
+  const sp = ok ? [span(m, z1), span(m, z2)] : null;
+  const set = (k: keyof Mate) => (e: React.ChangeEvent<HTMLInputElement>) => onChange({ ...mate, [k]: k === "on" ? e.target.checked : e.target.value });
+  return (
+    <fieldset className="space-y-2 rounded-md border border-line p-2 text-xs">
+      <legend className="px-1 font-medium text-foreground">맞물림·강도 (Lewis 식, 초기 검토용)</legend>
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="맞물릴 기어 잇수 z2">
+          <input type="number" min="8" max="200" value={mate.z2} onChange={set("z2")} className={`${field} font-mono`} />
+        </Field>
+        <Field label="전달 동력 (kW)">
+          <input type="number" min="0" step="any" value={mate.power} onChange={set("power")} className={`${field} font-mono`} />
+        </Field>
+        <Field label="이 기어 회전수 (rpm)">
+          <input type="number" min="0" step="any" value={mate.rpm} onChange={set("rpm")} className={`${field} font-mono`} />
+        </Field>
+        <Field label="허용 굽힘응력 (MPa, 재질·열처리 기준)">
+          <input type="number" min="0" step="any" value={mate.allow} onChange={set("allow")} className={`${field} font-mono`} />
+        </Field>
+      </div>
+      {pr && sp && (
+        <p className="text-muted-foreground">
+          중심거리 <b className="font-mono">{r2(pr.center)} mm</b> · 잇수비 {r2(pr.ratio)} · 걸치기 이두께 W(k={sp[0].k}) {sp[0].w.toFixed(3)} / W(k={sp[1].k}) {sp[1].w.toFixed(3)} mm
+        </p>
+      )}
+      {problem && <p className="text-[var(--color-warning-text)]">{problem}</p>}
+      {g1 && g2 && (
+        <p>
+          접선력 {r2(g1.ft)} N · 피치선 속도 {r2(g1.v)} m/s · 맞물림 주파수 {r2(g1.meshHz)} Hz
+          <br />
+          굽힘응력 이 기어 <b className="font-mono">{r2(g1.stress!)} MPa</b> (안전율 {r2(g1.safety!)}) · 맞물릴 기어 <b className="font-mono">{r2(g2.stress!)} MPa</b> (안전율 {r2(g2.safety!)})
+        </p>
+      )}
+      <label className="flex items-center gap-2 text-foreground">
+        <input type="checkbox" checked={mate.on} onChange={set("on")} /> 맞물릴 기어도 함께 만들기 (+X 방향 중심거리에, 이가 맞도록 회전)
+      </label>
+    </fieldset>
+  );
+}
+
 // Track 8 P2-2: FreeCAD Part primitives as new bodies
 function PrimitiveDialog({ docId, onClose, onDone, inline }: { docId: string; onClose: () => void; onDone: (id: number) => void; inline?: boolean }) {
   const [v, setV] = useState<PrimDraft>(PRIM_DEFAULT);
+  const [mate, setMate] = useState<Mate>(MATE_DEFAULT);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     const p = primitiveParams(v);
     if (typeof p === "string") return setError(p);
+    const z2 = Number(mate.z2);
+    const withMate = p.kind === "SPUR_GEAR" && mate.on;
+    if (withMate && !(Number.isInteger(z2) && z2 >= 8 && z2 <= 200)) return setError("맞물릴 기어 잇수는 8~200개의 정수입니다.");
     setBusy(true);
     setError(null);
     try {
-      onDone((await createFeature(docId, "PRIMITIVE", p)).feature_id);
+      const first = (await createFeature(docId, "PRIMITIVE", p)).feature_id;
+      if (withMate) {
+        const pr = pair(p.module!, p.teeth!, z2);
+        // gear 2 turns the other way, by z1/z2 of gear 1's turn
+        const turn = pr.angleDeg - ((p.angle_deg ?? 0) * p.teeth!) / z2;
+        const angle = Math.round((((turn % 360) + 540) % 360 - 180) * 1e6) / 1e6;
+        const origin: [number, number, number] = [p.origin[0] + pr.center, p.origin[1], p.origin[2]];
+        await createFeature(docId, "PRIMITIVE", { ...p, teeth: z2, origin, ...(angle ? { angle_deg: angle } : { angle_deg: undefined }) });
+      }
+      onDone(first);
     } catch (err) {
       setError(errText(err));
     } finally {
@@ -320,6 +390,7 @@ function PrimitiveDialog({ docId, onClose, onDone, inline }: { docId: string; on
     <Modal title="원시 형상" onClose={onClose} inline={inline}>
       <form onSubmit={submit} className="space-y-3">
         <PrimFields v={v} onChange={setV} />
+        {v.kind === "SPUR_GEAR" && <GearPair v={v} mate={mate} onChange={setMate} />}
         <Err text={error} />
         <Actions busy={busy} onClose={onClose} />
       </form>

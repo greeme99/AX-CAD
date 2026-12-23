@@ -460,9 +460,13 @@ class PrimitiveParams(_Strict):
     ) = None
     teeth: Annotated[int, Field(ge=gear.MIN_TEETH, le=gear.MAX_TEETH)] | None = None
     bore: Radius0 | None = None
+    # 12/23: a gear's turn about its axis, so a mating gear's teeth fall in this one's gaps
+    angle_deg: Annotated[float, Field(allow_inf_nan=False, ge=-360, le=360)] = 0
 
     @model_validator(mode="after")
     def _dims(self) -> "PrimitiveParams":
+        if self.angle_deg and self.kind != "SPUR_GEAR":
+            raise ValueError("only a gear takes angle_deg")
         if self.kind == "SPUR_GEAR":
             if self.module is None or self.teeth is None or self.height is None:
                 raise ValueError("SPUR_GEAR needs module, teeth, height")

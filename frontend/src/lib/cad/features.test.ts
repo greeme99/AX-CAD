@@ -169,6 +169,10 @@ describe("pad / pocket / primitive forms (Track 8 P2-2)", () => {
     expect(gearDims(2, 20)).toMatchObject({ pitch: 40, tip: 44, root: 35 });
     const gear = { feature_id: 7, seq: 7, feature_type: "PRIMITIVE", params: primitiveParams(g) } as unknown as Feature;
     expect(featureName(gear)).toBe("Gear007");
+    // 12/23: a turn to phase a mating gear; 0 is not sent, out of range is refused
+    expect(primitiveParams({ ...g, dims: { ...g.dims, angle_deg: "4.5" } })).toMatchObject({ angle_deg: 4.5 });
+    expect(primitiveParams({ ...g, dims: { ...g.dims, angle_deg: "-400" } })).toMatch(/회전각/);
+    expect(primDraftOf({ kind: "SPUR_GEAR", module: 2, teeth: 40, height: 10, bore: 5, angle_deg: 4.5, origin: [60, 0, 0], axis: "Z" }).dims.angle_deg).toBe("4.5");
   });
 });
 

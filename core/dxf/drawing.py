@@ -162,6 +162,11 @@ def gear_note(g: dict[str, Any]) -> str:
         f"기어 요목: 평기어, 기준 래크 KS B ISO 53 (압력각 20°), 모듈 {g['module']:g}, "
         f"잇수 {g['teeth']}, 피치원 지름 Ø{g['pitch_diameter_mm']:g}, "
         f"이끝원 지름 Ø{g['tip_diameter_mm']:g}, 이뿌리원 지름 Ø{g['root_diameter_mm']:g}"
+        + (
+            f", 걸치기 이두께 W(k={g['span_teeth']}) {g['span_mm']:.3f}"
+            if g.get("span_mm") is not None and g.get("span_teeth") is not None
+            else ""
+        )
     )
 
 
