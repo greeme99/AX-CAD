@@ -45,3 +45,42 @@ export function copyBuiltin(t: TemplateJson, taken: Set<string>): TemplateJson {
   for (let n = 2; taken.has(name); n++) name = `${base.slice(0, 32 - String(n).length - 1)}_${n}`;
   return { ...rest, name, category: "회사" };
 }
+
+// 12/23 블록 편집기 통합: a company template opened in the dynamic block editor. Its parameters and
+// entities stay as written in the JSON; the editor adds the actions and grips under "dynamic",
+// which the server checks and runs on every placement (routes_blocks.py, dynamic_blocks.py).
+type Param = { name: string; label?: string; default: number; min: number; max: number };
+export type EditorDef = {
+  name: string;
+  label: string;
+  category: string;
+  base_entities: { type: string; [k: string]: unknown }[];
+  states: string[];
+  dynamic_params: { name: string; param_type: string; label: string; default: number; min: number; max: number }[];
+  actions: Record<string, unknown>[];
+  grips: Record<string, unknown>[];
+};
+
+export function toEditorDef(t: TemplateJson): EditorDef {
+  const dyn = (t.dynamic ?? {}) as { actions?: Record<string, unknown>[]; grips?: Record<string, unknown>[] };
+  return {
+    name: t.name,
+    label: String(t.label ?? t.name),
+    category: String(t.category ?? "회사"),
+    base_entities: Array.isArray(t.entities) ? (t.entities as EditorDef["base_entities"]) : [],
+    states: Array.isArray(t.states) ? (t.states as string[]) : [],
+    dynamic_params: (Array.isArray(t.params) ? (t.params as Param[]) : []).map((p) => ({ name: p.name, param_type: "Linear", label: p.label ?? p.name, default: p.default, min: p.min, max: p.max })),
+    actions: dyn.actions ?? [],
+    grips: dyn.grips ?? [],
+  };
+}
+
+/** The list with one template's actions and grips replaced; none at all drops "dynamic". */
+export function withDynamic(templates: TemplateJson[], name: string, actions: unknown[], grips: unknown[]): TemplateJson[] {
+  return templates.map((t) => {
+    if (t.name !== name) return t;
+    const c = { ...t };
+    delete c.dynamic;
+    return actions.length || grips.length ? { ...c, dynamic: { actions, grips } } : c;
+  });
+}
