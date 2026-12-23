@@ -11,7 +11,7 @@ import type { MeshJson } from "@/lib/cad/mesh";
 
 type Setup = { setup_id: number; post_target: Post };
 type Sim = { initial_volume_mm3: number; removed_volume_mm3: number; remaining_volume_mm3: number; rapid_collision_count: number; gouge_count: number; max_gouge_mm: number };
-type Verify = { ok: boolean; line_count: number; errors: string[]; warnings: string[]; max_rpm_seen: number; max_feed_seen: number };
+type Verify = { post_target?: Post; ok: boolean; line_count: number; errors: string[]; warnings: string[]; max_rpm_seen: number; max_feed_seen: number };
 const vol = (v: number) => (v >= 10000 ? `${(v / 1000).toLocaleString("ko-KR", { maximumFractionDigits: 1 })} cm³` : `${Math.round(v).toLocaleString("ko-KR")} mm³`);
 const STEP_TIMEOUT_MS = 2 * 60 * 1000; // S11: past 2 minutes a step stops waiting
 
@@ -223,7 +223,7 @@ export default function CamQuickPanel({ docId, featureId, name, mesh, onClose, o
             {check && (
               <div className="space-y-1 text-xs" aria-label="G코드 검증 결과">
                 <p className={check.ok ? "text-[var(--color-success-text)]" : "text-[var(--color-danger-text)]"}>
-                  {check.ok ? "G코드 검증 통과" : `G코드 오류 ${check.errors.length}건`} · {check.line_count}줄 · 최대 회전수 {check.max_rpm_seen} rpm · 최대 이송 {check.max_feed_seen} mm/min (FANUC 문법 기준)
+                  {check.ok ? "G코드 검증 통과" : `G코드 오류 ${check.errors.length}건`} · {check.line_count}줄 · 최대 회전수 {check.max_rpm_seen} rpm · 최대 이송 {check.max_feed_seen} mm/min ({POSTS.find((p) => p.post_target === check.post_target)?.label ?? "FANUC (밀링)"} 문법)
                 </p>
                 {[...check.errors.map((t) => `오류: ${t}`), ...check.warnings.map((t) => `주의: ${t}`)].slice(0, 6).map((t, i) => (
                   <p key={i} className="font-mono text-muted-foreground">
