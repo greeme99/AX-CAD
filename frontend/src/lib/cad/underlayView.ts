@@ -5,6 +5,7 @@
 // Appearance (fade, contrast, monochrome, background adjust) and the clip are applied here, on the
 // bitmap, so changing them needs no new image.
 import { pageImage, type ImageWindow } from "@/lib/underlayApi";
+import { paddedWindow, WINDOW_PX, windowCovers } from "./underlayWindow";
 import { clipPolygon, toModel, toPage, type UnderlayGeom } from "./underlay";
 import type { Pt, View } from "./view";
 import { worldToScreen } from "./view";
@@ -18,31 +19,11 @@ export type DrawItem = {
 };
 
 const BUCKETS = [400, 800, 1600, 2400];
-export const LIMITS = { full: 6, windows: 4, windowPx: 3000, settleMs: 350, pad: 0.5, reuseDensity: 0.8 };
+export const LIMITS = { full: 6, windows: 4, windowPx: WINDOW_PX, settleMs: 350 };
 const FILTER_OK = typeof CanvasRenderingContext2D !== "undefined" && "filter" in CanvasRenderingContext2D.prototype;
 
 type Full = { bmp: ImageBitmap; px: number; used: number };
 type Win = { bmp: ImageBitmap; box: ImageWindow; px: number; used: number };
-
-/** 12/23 속도 점검: the visible box grown by `pad` of its size on each side (within the page), so small
- * pans and zooms stay inside the window already fetched; its width in pixels stays under `maxPx`. */
-export function paddedWindow(box: ImageWindow, page: [number, number], pxPerMm: number, pad = LIMITS.pad, maxPx = LIMITS.windowPx): { box: ImageWindow; px: number } {
-  const w = box.x1 - box.x0;
-  const h = box.y1 - box.y0;
-  const room = Math.max(0, (maxPx / pxPerMm - w) / 2); // extra mm per side the pixel cap still allows
-  const dx = Math.min(w * pad, room);
-  const dy = Math.min(h * pad, room * (h / Math.max(w, 1e-9)));
-  const out = { x0: Math.max(0, box.x0 - dx), y0: Math.max(0, box.y0 - dy), x1: Math.min(page[0], box.x1 + dx), y1: Math.min(page[1], box.y1 + dy) };
-  return { box: out, px: Math.min(maxPx, Math.ceil((out.x1 - out.x0) * pxPerMm)) };
-}
-
-/** True when a window already here shows all of `box` at least `reuse` of the wanted sharpness. */
-export function windowCovers(have: { box: ImageWindow; px: number }, box: ImageWindow, pxPerMm: number, reuse = LIMITS.reuseDensity): boolean {
-  const e = 1e-6;
-  const inside = have.box.x0 <= box.x0 + e && have.box.y0 <= box.y0 + e && have.box.x1 >= box.x1 - e && have.box.y1 >= box.y1 - e;
-  const density = have.px / Math.max(have.box.x1 - have.box.x0, 1e-9);
-  return inside && density >= Math.min(pxPerMm, LIMITS.windowPx / Math.max(box.x1 - box.x0, 1e-9)) * reuse;
-}
 
 export class UnderlayView {
   private full = new Map<string, Full>();

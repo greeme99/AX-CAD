@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LIMITS, paddedWindow, windowCovers } from "./underlayView";
+import { paddedWindow, WINDOW_PX, windowCovers } from "./underlayWindow";
 
 const page: [number, number] = [420, 297];
 
@@ -14,8 +14,8 @@ describe("underlay window reuse (12/23 속도 점검)", () => {
   });
   it("never asks for more than the pixel cap", () => {
     const { box, px } = paddedWindow({ x0: 100, y0: 100, x1: 110, y1: 105 }, page, 250);
-    expect(px).toBeLessThanOrEqual(LIMITS.windowPx);
-    expect(box.x1 - box.x0).toBeLessThanOrEqual(LIMITS.windowPx / 250 + 1e-9);
+    expect(px).toBeLessThanOrEqual(WINDOW_PX);
+    expect(box.x1 - box.x0).toBeLessThanOrEqual(WINDOW_PX / 250 + 1e-9);
     expect(box.x0).toBeLessThanOrEqual(100);
   });
   it("reuses a window that holds the new view sharply enough", () => {
