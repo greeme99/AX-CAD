@@ -79,6 +79,7 @@ import Photo3dDialog from "@/components/cad/Photo3dDialog";
 import CaeQuickPanel from "@/components/cad/CaeQuickPanel";
 import CaeResultOverlay from "@/components/cad/CaeResultOverlay";
 import CamQuickPanel, { CamPathView } from "@/components/cad/CamQuickPanel";
+import StockMapView, { type StockMap } from "@/components/cad/StockMapView";
 import type { CamToolpathData } from "@/lib/cad/cam";
 import type { CaeResultData } from "@/lib/cad/cae";
 import type { Object3D } from "three";
@@ -1423,6 +1424,9 @@ function Workbench({
   const [cam, setCam] = useState(false);
   const [camPath, setCamPath] = useState<CamToolpathData | null>(null);
   const [camDrawing, setCamDrawing] = useState<Object3D | null>(null);
+  // 12/23: the cutting simulation's cut stock drawn in place of the body
+  const [stockView, setStockView] = useState<{ featureId: number; map: StockMap } | null>(null);
+  const [stockDrawing, setStockDrawing] = useState<Object3D | null>(null);
   const toggleMeasure = (s: Sig) => setMeasure((m) => m && { ...m, picks: m.picks.some((x) => sigKey(x) === sigKey(s)) ? m.picks.filter((x) => sigKey(x) !== sigKey(s)) : [...m.picks, s].slice(-MAX_PICKS) });
   const focus = refPick?.bodyId ?? measure?.bodyId ?? null;
   const key = (f: Feature) => `${f.feature_id}:${f.updated_at}`;
@@ -1448,7 +1452,7 @@ function Workbench({
   // eslint-disable-next-line react-hooks/exhaustive-deps -- drawn reads focus
   const shown = useMemo(() => features.filter((f) => drawn(f) && meshes[key(f)]).map((f) => ({ id: f.feature_id, mesh: meshes[key(f)] })), [features, meshes, focus]);
   // S1 2단계: the analysed body steps aside while its result is drawn in its place
-  const caeHidden = caeView?.featureId ?? null;
+  const caeHidden = caeView?.featureId ?? stockView?.featureId ?? null;
   const viewMeshes = useMemo(() => (caeHidden === null ? shown : shown.filter((m) => m.id !== caeHidden)), [shown, caeHidden]);
   const viewPick = useMemo<RefPick | null>(
     () => (refPick ? { bodyId: refPick.bodyId, mode: refPick.mode, selected: refPick.selected, onToggle: toggleRef } : measure ? { bodyId: measure.bodyId, mode: "ANY", selected: measure.picks, onToggle: toggleMeasure } : null),
@@ -1775,7 +1779,7 @@ function Workbench({
               refPick={viewPick}
               zebraId={zebra ? selectedId : null}
               cloud={cloud}
-              extra={caeDrawing ?? camDrawing}
+              extra={caeDrawing ?? camDrawing ?? stockDrawing}
               onFacePick={
                 facePick
                   ? (point, normal) => {
@@ -1786,6 +1790,7 @@ function Workbench({
               }
             />
             {measure && <MeasurePanel bodyId={measure.bodyId} picks={measure.picks} onClose={() => setMeasure(null)} />}
+            {stockView && !caeView && !camPath && !measure && <StockMapView map={stockView.map} onGroup={setStockDrawing} onClose={() => setStockView(null)} />}
             {camPath && !caeView && !measure && <CamPathView key={camPath.setup_id} toolpath={camPath} onGroup={setCamDrawing} onClose={() => setCamPath(null)} />}
             {caeView && !measure && <CaeResultOverlay key={caeView.result.study_id} result={caeView.result} onGroup={setCaeDrawing} onClose={() => setCaeView(null)} />}
             {refPick && (
@@ -1931,6 +1936,7 @@ function Workbench({
           onClose={() => setCae(false)}
           onShow={(result) => {
             setCamPath(null);
+            setStockView(null);
             setCaeView({ featureId: sel.feature_id, result });
             setCae(false);
           }}
@@ -1946,7 +1952,14 @@ function Workbench({
           onClose={() => setCam(false)}
           onShow={(tp) => {
             setCaeView(null);
+            setStockView(null);
             setCamPath(tp);
+            setCam(false);
+          }}
+          onShowStock={(map) => {
+            setCaeView(null);
+            setCamPath(null);
+            setStockView({ featureId: sel.feature_id, map });
             setCam(false);
           }}
         />
