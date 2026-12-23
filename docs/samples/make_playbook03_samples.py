@@ -80,7 +80,9 @@ def rounded_rect(d, layer, w, h, r):
 
 # ---- two-storey house (12 x 8 m, walls 200 mm) ----
 def house():
-    d = Dxf({"1F-WALL": 7, "2F-SLAB": 8, "BALCONY": 4, "2F-WALL": 3, "ROOF": 5})
+    d = Dxf(
+        {"1F-WALL": 7, "1F-DOOR": 1, "1F-WINDOW": 4, "2F-SLAB": 8, "BALCONY": 4, "2F-WALL": 3, "2F-WINDOW": 4, "ROOF": 5}
+    )
     d.rect("1F-WALL", 0, 0, 12000, 8000)
     d.rect("1F-WALL", 200, 200, 11800, 7800)
     d.rect("2F-SLAB", 0, 0, 12000, 8000)
@@ -88,8 +90,13 @@ def house():
     d.rect("2F-WALL", 0, 0, 8000, 8000)  # 2F set back: the east 4 m is a roof terrace
     d.rect("2F-WALL", 200, 200, 7800, 7800)
     d.rect("ROOF", 0, 0, 8000, 8000)
+    # openings drawn across the wall (50 mm past both faces), cut out of the walls by height
+    d.rect("1F-DOOR", 5500, -50, 6500, 250)  # front door 1000 wide: sill 0, height 2100
+    d.rect("1F-WINDOW", 2000, 7750, 3500, 8050)  # north windows 1500 wide: sill 900, height 1200
+    d.rect("1F-WINDOW", 8500, 7750, 10000, 8050)
+    d.rect("2F-WINDOW", 2000, -50, 4000, 250)  # south window 2000 wide: sill 4100 (2F + 900), h 1200
     d.text(0, -1200, "AX-CAD SAMPLE: TWO-STOREY HOUSE 12 x 8 m (1F h3000, slab 200, 2F h2800, roof 200)", 250)
-    d.text(0, -1700, "LAYERS: 1F-WALL / 2F-SLAB / BALCONY / 2F-WALL / ROOF", 250)
+    d.text(0, -1700, "LAYERS: 1F-WALL 1F-DOOR 1F-WINDOW / 2F-SLAB BALCONY / 2F-WALL 2F-WINDOW / ROOF", 250)
     d.write("AXCAD_Sample_House_2F.dxf")
 
 
