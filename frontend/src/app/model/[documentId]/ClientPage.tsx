@@ -1595,6 +1595,14 @@ function Workbench({
             3D Model
           </span>
         </nav>
+        <nav aria-label="견적·BOM" className="flex gap-3">
+          <Link href={`/documents/${encodeURIComponent(docId)}#quotes`} className={link} title="도면 상세의 견적 영역: 3D 모델로 견적, 견적 목록">
+            견적
+          </Link>
+          <Link href={`/documents/${encodeURIComponent(docId)}/bom`} className={link} title="이 도면의 BOM(부품표)과 ERP 업로드 파일">
+            BOM
+          </Link>
+        </nav>
         {me && !canEdit && <span className="text-muted-foreground">읽기 전용</span>}
         <span className="flex-1" />
         <CopilotToggle />
@@ -1897,7 +1905,19 @@ function ModelRoute({ docId }: { docId: string }) {
   const first = parseSelect(sp.get("select"), "feature")[0];
   const { fromRev, action, handles } = parseFrom2dParams(sp);
   const doc = useApi<Doc>(`/documents/${encodeURIComponent(docId)}`);
-  if (doc.error) return <Err text={errText(doc.error)} />;
+  if (doc.error)
+    // S12: keep a way back and a retry instead of a bare error
+    return (
+      <div className="space-y-3 p-6 text-sm">
+        <Link href={`/documents/${encodeURIComponent(docId)}`} className={link}>
+          ← 도면 상세
+        </Link>
+        <Err text={errText(doc.error)} />
+        <button type="button" onClick={doc.reload} className={btn2}>
+          다시 시도
+        </button>
+      </div>
+    );
   if (!doc.data) return <Loading />;
   // Track 9 Q2: an assembly places other parts instead of holding features
   if (doc.data.doc_type === "ASSEMBLY") return <AssemblyWorkbench doc={doc.data} />;

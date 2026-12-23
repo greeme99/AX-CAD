@@ -300,7 +300,7 @@ function Detail({ docId }: { docId: string }) {
             )}
           </section>
           {items && <Compare revs={items} />}
-          <Quotes docId={docId} />
+          <Quotes docId={docId} revisionId={d.current_revision_id} />
         </>
       )}
     </>
@@ -310,7 +310,7 @@ function Detail({ docId }: { docId: string }) {
 type QuoteRow = { quote_id: number; quote_no: string; revision_no: number; is_latest: boolean; source_kind: string; status: string; has_errors: boolean; total_amount: string; created_at: string };
 
 // FN-17 entry points: list this drawing's quotes; a 3D quote prices the model's bodies
-function Quotes({ docId }: { docId: string }) {
+function Quotes({ docId, revisionId }: { docId: string; revisionId: string | null }) {
   const router = useRouter();
   const me = useMe();
   const reader = !!me && can(me, "ESTIMATOR", "REVIEWER", "MANUFACTURING");
@@ -341,9 +341,16 @@ function Quotes({ docId }: { docId: string }) {
     }
   }
   return (
-    <section aria-label="견적" className={card}>
+    <section id="quotes" aria-label="견적" className={`${card} scroll-mt-4`}>
       <h2 className="mb-2 font-semibold text-foreground">견적</h2>
-      <p className="mb-3 text-sm text-muted-foreground">2D 견적은 뷰어의 &quot;견적 메트릭&quot;에서 만듭니다.</p>
+      <p className="mb-3 text-sm text-muted-foreground">
+        2D 견적은 뷰어의 &quot;견적 메트릭&quot;에서 만듭니다.{" "}
+        {revisionId && (
+          <Link href={`/viewer/${revisionId}?doc=${encodeURIComponent(docId)}`} className={link}>
+            현재 개정을 뷰어로 열기
+          </Link>
+        )}
+      </p>
       {me && can(me, "ESTIMATOR") && (
         <form onSubmit={quote3d} className="mb-3 flex flex-wrap items-end gap-2">
           <Field label="재질">

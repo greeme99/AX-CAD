@@ -142,3 +142,9 @@ export function recalcBody(q: Quote, currentRevisionId: string | null) {
     ...common,
   };
 }
+
+/** GET /quotes/{id}/similar row (core/quote_engine/similarity.py SimilarQuote.to_dict). */
+export type SimilarQuote = { quote_id: number; quote_no: string; score: number; material_match: boolean; source_kind: Quote["source_kind"]; total_amount: number };
+
+/** "87%" for a 0..1 cosine score; out-of-range or broken values read as "-". */
+export const scoreText = (s: number) => (Number.isFinite(s) && s >= 0 && s <= 1 ? `${Math.round(s * 100)}%` : "-");
