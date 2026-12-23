@@ -76,6 +76,7 @@ import { primitives } from "@/lib/cad/lisp3d";
 import type { LispRun } from "@/lib/copilot";
 import AssemblyWorkbench from "@/components/cad/AssemblyWorkbench";
 import Photo3dDialog from "@/components/cad/Photo3dDialog";
+import CaeQuickPanel from "@/components/cad/CaeQuickPanel";
 import SheetDialog from "@/components/cad/SheetDialog";
 import SurfaceDialog, { SurfaceAnalysis, type Cloud } from "@/components/cad/SurfaceDialog";
 
@@ -1409,6 +1410,7 @@ function Workbench({
   }, [barAt]);
   // P2-5 measurement on one body: picks (edges or faces) and the server's answer
   const [measure, setMeasure] = useState<{ bodyId: number; picks: Sig[] } | null>(null);
+  const [cae, setCae] = useState(false); // 12/22 점검 S1: quick static check of the selected body
   const toggleMeasure = (s: Sig) => setMeasure((m) => m && { ...m, picks: m.picks.some((x) => sigKey(x) === sigKey(s)) ? m.picks.filter((x) => sigKey(x) !== sigKey(s)) : [...m.picks, s].slice(-MAX_PICKS) });
   const focus = refPick?.bodyId ?? measure?.bodyId ?? null;
   const key = (f: Feature) => `${f.feature_id}:${f.updated_at}`;
@@ -1691,6 +1693,15 @@ function Workbench({
                   <button type="button" disabled={!sel || !drawn(sel) || !!refPick} title={sel && drawn(sel) ? "선택한 형상의 길이·면적·거리·각도·부피·질량·무게중심" : "화면에 보이는 형상을 먼저 선택하세요"} onClick={() => sel && setMeasure({ bodyId: sel.feature_id, picks: [] })} className={btn2}>
                     측정
                   </button>
+                  <button
+                    type="button"
+                    disabled={!canEdit || !sel || !drawn(sel) || !meshes[key(sel)]}
+                    title={sel && drawn(sel) ? "선택한 형상의 한 면을 고정하고 다른 면에 힘을 줘 변위·응력·안전율을 봅니다" : "화면에 보이는 형상을 먼저 선택하세요"}
+                    onClick={() => setCae(true)}
+                    className={btn2}
+                  >
+                    구조 해석
+                  </button>
                   <label className={`${btn2} cursor-pointer has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50`}>
                     가져오기
                     <input
@@ -1883,6 +1894,9 @@ function Workbench({
         />
       )}
       {dialog === "PHOTO3D" && <Photo3dDialog docId={docId} onClose={() => setDialog(null)} onDone={done} />}
+      {cae && sel && meshes[key(sel)] && (
+        <CaeQuickPanel key={sel.feature_id} docId={docId} featureId={sel.feature_id} name={`#${sel.seq} ${sel.feature_type}`} bbox={meshes[key(sel)].bbox} onClose={() => setCae(false)} />
+      )}
     </div>
   );
 }

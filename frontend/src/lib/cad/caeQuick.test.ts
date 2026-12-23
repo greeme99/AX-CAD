@@ -1,0 +1,53 @@
+import { describe, expect, it } from "vitest";
+import { defaultMesh, MATERIALS, quickProblem, sideRef, studyBody, verdict, type QuickInput } from "./caeQuick";
+
+const bbox = { min: [0, 0, 0] as [number, number, number], max: [200, 20, 10] as [number, number, number] };
+const q: QuickInput = { featureId: 7, bbox, fixed: "X-", loaded: "X+", forceN: 100, dir: "z", sign: -1, material: MATERIALS[0], meshMm: 5 };
+
+describe("sideRef", () => {
+  it("turns a box side into the solver's axis plane", () => {
+    expect(sideRef(bbox, "X-")).toEqual({ axis: "x", value: 0 });
+    expect(sideRef(bbox, "X+")).toEqual({ axis: "x", value: 200 });
+    expect(sideRef(bbox, "Z+")).toEqual({ axis: "z", value: 10 });
+  });
+});
+
+describe("defaultMesh", () => {
+  it("is a tenth of the largest side, 1 to 50 mm", () => {
+    expect(defaultMesh(bbox)).toBe(20);
+    expect(defaultMesh({ min: [0, 0, 0], max: [5, 5, 5] })).toBe(1);
+    expect(defaultMesh({ min: [0, 0, 0], max: [5000, 5, 5] })).toBe(50);
+  });
+});
+
+describe("studyBody", () => {
+  it("fixes one side and pushes the other, as a cantilever", () => {
+    expect(studyBody(q)).toMatchObject({
+      feature_id: 7,
+      analysis_type: "STATIC",
+      material_code: "SS400",
+      mesh_size_mm: 5,
+      restraints: [{ axis: "x", value: 0 }],
+      loads: [{ type: "FORCE", face_ref: { axis: "x", value: 200 }, vector_n: [0, 0, -100] }],
+    });
+  });
+});
+
+describe("quickProblem", () => {
+  it("accepts a sound setup and names what is wrong", () => {
+    expect(quickProblem(q)).toBeNull();
+    expect(quickProblem({ ...q, loaded: "X-" })).toBe("고정면과 하중면은 달라야 합니다");
+    expect(quickProblem({ ...q, forceN: 0 })).toContain("하중");
+    expect(quickProblem({ ...q, meshMm: 900 })).toContain("요소 크기");
+    expect(quickProblem({ ...q, bbox: { min: [0, 0, 0], max: [0, 1, 1] } })).toBe("형상 크기를 읽지 못했습니다");
+  });
+});
+
+describe("verdict", () => {
+  it("reads the minimum safety factor", () => {
+    expect(verdict(3)?.ok).toBe(true);
+    expect(verdict(1.5)?.text).toContain("여유가 적음");
+    expect(verdict(0.8)?.ok).toBe(false);
+    expect(verdict(null)).toBeNull();
+  });
+});
