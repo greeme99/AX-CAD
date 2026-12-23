@@ -45,6 +45,24 @@ export const DATASETS: Record<DatasetId, Dataset> = {
     fileName: "AXCAD_Sample_Factory_Cleanroom_After.dxf",
     note: "SMT 라인을 ISO 7 클린룸·전실·지원구역으로 나눔, FFU 8대(FIX-FFU)·리턴 덕트(M-DUCT)",
   },
+  house2f: {
+    id: "house2f",
+    label: "2층 주택 층별 평면도",
+    fileName: "AXCAD_Sample_House_2F.dxf",
+    note: "12 × 8 m, 벽 200. 레이어 1F-WALL·2F-SLAB·BALCONY·2F-WALL·ROOF (선으로 그린 닫힌 외곽)",
+  },
+  electronicsCase: {
+    id: "electronicsCase",
+    label: "소형 전자제품 케이스 외곽",
+    fileName: "AXCAD_Sample_Electronics_Case.dxf",
+    note: "120 × 80 mm 모서리 R8(선 4·호 4, CASE-OUTLINE), 나사 보스 Ø7/Ø2.5 4개(CASE-BOSS)",
+  },
+  spurGear: {
+    id: "spurGear",
+    label: "평기어 m2 z20 치형 도면",
+    fileName: "AXCAD_Sample_Spur_Gear_m2z20.dxf",
+    note: "압력각 20° 인벌류트 치형 선 400개와 축 구멍 Ø10(GEAR), 피치원 보조선(GEAR-PITCH)",
+  },
 };
 
 const loaders: Record<DatasetId, () => Promise<{ default: string }>> = {
@@ -55,6 +73,9 @@ const loaders: Record<DatasetId, () => Promise<{ default: string }>> = {
   factoryBefore: () => import("./samples/factoryBefore"),
   factoryAcAfter: () => import("./samples/factoryAcAfter"),
   factoryCleanroomAfter: () => import("./samples/factoryCleanroomAfter"),
+  house2f: () => import("./samples/house2f"),
+  electronicsCase: () => import("./samples/electronicsCase"),
+  spurGear: () => import("./samples/spurGear"),
 };
 
 export async function datasetText(id: DatasetId): Promise<string> {

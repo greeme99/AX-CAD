@@ -1,4 +1,5 @@
 import { facilityPlaybook } from "./playbook02";
+import { designFlowPlaybook } from "./playbook03";
 import type { Playbook } from "./types";
 
 // Field playbooks: one case = one question someone asks at work, the screens that answer it, the data to
@@ -294,4 +295,4 @@ const fieldPlaybook: Playbook = {
   ],
 };
 
-export const playbooks: Playbook[] = [fieldPlaybook, facilityPlaybook];
+export const playbooks: Playbook[] = [fieldPlaybook, facilityPlaybook, designFlowPlaybook];

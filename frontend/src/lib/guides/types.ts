@@ -11,7 +11,10 @@ export type DatasetId =
   | "officeAfter"
   | "factoryBefore"
   | "factoryAcAfter"
-  | "factoryCleanroomAfter";
+  | "factoryCleanroomAfter"
+  | "house2f"
+  | "electronicsCase"
+  | "spurGear";
 
 export type Dataset = {
   id: DatasetId;
