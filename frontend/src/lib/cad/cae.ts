@@ -52,6 +52,15 @@ export function caeColorRamp(t: number, invert = false): [number, number, number
   return [1, 1 - s, 0];
 }
 
+/** CSS gradient of the colour ramp, low value on the left. */
+export function rampCss(invert: boolean): string {
+  const stops = [0, 0.25, 0.5, 0.75, 1].map((t) => {
+    const [r, g, b] = caeColorRamp(t, invert).map((v) => Math.round(v * 255));
+    return `rgb(${r},${g},${b}) ${t * 100}%`;
+  });
+  return `linear-gradient(to right, ${stops.join(", ")})`;
+}
+
 export function buildCaeResultOverlay(
   result: CaeResultData,
   mode: CaeDisplayMode,
