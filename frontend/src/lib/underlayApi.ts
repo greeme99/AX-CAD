@@ -61,5 +61,6 @@ export type TraceResponse = {
   stats: { line_count: number; polyline_count: number; circle_count: number; arc_count: number };
 };
 
+// `json`, not a string body: a bare string goes out as text/plain, and the server then reads no options and answers 422
 export const traceUnderlayPage = (id: string, page: number, opts: TraceOptions = {}) =>
-  api<TraceResponse>(`/underlays/${id}/pages/${page}/trace`, { method: "POST", body: JSON.stringify(opts) });
+  api<TraceResponse>(`/underlays/${id}/pages/${page}/trace`, { method: "POST", json: opts });

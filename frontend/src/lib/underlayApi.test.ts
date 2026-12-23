@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { uploadUnderlay } from "./underlayApi";
+import { traceUnderlayPage, uploadUnderlay } from "./underlayApi";
 
-const { api } = vi.hoisted(() => ({ api: vi.fn<(path: string, init?: RequestInit) => Promise<unknown>>(async () => ({ underlay_id: "u1" })) }));
+const { api } = vi.hoisted(() => ({ api: vi.fn<(path: string, init?: RequestInit & { json?: unknown }) => Promise<unknown>>(async () => ({ underlay_id: "u1" })) }));
 vi.mock("@/lib/api", () => ({ api, apiBlob: vi.fn() }));
 const file = (name: string) => new File([new Uint8Array(8)], name);
 
@@ -20,5 +20,14 @@ describe("uploadUnderlay", () => {
     await expect(uploadUnderlay(3, file("a.dwf"))).rejects.toThrow("고전 DWF");
     await expect(uploadUnderlay(3, file("a.dwg"))).rejects.toThrow("이미지 파일");
     expect(api).not.toHaveBeenCalled();
+  });
+});
+
+describe("traceUnderlayPage", () => {
+  it("sends the options as JSON (12/23: a text/plain string body got 422 from the server)", async () => {
+    api.mockClear();
+    await traceUnderlayPage("f1", 2, { mode: "auto" });
+    expect(api).toHaveBeenCalledWith("/underlays/f1/pages/2/trace", { method: "POST", json: { mode: "auto" } });
+    expect(api.mock.calls[0][1]).not.toHaveProperty("body");
   });
 });

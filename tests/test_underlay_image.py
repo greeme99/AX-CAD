@@ -123,6 +123,15 @@ def test_api_upload_image_and_trace_e2e(client, world):
     assert tr_png.status_code == 200, tr_png.text
     assert tr_png.json()["data"]["source"] == "raster"
 
+    # 12/23: the web app sent the options as a bare string (text/plain); the server refuses that,
+    # so the client must send JSON (frontend underlayApi.traceUnderlayPage)
+    tr_text = client.post(
+        f"/api/underlays/{row_png['underlay_id']}/pages/0/trace",
+        content=b'{"mode": "auto"}',
+        headers={**h, "Content-Type": "text/plain;charset=UTF-8"},
+    )
+    assert tr_text.status_code == 422, tr_text.text
+
     # 2. SVG upload -> 200 & vector auto-trace
     r_svg = client.post(
         f"/api/projects/{world.pid}/underlays",
