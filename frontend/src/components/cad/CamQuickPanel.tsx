@@ -1,20 +1,25 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type * as THREE from "three";
 import CamPanel from "@/components/cad/CamPanel";
 import { btn2, btnPrimary, Err, field, Field, Modal } from "@/components/ui";
 import { api, download, errText } from "@/lib/api";
 import type { CamToolpathData } from "@/lib/cad/cam";
-import { cycleText, drills, endmills, initialPlan, planOps, POSTS, programOk, type CamTool, type Plan, type Post, type Recognized } from "@/lib/cad/camQuick";
-import type { BBox } from "@/lib/cad/mesh";
+import { blank, cycleText, drills, endmills, footprint, initialPlan, planOps, POSTS, programOk, simGrid, usedDiameters, type CamTool, type Plan, type Post, type Recognized } from "@/lib/cad/camQuick";
+import type { MeshJson } from "@/lib/cad/mesh";
 
 type Setup = { setup_id: number; post_target: Post };
+type Sim = { initial_volume_mm3: number; removed_volume_mm3: number; remaining_volume_mm3: number; rapid_collision_count: number; gouge_count: number; max_gouge_mm: number };
+type Verify = { ok: boolean; line_count: number; errors: string[]; warnings: string[]; max_rpm_seen: number; max_feed_seen: number };
+const vol = (v: number) => (v >= 10000 ? `${(v / 1000).toLocaleString("ko-KR", { maximumFractionDigits: 1 })} cm³` : `${Math.round(v).toLocaleString("ko-KR")} mm³`);
 const STEP_TIMEOUT_MS = 2 * 60 * 1000; // S11: past 2 minutes a step stops waiting
 
 /** 12/22 점검 다음 단계(CAM): recognise the holes and pockets of the selected body, give each a tool,
  * and build the 2.5D toolpath. The result is drawn over the model by onShow, with the G-code. */
-export default function CamQuickPanel({ docId, featureId, name, bbox, onClose, onShow }: { docId: string; featureId: number; name: string; bbox: BBox; onClose: () => void; onShow: (tp: CamToolpathData) => void }) {
+export default function CamQuickPanel({ docId, featureId, name, mesh, onClose, onShow }: { docId: string; featureId: number; name: string; mesh: MeshJson; onClose: () => void; onShow: (tp: CamToolpathData) => void }) {
+  const bbox = mesh.bbox;
+  const outline = useMemo(() => footprint(mesh), [mesh]); // the real outside shape, when the body has a flat bottom
   const [post, setPost] = useState<Post>("FANUC_MILL");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -24,6 +29,9 @@ export default function CamQuickPanel({ docId, featureId, name, bbox, onClose, o
   const [tools, setTools] = useState<CamTool[]>([]);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [tp, setTp] = useState<CamToolpathData | null>(null);
+  const [toolD, setToolD] = useState<number | null>(null); // the simulation sweeps one cutter size
+  const [sim, setSim] = useState<Sim | null>(null);
+  const [check, setCheck] = useState<Verify | null>(null);
 
   const newSetup = () => api<Setup>(`/documents/${encodeURIComponent(docId)}/cam/setups`, { method: "POST", json: { feature_id: featureId, kind: "MILL_25D", post_target: post } });
 
@@ -31,6 +39,8 @@ export default function CamQuickPanel({ docId, featureId, name, bbox, onClose, o
     setBusy(true);
     setErr(null);
     setTp(null);
+    setSim(null);
+    setCheck(null);
     try {
       const s = await newSetup();
       const [r, t] = await Promise.all([api<Recognized>(`/cam/setups/${s.setup_id}/recognize`, { method: "POST", json: {}, timeoutMs: STEP_TIMEOUT_MS }), api<{ tools: CamTool[] }>("/cam/tools")]);
@@ -46,13 +56,33 @@ export default function CamQuickPanel({ docId, featureId, name, bbox, onClose, o
     }
   }
 
-  const ops = plan && rec ? planOps(plan, rec, bbox) : [];
+  const ops = plan && rec ? planOps(plan, rec, bbox, outline) : [];
+  const diameters = usedDiameters(ops, tools);
+  const simD = toolD !== null && diameters.includes(toolD) ? toolD : (diameters[0] ?? null);
+  const checkBody = () => ({ blank_bbox: blank(bbox), tool_diameter_mm: simD ?? 10, grid_step_mm: simGrid(bbox) });
+
+  // the setup that holds the built toolpath; checks read its operations
+  async function runCheck(kind: "sim" | "verify") {
+    if (!tp) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      if (kind === "sim") setSim(await api<Sim>(`/cam/setups/${tp.setup_id}/simulate-stock`, { method: "POST", json: { ...checkBody(), is_ball_nose: false }, timeoutMs: STEP_TIMEOUT_MS }));
+      else setCheck(await api<Verify>(`/cam/setups/${tp.setup_id}/verify-gcode`, { method: "POST", json: checkBody(), timeoutMs: STEP_TIMEOUT_MS }));
+    } catch (e) {
+      setErr(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function build() {
     if (!setup || !ops.length) return;
     setBusy(true);
     setErr(null);
     setTp(null);
+    setSim(null);
+    setCheck(null);
     try {
       const s = used ? await newSetup() : setup;
       setSetup(s);
@@ -127,7 +157,7 @@ export default function CamQuickPanel({ docId, featureId, name, bbox, onClose, o
             )}
             <label className="flex flex-wrap items-center gap-2">
               <input type="checkbox" checked={plan.outline.on} onChange={(e) => edit((p) => ((p.outline.on = e.target.checked), p))} />
-              외곽 윤곽 (바깥 상자 사각형 기준)
+              외곽 윤곽 ({outline ? "바닥면 외형 기준" : "바닥면이 평평하지 않아 바깥 상자 사각형 기준"})
               {toolSelect("외곽 공구", endmills(tools), plan.outline.tool, (v) => edit((p) => ((p.outline.tool = v), p)))}
             </label>
             <button type="button" className={btnPrimary} disabled={busy || !ops.length} onClick={() => void build()}>
@@ -155,9 +185,53 @@ export default function CamQuickPanel({ docId, featureId, name, bbox, onClose, o
                 <b>{Math.round(tp.rapid_length_mm).toLocaleString("ko-KR")} mm</b>
               </div>
             </div>
-            <button type="button" className={btnPrimary} onClick={() => onShow(tp)}>
-              3D에 경로 표시 · G코드
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className={btnPrimary} onClick={() => onShow(tp)}>
+                3D에 경로 표시 · G코드
+              </button>
+              <button type="button" className={btn2} disabled={busy} onClick={() => void runCheck("sim")}>
+                절삭 시뮬레이션
+              </button>
+              <button type="button" className={btn2} disabled={busy} onClick={() => void runCheck("verify")}>
+                G코드 검증
+              </button>
+              {diameters.length > 1 && (
+                <label className="flex items-center gap-1 text-xs">
+                  시뮬레이션 공구
+                  <select value={simD ?? ""} onChange={(e) => setToolD(Number(e.target.value))} className={`${field} w-auto py-0.5`}>
+                    {diameters.map((d) => (
+                      <option key={d} value={d}>
+                        Ø{d}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+            {sim && (
+              <div className="space-y-1 text-xs" aria-label="절삭 시뮬레이션 결과">
+                <p>
+                  소재(바깥 상자) {vol(sim.initial_volume_mm3)} 중 <b>{vol(sim.removed_volume_mm3)}</b>을 깎고 {vol(sim.remaining_volume_mm3)}이 남습니다 (Ø{simD} 공구 기준 근사).
+                </p>
+                <p className={sim.rapid_collision_count || sim.gouge_count ? "text-[var(--color-danger-text)]" : "text-[var(--color-success-text)]"}>
+                  {sim.rapid_collision_count || sim.gouge_count
+                    ? `급속 이동 충돌 ${sim.rapid_collision_count}건 · 과절삭 ${sim.gouge_count}건(최대 ${sim.max_gouge_mm} mm)이 있습니다. 경로를 확인하세요.`
+                    : "급속 이동 충돌과 과절삭이 없습니다."}
+                </p>
+              </div>
+            )}
+            {check && (
+              <div className="space-y-1 text-xs" aria-label="G코드 검증 결과">
+                <p className={check.ok ? "text-[var(--color-success-text)]" : "text-[var(--color-danger-text)]"}>
+                  {check.ok ? "G코드 검증 통과" : `G코드 오류 ${check.errors.length}건`} · {check.line_count}줄 · 최대 회전수 {check.max_rpm_seen} rpm · 최대 이송 {check.max_feed_seen} mm/min (FANUC 문법 기준)
+                </p>
+                {[...check.errors.map((t) => `오류: ${t}`), ...check.warnings.map((t) => `주의: ${t}`)].slice(0, 6).map((t, i) => (
+                  <p key={i} className="font-mono text-muted-foreground">
+                    {t}
+                  </p>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>

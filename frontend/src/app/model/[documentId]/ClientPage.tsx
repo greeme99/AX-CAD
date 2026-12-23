@@ -1942,7 +1942,7 @@ function Workbench({
           docId={docId}
           featureId={sel.feature_id}
           name={`#${sel.seq} ${sel.feature_type}`}
-          bbox={meshes[key(sel)].bbox}
+          mesh={meshes[key(sel)]}
           onClose={() => setCam(false)}
           onShow={(tp) => {
             setCaeView(null);
