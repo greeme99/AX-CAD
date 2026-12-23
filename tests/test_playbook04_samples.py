@@ -15,18 +15,18 @@ TRACED = SAMPLES / "AXCAD_Sample_House_Plan_Traced.dxf"
 PB04 = (ROOT / "frontend" / "src" / "lib" / "guides" / "playbook04.ts").read_text(encoding="utf-8")
 MM_PER_PX = 25.0  # inferred: a 900 mm room door spans 36 px
 
-ROOMS = {
-    "방1": 9.56,
-    "안방": 8.48,
-    "방2": 8.44,
-    "거실": 15.83,
-    "주방 및 식당": 10.96,
-    "다용도실": 7.22,
-    "홀": 11.33,
-    "욕실1": 2.91,
-    "욕실2": 2.72,
-    "드레스룸": 3.95,
-    "현관": 2.56,
+ROOMS = {  # inner-face areas in m² (make_playbook04_samples.py prints them)
+    "방1": 9.5594,
+    "안방": 8.4812,
+    "방2": 8.4362,
+    "거실": 15.8313,
+    "주방 및 식당": 10.9594,
+    "다용도실": 7.2188,
+    "홀": 11.3306,
+    "욕실1": 2.905,
+    "욕실2": 2.7156,
+    "드레스룸": 3.9463,
+    "현관": 2.5575,
 }
 
 
@@ -99,8 +99,8 @@ def test_traced_plan_rooms_and_areas() -> None:
     rooms = {x["name"]: x["area_m2"] for x in r["rooms"]}
     assert set(rooms) == set(ROOMS)
     for name, m2 in ROOMS.items():
-        assert rooms[name] == pytest.approx(m2, abs=0.005), name
-        assert f"{name} {m2:.2f} m²" in PB04
+        assert rooms[name] == pytest.approx(m2, abs=1e-3), name
+        assert f"{name} {m2:.2f} m²" in PB04  # as the ROOM tool and the drawing write it
     m = r["measures"]
     assert m["room_count"] == 11
     assert m["room_area_m2"] == pytest.approx(83.94, abs=0.005)
