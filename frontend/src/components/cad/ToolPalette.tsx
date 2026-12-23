@@ -26,6 +26,7 @@ type Props = {
   onJournal?: () => void;
   onJournalCancel?: () => void; // A5: drop the recording
   onParamBlock?: () => void;
+  onUnderlay?: () => void; // 12/23 Playbook-04: attach an image or PDF to trace over
 };
 
 type ToolEntry = { tool: Tool; label: string; key: string };
@@ -47,6 +48,8 @@ const GROUPS: Group[] = [
       { tool: "TEXT", label: "문자", key: "T" },
       { tool: "HATCH", label: "해치", key: "H" },
       { tool: "LEADER", label: "지시선", key: "LE" },
+      { tool: "WALL", label: "벽", key: "WA" },
+      { tool: "ROOM", label: "실·면적", key: "RM" },
     ],
   },
   {
@@ -178,6 +181,11 @@ export default function ToolPalette(p: Props) {
       <button type="button" onClick={p.onPlot} title="도면 PDF 출력" className={btn}>
         PDF 출력
       </button>
+      {p.onUnderlay && (
+        <button type="button" onClick={p.onUnderlay} title="평면도 이미지(PNG·JPG)나 PDF를 밑그림으로 깔고 따라 그립니다 (IMAGEATTACH · PDFATTACH)" className={btn}>
+          밑그림 부착
+        </button>
+      )}
       {p.onParamBlock && (
         <button type="button" onClick={p.onParamBlock} title="치수를 바꿔 다시 만드는 파라미터 블록 삽입 (블록 하나를 선택하고 누르면 값 수정)" className={btn}>
           파라미터 블록
