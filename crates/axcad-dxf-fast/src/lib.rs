@@ -350,6 +350,9 @@ fn emit_entity(
     out: &mut String,
     first: &mut bool,
 ) -> Result<(), ParseErr> {
+    if e.handle.is_empty() {
+        return Err(ParseErr::Fallback);
+    }
     if e.paperspace != 0 {
         return Err(ParseErr::Fallback);
     }
@@ -1255,6 +1258,15 @@ mod tests {
         let dxf = "\
 0\nSECTION\n2\nENTITIES\n\
 0\nMTEXT\n5\nA1\n8\n0\n10\n0\n20\n0\n40\n2.5\n1\nHI\n\
+0\nENDSEC\n0\nEOF\n";
+        assert!(matches!(parse_dxf_impl(dxf.as_bytes()), Err(ParseErr::Fallback)));
+    }
+
+    #[test]
+    fn falls_back_on_missing_handle() {
+        let dxf = "\
+0\nSECTION\n2\nENTITIES\n\
+0\nLINE\n8\n0\n10\n0\n20\n0\n11\n10\n21\n0\n\
 0\nENDSEC\n0\nEOF\n";
         assert!(matches!(parse_dxf_impl(dxf.as_bytes()), Err(ParseErr::Fallback)));
     }
