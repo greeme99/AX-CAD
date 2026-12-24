@@ -17,6 +17,7 @@ from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Shape
 
+from core.cam import fast_bridge
 from core.cam.mill25d import (
     MAX_Z_PASSES,
     ToolpathResult,
@@ -199,11 +200,23 @@ def rough_3d(
         z_lvl = max(z_bot, z_top - p_idx * sd)
         for row_i, y in enumerate(y_vals):
             xs_iter = hmap.xs if (row_i % 2 == 0) else hmap.xs[::-1]
-            row_pts: list[tuple[float, float, float]] = []
-            for x in xs_iter:
-                zf = _ball_drop_cutter_z(hmap, float(x), float(y), tool.radius_mm, is_ball) + allow
-                z_cmd = max(z_lvl, zf)
-                row_pts.append((float(x), float(y), z_cmd))
+            fast_z = fast_bridge.drop_cutter_batch_fast(
+                hmap.xs, hmap.ys, hmap.z, xs_iter, float(y), tool.radius_mm, is_ball
+            )
+            if fast_z is not None:
+                row_pts = [
+                    (float(x), float(y), max(z_lvl, float(zf) + allow))
+                    for x, zf in zip(xs_iter, fast_z, strict=True)
+                ]
+            else:
+                row_pts = []
+                for x in xs_iter:
+                    zf = (
+                        _ball_drop_cutter_z(hmap, float(x), float(y), tool.radius_mm, is_ball)
+                        + allow
+                    )
+                    z_cmd = max(z_lvl, zf)
+                    row_pts.append((float(x), float(y), z_cmd))
             if len(row_pts) < 2:
                 continue
             p0 = row_pts[0]
@@ -244,14 +257,20 @@ def finish_scallop(
         x_step = min(hmap.step_x * 0.5, max(0.5, stepover * 0.5))
         xs_fine = np.arange(float(hmap.xs[0]), float(hmap.xs[-1]) + 1e-6, x_step)
         xs_iter = xs_fine if (row_i % 2 == 0) else xs_fine[::-1]
-        pts = [
-            (
-                float(x),
-                float(y),
-                _ball_drop_cutter_z(hmap, float(x), float(y), tool.radius_mm, is_ball),
-            )
-            for x in xs_iter
-        ]
+        fast_z = fast_bridge.drop_cutter_batch_fast(
+            hmap.xs, hmap.ys, hmap.z, xs_iter, float(y), tool.radius_mm, is_ball
+        )
+        if fast_z is not None:
+            pts = [(float(x), float(y), float(zf)) for x, zf in zip(xs_iter, fast_z, strict=True)]
+        else:
+            pts = [
+                (
+                    float(x),
+                    float(y),
+                    _ball_drop_cutter_z(hmap, float(x), float(y), tool.radius_mm, is_ball),
+                )
+                for x in xs_iter
+            ]
         if not pts:
             continue
         p0 = pts[0]

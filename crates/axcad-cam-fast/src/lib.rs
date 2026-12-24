@@ -193,6 +193,128 @@ pub unsafe extern "C" fn axcad_stock_sim_run(
     STATUS_OK
 }
 
+#[allow(clippy::too_many_arguments)]
+fn drop_cutter_batch_impl(
+    xs: &[f64],
+    ys: &[f64],
+    z: &[f64],
+    qxy: &[f64],
+    n_q: usize,
+    radius: f64,
+    is_ball: bool,
+    out_z: &mut [f64],
+) {
+    let nx = xs.len();
+    let ny = ys.len();
+    let xmin = xs[0];
+    let ymin = ys[0];
+    let dx = if nx > 1 { xs[1] - xs[0] } else { 1.0 };
+    let dy = if ny > 1 { ys[1] - ys[0] } else { 1.0 };
+    let r2_max = radius * radius;
+    let r2_tol = r2_max + 1e-9;
+
+    for i in 0..n_q {
+        let qx = qxy[i * 2];
+        let qy = qxy[i * 2 + 1];
+
+        let ix0_f = ((qx - radius - xmin) / dx).floor() as isize;
+        let ix1_f = ((qx + radius - xmin) / dx).ceil() as isize;
+        let iy0_f = ((qy - radius - ymin) / dy).floor() as isize;
+        let iy1_f = ((qy + radius - ymin) / dy).ceil() as isize;
+
+        let ix0 = ix0_f.max(0) as usize;
+        let ix1 = ix1_f.min((nx as isize) - 1);
+        let iy0 = iy0_f.max(0) as usize;
+        let iy1 = iy1_f.min((ny as isize) - 1);
+
+        let mut found = false;
+        let mut best = f64::NEG_INFINITY;
+
+        if ix1 >= 0 && iy1 >= 0 {
+            let ix1 = ix1 as usize;
+            let iy1 = iy1 as usize;
+            if ix0 <= ix1 && iy0 <= iy1 {
+                for (ix, &xv) in xs.iter().enumerate().take(ix1 + 1).skip(ix0) {
+                    let gx = xv - qx;
+                    let gx2 = gx * gx;
+                    if gx2 > r2_tol {
+                        continue;
+                    }
+                    let row = ix * ny;
+                    for (iy, &yv) in ys.iter().enumerate().take(iy1 + 1).skip(iy0) {
+                        let gy = yv - qy;
+                        let r2 = gx2 + gy * gy;
+                        if r2 <= r2_tol {
+                            let zv = z[row + iy];
+                            let cand = if is_ball {
+                                zv - radius + (r2_max - r2).max(0.0).sqrt()
+                            } else {
+                                zv
+                            };
+                            if !found || cand > best {
+                                best = cand;
+                                found = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if !found {
+            let ix = ((qx - xmin) / dx)
+                .round_ties_even()
+                .clamp(0.0, (nx - 1) as f64) as usize;
+            let iy = ((qy - ymin) / dy)
+                .round_ties_even()
+                .clamp(0.0, (ny - 1) as f64) as usize;
+            best = z[ix * ny + iy];
+        }
+        out_z[i] = best;
+    }
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn axcad_drop_cutter_batch(
+    xs_ptr: *const f64,
+    nx: usize,
+    ys_ptr: *const f64,
+    ny: usize,
+    z_ptr: *const f64,
+    qxy_ptr: *const f64,
+    n_q: usize,
+    radius: f64,
+    is_ball: i32,
+    out_z_ptr: *mut f64,
+) -> i32 {
+    if xs_ptr.is_null() || ys_ptr.is_null() || z_ptr.is_null() || nx == 0 || ny == 0 {
+        return STATUS_ERROR;
+    }
+    if n_q > 0 && (qxy_ptr.is_null() || out_z_ptr.is_null()) {
+        return STATUS_ERROR;
+    }
+    let grid_len = match nx.checked_mul(ny) {
+        Some(v) => v,
+        None => return STATUS_ERROR,
+    };
+    let q_len = match n_q.checked_mul(2) {
+        Some(v) => v,
+        None => return STATUS_ERROR,
+    };
+    if n_q == 0 {
+        return STATUS_OK;
+    }
+    let xs = slice::from_raw_parts(xs_ptr, nx);
+    let ys = slice::from_raw_parts(ys_ptr, ny);
+    let z = slice::from_raw_parts(z_ptr, grid_len);
+    let qxy = slice::from_raw_parts(qxy_ptr, q_len);
+    let out_z = slice::from_raw_parts_mut(out_z_ptr, n_q);
+
+    drop_cutter_batch_impl(xs, ys, z, qxy, n_q, radius, is_ball != 0, out_z);
+    STATUS_OK
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,5 +349,23 @@ mod tests {
         assert_eq!(cols, 0);
         assert!(stock_z.iter().all(|&z| z >= 0.0));
         assert!((stock_z[5 * ny + 5] - 0.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn drop_cutter_handles_flat_and_ball() {
+        let xs: Vec<f64> = (0..11).map(|i| i as f64).collect();
+        let ys: Vec<f64> = (0..11).map(|i| i as f64).collect();
+        let mut z = vec![0.0; 11 * 11];
+        z[5 * 11 + 5] = 10.0;
+        let qxy = [5.0, 5.0, 6.0, 5.0];
+        let mut out_flat = [0.0; 2];
+        let mut out_ball = [0.0; 2];
+        drop_cutter_batch_impl(&xs, &ys, &z, &qxy, 2, 2.0, false, &mut out_flat);
+        drop_cutter_batch_impl(&xs, &ys, &z, &qxy, 2, 2.0, true, &mut out_ball);
+        assert!((out_flat[0] - 10.0).abs() < 1e-9);
+        assert!((out_flat[1] - 10.0).abs() < 1e-9);
+        assert!((out_ball[0] - 10.0).abs() < 1e-9);
+        let expected = 10.0 - 2.0 + (4.0_f64 - 1.0).sqrt();
+        assert!((out_ball[1] - expected).abs() < 1e-9);
     }
 }

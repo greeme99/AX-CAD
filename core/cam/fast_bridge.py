@@ -69,6 +69,20 @@ def _load_lib() -> ctypes.CDLL | None:
                     ctypes.POINTER(ctypes.c_int),
                 ]
                 cdll.axcad_stock_sim_run.restype = ctypes.c_int
+                if hasattr(cdll, "axcad_drop_cutter_batch"):
+                    cdll.axcad_drop_cutter_batch.argtypes = [
+                        ctypes.POINTER(ctypes.c_double),
+                        ctypes.c_size_t,
+                        ctypes.POINTER(ctypes.c_double),
+                        ctypes.c_size_t,
+                        ctypes.POINTER(ctypes.c_double),
+                        ctypes.POINTER(ctypes.c_double),
+                        ctypes.c_size_t,
+                        ctypes.c_double,
+                        ctypes.c_int,
+                        ctypes.POINTER(ctypes.c_double),
+                    ]
+                    cdll.axcad_drop_cutter_batch.restype = ctypes.c_int
                 found = cdll
                 break
             except OSError:
@@ -149,3 +163,54 @@ def run_stock_sim_fast(
     if status != STATUS_OK:
         return None
     return int(out_collisions.value)
+
+
+def drop_cutter_batch_fast(
+    xs: np.ndarray,
+    ys: np.ndarray,
+    z: np.ndarray,
+    qx: np.ndarray,
+    qy: float,
+    radius: float,
+    is_ball: bool,
+) -> np.ndarray | None:
+    """Evaluate drop-cutter tip Z for a row of (qx[i], qy) points via Rust, or None for fallback."""
+    mode = os.environ.get("AXCAD_CAM_ENGINE", "auto").strip().lower()
+    if mode == "python":
+        return None
+    lib = _load_lib()
+    if lib is None or not hasattr(lib, "axcad_drop_cutter_batch"):
+        return None
+    if (
+        xs.dtype != np.float64
+        or ys.dtype != np.float64
+        or z.dtype != np.float64
+        or not xs.flags["C_CONTIGUOUS"]
+        or not ys.flags["C_CONTIGUOUS"]
+        or not z.flags["C_CONTIGUOUS"]
+    ):
+        return None
+
+    n_q = int(qx.size)
+    if n_q == 0:
+        return np.empty(0, dtype=np.float64)
+    qxy = np.empty((n_q, 2), dtype=np.float64)
+    qxy[:, 0] = qx
+    qxy[:, 1] = qy
+    out_z = np.empty(n_q, dtype=np.float64)
+
+    status = lib.axcad_drop_cutter_batch(
+        xs.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+        xs.size,
+        ys.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+        ys.size,
+        z.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+        qxy.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+        n_q,
+        radius,
+        1 if is_ball else 0,
+        out_z.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+    )
+    if status != STATUS_OK:
+        return None
+    return out_z
