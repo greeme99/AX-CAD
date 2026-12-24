@@ -18,6 +18,7 @@ from ezdxf.render import hatching
 from ezdxf.render.mleader import get_style
 from ezdxf.tools.pattern import ISO_PATTERN
 
+from core.dxf import fast_bridge
 from core.dxf import underlay as ul
 from core.dxf.param_blocks import parse_description
 from core.dxf.template import CONFIG_KEY
@@ -413,6 +414,9 @@ def _block_catalog(doc: Any, s: float) -> list[dict[str, Any]]:
 
 
 def parse_dxf(path: str) -> dict[str, Any]:
+    fast = fast_bridge.parse_dxf_path_fast(path, MAX_FILE_BYTES)
+    if fast is not None:
+        return fast
     # readfile (strict) instead of recover: a corrupt drawing must be rejected with
     # DXF_PARSE_ERROR, not silently "repaired" into quantities that feed quotes.
     doc = ezdxf.readfile(path)
