@@ -36,7 +36,6 @@ from backend.api import (
     routes_quote,
     routes_supplier,
     routes_system,
-    routes_underlay,
     var_store,
 )
 from backend.api.auth import (
@@ -97,7 +96,6 @@ app.include_router(routes_copilot.router)
 app.include_router(routes_agent.router)
 app.include_router(routes_blocks.router)
 app.include_router(routes_lisp.router)
-app.include_router(routes_underlay.router)
 app.include_router(routes_constraint2d.router)
 app.include_router(routes_dynamic_blocks.router)
 app.include_router(routes_construction_sim.router)
@@ -193,7 +191,7 @@ async def _reject_oversized(request: Request, call_next: Any) -> Any:
             if path == "/api/system/updates"
             else routes_master.MAX_PDF_BYTES + 1024**2
             if path == "/api/master-data/costbook-draft"
-            else routes_underlay.MAX_UNDERLAY_BYTES + 1024**2
+            else 100 * 1024 * 1024 + 1024**2  # matches core.underlay.MAX_UNDERLAY_BYTES
             if path.endswith("/underlays")
             else MAX_IMPORT_BODY
             if path.endswith("/drawings/import")

@@ -1050,5 +1050,8 @@ def run_isolated(
 
 
 def parse_dxf_with_timeout(path: str, timeout_s: float = 30) -> dict[str, Any]:
+    fast = fast_bridge.parse_dxf_path_fast(path, MAX_FILE_BYTES)
+    if fast is not None:
+        return fast
     result: dict[str, Any] = run_isolated(parse_dxf, path, timeout_s=timeout_s)
     return result
