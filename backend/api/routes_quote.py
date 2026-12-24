@@ -21,7 +21,7 @@ from sqlalchemy import func, select
 
 from backend.api.auth import CurrentUser, Db, get_document, need
 from backend.api.common import ApiError, body
-from backend.api.routes_master import KST, SAMPLE_CODE, active_version
+from backend.api.routes_master import KST, active_version, is_sample
 from backend.db.models import (
     CostRatios,
     Document,
@@ -948,7 +948,7 @@ def _validation(db: Db, h: QuoteHeader) -> list[dict[str, Any]]:
 
 def _is_sample(db: Db, h: QuoteHeader) -> bool:
     v = db.get(MasterVersion, h.master_version_id)
-    return v is not None and v.version_code == SAMPLE_CODE
+    return v is not None and is_sample(v.version_code)
 
 
 @router.post("/api/quotes/{quote_id}/validate")

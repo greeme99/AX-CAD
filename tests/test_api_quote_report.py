@@ -126,17 +126,26 @@ def test_sample_master_gives_marked_quotes(client, world, estimator, supplier): 
     assert r.status_code == 200, r.text
     v = r.json()["data"]
     assert v["version_code"] == "SAMPLE" and v["status"] == "ACTIVE"
-    r = client.post(url, headers=admin)  # never next to existing master data
-    assert r.status_code == 409 and r.json()["error"]["code"] == "MASTER_EXISTS"
     copy = {"version_code": "REAL", "effective_from": "2026-01-01", "copy_from": v["version_id"]}
     r = client.post("/api/master-versions", json=copy, headers=admin)
     assert r.status_code == 409 and r.json()["error"]["code"] == "MASTER_SAMPLE_COPY"
+    fake = {"version_code": "SAMPLE-9", "effective_from": "2026-01-01"}
+    r = client.post("/api/master-versions", json=fake, headers=admin)  # the mark goes by the code
+    assert r.status_code == 409 and r.json()["error"]["code"] == "MASTER_SAMPLE_CODE"
+    r = client.post(url, headers=admin)  # while only samples exist: a newer sample, which wins
+    assert r.status_code == 200 and r.json()["data"]["version_code"] == "SAMPLE-2", r.text
+    cur = client.get("/api/master-versions/current", headers=estimator).json()["data"]
+    assert cur["version_code"] == "SAMPLE-2"
     q = new_quote(client, world, estimator, **BODY)
     assert not q["has_errors"] and D(q["total_amount"]) > 0
     logs = client.post(f"/api/quotes/{q['quote_id']}/validate", headers=estimator).json()["data"]
     assert "QUOTE_MASTER_SAMPLE" in {x["code"] for x in logs["logs"]}
     pdf = client.get(f"/api/quotes/{q['quote_id']}/report", headers=estimator)
     assert "샘플 단가" in pdf_text(pdf.content)  # though the supplier is real
+    real = {"version_code": "REAL", "effective_from": "2026-01-01"}
+    assert client.post("/api/master-versions", json=real, headers=admin).status_code == 200
+    r = client.post(url, headers=admin)  # never next to real master data
+    assert r.status_code == 409 and r.json()["error"]["code"] == "MASTER_EXISTS"
 
 
 def test_confirmed_quote_document_is_locked(client, world, estimator, active, supplier):  # noqa: F811
