@@ -20,3 +20,7 @@ services:
         generateValue: true
       - key: GEMINI_API_KEY
         sync: false
+      # free plan: the disk is wiped on every restart or sleep, so keep uploaded drawings and other
+      # data files in Postgres too (backend/api/var_store.py)
+      - key: AXCAD_VAR_IN_DB
+        value: "1"
