@@ -1,0 +1,231 @@
+use std::slice;
+
+const STATUS_OK: i32 = 0;
+const STATUS_ERROR: i32 = 1;
+const SEG_STRIDE: usize = 7; // sx, sy, sz, ex, ey, ez, is_rapid
+
+#[allow(clippy::too_many_arguments)]
+fn run_stock_sim_impl(
+    segs: &[f64],
+    n_segs: usize,
+    tool_diameter_mm: f64,
+    xmin: f64,
+    ymin: f64,
+    zmin: f64,
+    xmax: f64,
+    ymax: f64,
+    step: f64,
+    nx: usize,
+    ny: usize,
+    is_ball_nose: bool,
+    stock_z: &mut [f64],
+) -> i32 {
+    let dx = (xmax - xmin) / ((nx - 1) as f64);
+    let dy = (ymax - ymin) / ((ny - 1) as f64);
+    let radius = 0.5 * tool_diameter_mm;
+    let r2_max = radius * radius;
+    let r2_tol = r2_max + 1e-9;
+    let sample_step = (0.5 * step).max(0.25);
+
+    let mut rapid_collisions: i32 = 0;
+
+    for s in 0..n_segs {
+        let base = s * SEG_STRIDE;
+        let sx = segs[base];
+        let sy = segs[base + 1];
+        let sz = segs[base + 2];
+        let ex = segs[base + 3];
+        let ey = segs[base + 4];
+        let ez = segs[base + 5];
+        let is_rapid = segs[base + 6] != 0.0;
+
+        let dxs = ex - sx;
+        let dys = ey - sy;
+        let dzs = ez - sz;
+        let seg_len = (dxs * dxs + dys * dys + dzs * dzs).sqrt();
+        let n_samples = ((seg_len / sample_step).ceil() as usize + 1).max(2);
+        let inv_n = 1.0 / ((n_samples - 1) as f64);
+
+        if is_rapid {
+            if ez > sz && dxs.abs() <= 1e-6 && dys.abs() <= 1e-6 {
+                continue;
+            }
+            let mut collided = false;
+            for k in 1..n_samples {
+                let t = (k as f64) * inv_n;
+                let px = sx + t * dxs;
+                let py = sy + t * dys;
+                let pz = sz + t * dzs;
+                if px < xmin - radius
+                    || px > xmax + radius
+                    || py < ymin - radius
+                    || py > ymax + radius
+                {
+                    continue;
+                }
+                let ix = ((px - xmin) / dx).round_ties_even() as isize;
+                let iy = ((py - ymin) / dy).round_ties_even() as isize;
+                let ix = ix.clamp(0, (nx as isize) - 1) as usize;
+                let iy = iy.clamp(0, (ny as isize) - 1) as usize;
+                if pz < stock_z[ix * ny + iy] - 1e-3 {
+                    collided = true;
+                    break;
+                }
+            }
+            if collided {
+                rapid_collisions += 1;
+            }
+            continue;
+        }
+
+        for k in 0..n_samples {
+            let t = (k as f64) * inv_n;
+            let px = sx + t * dxs;
+            let py = sy + t * dys;
+            let pz = sz + t * dzs;
+
+            let ix0_f = ((px - radius - xmin) / dx).floor() as isize;
+            let ix1_f = ((px + radius - xmin) / dx).ceil() as isize;
+            let iy0_f = ((py - radius - ymin) / dy).floor() as isize;
+            let iy1_f = ((py + radius - ymin) / dy).ceil() as isize;
+
+            let ix0 = ix0_f.max(0) as usize;
+            let ix1 = ix1_f.min((nx as isize) - 1);
+            let iy0 = iy0_f.max(0) as usize;
+            let iy1 = iy1_f.min((ny as isize) - 1);
+            if ix0_f > ix1 || iy0_f > iy1 || ix1 < 0 || iy1 < 0 {
+                continue;
+            }
+            let ix1 = ix1 as usize;
+            let iy1 = iy1 as usize;
+            if ix0 > ix1 || iy0 > iy1 {
+                continue;
+            }
+
+            let flat_cut_z = pz.max(zmin);
+
+            for ix in ix0..=ix1 {
+                let gx = xmin + (ix as f64) * dx - px;
+                let gx2 = gx * gx;
+                if gx2 > r2_tol {
+                    continue;
+                }
+                let row = ix * ny;
+                for iy in iy0..=iy1 {
+                    let gy = ymin + (iy as f64) * dy - py;
+                    let r2 = gx2 + gy * gy;
+                    if r2 <= r2_tol {
+                        let cut_z = if is_ball_nose {
+                            let h = (r2_max - r2).max(0.0).sqrt();
+                            (pz + radius - h).max(zmin)
+                        } else {
+                            flat_cut_z
+                        };
+                        let idx = row + iy;
+                        if cut_z < stock_z[idx] {
+                            stock_z[idx] = cut_z;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    rapid_collisions
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn axcad_stock_sim_run(
+    segs_ptr: *const f64,
+    n_segs: usize,
+    tool_diameter_mm: f64,
+    xmin: f64,
+    ymin: f64,
+    zmin: f64,
+    xmax: f64,
+    ymax: f64,
+    _zmax: f64,
+    step: f64,
+    nx: usize,
+    ny: usize,
+    is_ball_nose: i32,
+    stock_z_ptr: *mut f64,
+    out_rapid_collisions: *mut i32,
+) -> i32 {
+    if stock_z_ptr.is_null() || out_rapid_collisions.is_null() || nx < 2 || ny < 2 {
+        return STATUS_ERROR;
+    }
+    if n_segs > 0 && segs_ptr.is_null() {
+        return STATUS_ERROR;
+    }
+    let grid_len = match nx.checked_mul(ny) {
+        Some(v) => v,
+        None => return STATUS_ERROR,
+    };
+    let seg_len = match n_segs.checked_mul(SEG_STRIDE) {
+        Some(v) => v,
+        None => return STATUS_ERROR,
+    };
+    let segs = if n_segs == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(segs_ptr, seg_len)
+    };
+    let stock_z = slice::from_raw_parts_mut(stock_z_ptr, grid_len);
+
+    let collisions = run_stock_sim_impl(
+        segs,
+        n_segs,
+        tool_diameter_mm,
+        xmin,
+        ymin,
+        zmin,
+        xmax,
+        ymax,
+        step,
+        nx,
+        ny,
+        is_ball_nose != 0,
+        stock_z,
+    );
+    *out_rapid_collisions = collisions;
+    STATUS_OK
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cuts_flat_slot_and_detects_rapid_collision() {
+        let nx = 21;
+        let ny = 21;
+        let mut stock_z = vec![10.0; nx * ny];
+        // Cut along y=10 at z=5, then rapid through uncut area at z=8
+        let segs = [
+            0.0, 10.0, 5.0, 20.0, 10.0, 5.0, 0.0, // cut
+            0.0, 2.0, 8.0, 20.0, 2.0, 8.0, 1.0, // rapid collision
+        ];
+        let cols = run_stock_sim_impl(
+            &segs, 2, 4.0, 0.0, 0.0, 0.0, 20.0, 20.0, 1.0, nx, ny, false, &mut stock_z,
+        );
+        assert_eq!(cols, 1);
+        assert!((stock_z[10 * ny + 10] - 5.0).abs() < 1e-9);
+        assert!((stock_z[10 * ny + 2] - 10.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn ball_nose_respects_zmin() {
+        let nx = 11;
+        let ny = 11;
+        let mut stock_z = vec![10.0; nx * ny];
+        let segs = [5.0, 5.0, 0.0, 5.0, 5.0, 0.0, 0.0];
+        let cols = run_stock_sim_impl(
+            &segs, 1, 6.0, 0.0, 0.0, 0.0, 10.0, 10.0, 1.0, nx, ny, true, &mut stock_z,
+        );
+        assert_eq!(cols, 0);
+        assert!(stock_z.iter().all(|&z| z >= 0.0));
+        assert!((stock_z[5 * ny + 5] - 0.0).abs() < 1e-9);
+    }
+}

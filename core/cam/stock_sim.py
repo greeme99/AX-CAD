@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 
+from core.cam import fast_bridge
 from core.cam.mill3d import MAX_GRID_PTS, HeightMap
 from core.cam.mill25d import ToolpathSegment
 from core.cam.tools import CamError, check_finite
@@ -73,6 +74,23 @@ def simulate_stock_removal(
     radius = 0.5 * diam
     r2_max = radius * radius
     rapid_collisions = 0
+
+    fast_cols = fast_bridge.run_stock_sim_fast(
+        segments,
+        tool_diameter_mm=diam,
+        xmin=xmin,
+        ymin=ymin,
+        zmin=zmin,
+        xmax=xmax,
+        ymax=ymax,
+        zmax=zmax,
+        step=step,
+        is_ball_nose=is_ball_nose,
+        stock_z=stock_z,
+    )
+    if fast_cols is not None:
+        rapid_collisions = fast_cols
+        segments = []
 
     for seg in segments:
         sx, sy, sz = seg.start
