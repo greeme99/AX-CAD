@@ -257,8 +257,8 @@ def test_sample_master_prices_a_construction_quote(client, world, estimator, rev
     paint = {ln["item_code"]: ln for ln in q["lines"] if ln["cost_category"] == "MATERIAL"}
     paint2 = {ln["item_code"]: ln for ln in adjusted["lines"] if ln["cost_category"] == "MATERIAL"}
     # 3000 × 1.05 (SEOUL) × 1.02 (2027H1)
-    assert D(paint["S-WALL-PAINT"]["calculated_unit_price"]) == D("3000")
-    assert D(paint2["S-WALL-PAINT"]["calculated_unit_price"]) == D("3213")
+    assert D(paint["S-WALL-PAINT"]["calculated_unit_price"]) == D(3000)
+    assert D(paint2["S-WALL-PAINT"]["calculated_unit_price"]) == D(3213)
 
 
 def test_sample_laser_setup_is_shared_by_the_batch():
