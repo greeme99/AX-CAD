@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend.api import (
@@ -41,6 +42,7 @@ from backend.api import (
     routes_supplier,
     routes_system,
     routes_underlay,
+    var_store,
 )
 from backend.api.auth import (
     CurrentUser,
@@ -138,6 +140,27 @@ SMALL_POSTS = (
 LOCAL_HOST = re.compile(
     r"(?:https?://)?(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?", re.IGNORECASE
 )
+
+
+_var_engine: Any = None
+
+
+@app.middleware("http")
+async def _var_in_db(request: Request, call_next: Any) -> Any:
+    """12/24: with AXCAD_VAR_IN_DB=1 the data files live in Postgres too (var_store). Registered
+    first = innermost, so the guards below still answer before any file is touched."""
+    global _var_engine
+    if not var_store.enabled():
+        return await call_next(request)
+    if _var_engine is None:
+        from backend.db.session import engine  # late: tests set DATABASE_URL after import
+
+        _var_engine = engine()
+    await run_in_threadpool(var_store.restore_once, VAR_DIR, _var_engine)
+    response = await call_next(request)
+    if request.method not in ("GET", "HEAD", "OPTIONS") and response.status_code < 500:
+        await run_in_threadpool(var_store.sync, VAR_DIR, _var_engine)
+    return response
 
 
 @app.middleware("http")
