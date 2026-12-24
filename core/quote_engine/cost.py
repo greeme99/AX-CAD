@@ -71,6 +71,10 @@ GROUPS_3D: Groups = {
     # plan §23 S5: emboss / louver / lance ... one press hit each
     "판금 성형": (("sheet_form_count",), ("sheet_form_count",)),
 }
+# metrics only a 3D body has: a 2D drawing without them is the normal case, not worth a memo line
+METRICS_3D_ONLY = {m for _, by in GROUPS_3D.values() for m in by} - {
+    m for _, by in GROUPS.values() for m in by
+}
 SHEET_METRICS = {
     "sheet_cut_length_mm": "sheet_cut_length_mm",
     "pierce_count": "pierce_count",
@@ -573,7 +577,8 @@ def _rules(
         metric = rule["input_metric"]
         name = f"{label}{rule['process_name'] or rule['process_code']}"
         if metric not in env:
-            q.log("INFO", "RULE_NOT_APPLICABLE", f"{name}: 이 도면에는 {metric} 값이 없습니다")
+            if metrics.get("bodies") or metric not in METRICS_3D_ONLY:
+                q.log("INFO", "RULE_NOT_APPLICABLE", f"{name}: 이 도면에는 {metric} 값이 없습니다")
             continue
         if env[metric] <= 0:
             q.log("WARN", "QUOTE_ZERO_QTY", f"{name}: {metric} = 0 이라 라인을 만들지 않았습니다")
