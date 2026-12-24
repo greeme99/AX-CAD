@@ -82,8 +82,8 @@ function Projects() {
         <Field label="상태">
           <select value={status} onChange={(e) => router.replace("/projects" + qs({ q, status: e.target.value }))} className={field}>
             <option value="">전체</option>
-            <option value="ACTIVE">ACTIVE</option>
-            <option value="ARCHIVED">ARCHIVED</option>
+            <option value="ACTIVE">진행중</option>
+            <option value="ARCHIVED">보관</option>
           </select>
         </Field>
         <span className="flex-1" />
@@ -119,7 +119,7 @@ function Projects() {
                 </td>
                 <td className={td}>{p.customer_name ?? "-"}</td>
                 <td className={td}>
-                  <StatusBadge status={p.status} />
+                  <StatusBadge status={p.status} kind="project" />
                 </td>
                 <td className={td}>{p.document_count}</td>
                 <td className={td}>{fmt(p.created_at)}</td>
