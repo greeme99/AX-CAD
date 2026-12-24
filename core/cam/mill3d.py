@@ -112,29 +112,37 @@ def sample_height_map(
             for i in range(1, n_nodes + 1):
                 p = tri.Node(i).Transformed(trsf)
                 pts[i - 1] = (p.X(), p.Y(), p.Z())
-            for t in range(1, tri.NbTriangles() + 1):
+            n_tris = tri.NbTriangles()
+            tri_arr = np.empty((n_tris, 9), dtype=np.float64)
+            for t in range(1, n_tris + 1):
                 n1, n2, n3 = tri.Triangle(t).Get()
                 p0, p1, p2 = pts[n1 - 1], pts[n2 - 1], pts[n3 - 1]
-                tx0, tx1 = min(p0[0], p1[0], p2[0]), max(p0[0], p1[0], p2[0])
-                ty0, ty1 = min(p0[1], p1[1], p2[1]), max(p0[1], p1[1], p2[1])
-                ix0 = max(0, math.floor((tx0 - xmin) / dx))
-                ix1 = min(nx - 1, math.ceil((tx1 - xmin) / dx))
-                iy0 = max(0, math.floor((ty0 - ymin) / dy))
-                iy1 = min(ny - 1, math.ceil((ty1 - ymin) / dy))
-                v0x, v0y = p1[0] - p0[0], p1[1] - p0[1]
-                v1x, v1y = p2[0] - p0[0], p2[1] - p0[1]
-                denom = v0x * v1y - v1x * v0y
-                if abs(denom) <= 1e-12:
-                    continue
-                for ix in range(ix0, ix1 + 1):
-                    px = xs[ix] - p0[0]
-                    for iy in range(iy0, iy1 + 1):
-                        py = ys[iy] - p0[1]
-                        u = (px * v1y - v1x * py) / denom
-                        v = (v0x * py - px * v0y) / denom
-                        if u >= -1e-6 and v >= -1e-6 and (u + v) <= 1.0 + 1e-6:
-                            zt = p0[2] + u * (p1[2] - p0[2]) + v * (p2[2] - p0[2])
-                            z_grid[ix, iy] = max(z_grid[ix, iy], zt)
+                tri_arr[t - 1, 0:3] = p0
+                tri_arr[t - 1, 3:6] = p1
+                tri_arr[t - 1, 6:9] = p2
+            if not fast_bridge.rasterize_height_map_fast(tri_arr, xs, ys, z_grid):
+                for t in range(n_tris):
+                    p0, p1, p2 = tri_arr[t, 0:3], tri_arr[t, 3:6], tri_arr[t, 6:9]
+                    tx0, tx1 = min(p0[0], p1[0], p2[0]), max(p0[0], p1[0], p2[0])
+                    ty0, ty1 = min(p0[1], p1[1], p2[1]), max(p0[1], p1[1], p2[1])
+                    ix0 = max(0, math.floor((tx0 - xmin) / dx))
+                    ix1 = min(nx - 1, math.ceil((tx1 - xmin) / dx))
+                    iy0 = max(0, math.floor((ty0 - ymin) / dy))
+                    iy1 = min(ny - 1, math.ceil((ty1 - ymin) / dy))
+                    v0x, v0y = p1[0] - p0[0], p1[1] - p0[1]
+                    v1x, v1y = p2[0] - p0[0], p2[1] - p0[1]
+                    denom = v0x * v1y - v1x * v0y
+                    if abs(denom) <= 1e-12:
+                        continue
+                    for ix in range(ix0, ix1 + 1):
+                        px = xs[ix] - p0[0]
+                        for iy in range(iy0, iy1 + 1):
+                            py = ys[iy] - p0[1]
+                            u = (px * v1y - v1x * py) / denom
+                            v = (v0x * py - px * v0y) / denom
+                            if u >= -1e-6 and v >= -1e-6 and (u + v) <= 1.0 + 1e-6:
+                                zt = p0[2] + u * (p1[2] - p0[2]) + v * (p2[2] - p0[2])
+                                z_grid[ix, iy] = max(z_grid[ix, iy], zt)
         fexp.Next()
 
     return HeightMap(xs=xs, ys=ys, z=z_grid, z_min=float(z_grid.min()), z_max=float(z_grid.max()))

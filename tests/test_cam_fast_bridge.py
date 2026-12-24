@@ -119,3 +119,19 @@ def test_rust_drop_cutter_parity_mill3d(monkeypatch: Any, tool_type: str) -> Non
     for a, b in zip(py_fin.segments, rs_fin.segments, strict=True):
         assert a.start == pytest.approx(b.start, abs=1e-9)
         assert a.end == pytest.approx(b.end, abs=1e-9)
+
+
+@pytest.mark.skipif(not fast_bridge.is_available(), reason="Rust cdylib not built")
+def test_rust_rasterize_height_map_parity(monkeypatch: Any) -> None:
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeSphere
+
+    from core.cam.mill3d import sample_height_map
+
+    monkeypatch.setenv("AXCAD_CAM_ENGINE", "python")
+    py_map = sample_height_map(shape=BRepPrimAPI_MakeSphere(20.0).Shape(), grid_step_mm=2.0)
+
+    monkeypatch.setenv("AXCAD_CAM_ENGINE", "rust")
+    rs_map = sample_height_map(shape=BRepPrimAPI_MakeSphere(20.0).Shape(), grid_step_mm=2.0)
+
+    assert rs_map.z.shape == py_map.z.shape
+    assert np.allclose(rs_map.z, py_map.z, atol=1e-9)

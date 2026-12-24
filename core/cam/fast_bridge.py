@@ -83,6 +83,17 @@ def _load_lib() -> ctypes.CDLL | None:
                         ctypes.POINTER(ctypes.c_double),
                     ]
                     cdll.axcad_drop_cutter_batch.restype = ctypes.c_int
+                if hasattr(cdll, "axcad_rasterize_height_map"):
+                    cdll.axcad_rasterize_height_map.argtypes = [
+                        ctypes.POINTER(ctypes.c_double),
+                        ctypes.c_size_t,
+                        ctypes.POINTER(ctypes.c_double),
+                        ctypes.c_size_t,
+                        ctypes.POINTER(ctypes.c_double),
+                        ctypes.c_size_t,
+                        ctypes.POINTER(ctypes.c_double),
+                    ]
+                    cdll.axcad_rasterize_height_map.restype = ctypes.c_int
                 found = cdll
                 break
             except OSError:
@@ -214,3 +225,48 @@ def drop_cutter_batch_fast(
     if status != STATUS_OK:
         return None
     return out_z
+
+
+def rasterize_height_map_fast(
+    tris: np.ndarray,
+    xs: np.ndarray,
+    ys: np.ndarray,
+    z_grid: np.ndarray,
+) -> bool:
+    """Rasterize packed (N, 9) triangles into C-contiguous float64 z_grid in-place via Rust.
+
+    Returns True on success, False when disabled, unavailable, or invalid dtype/layout.
+    """
+    mode = os.environ.get("AXCAD_CAM_ENGINE", "auto").strip().lower()
+    if mode == "python":
+        return False
+    lib = _load_lib()
+    if lib is None or not hasattr(lib, "axcad_rasterize_height_map"):
+        return False
+    if (
+        tris.ndim != 2
+        or tris.shape[1] != 9
+        or tris.dtype != np.float64
+        or xs.dtype != np.float64
+        or ys.dtype != np.float64
+        or z_grid.dtype != np.float64
+        or not tris.flags["C_CONTIGUOUS"]
+        or not xs.flags["C_CONTIGUOUS"]
+        or not ys.flags["C_CONTIGUOUS"]
+        or not z_grid.flags["C_CONTIGUOUS"]
+    ):
+        return False
+
+    n_tris = int(tris.shape[0])
+    if n_tris == 0:
+        return True
+    status = lib.axcad_rasterize_height_map(
+        tris.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+        n_tris,
+        xs.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+        xs.size,
+        ys.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+        ys.size,
+        z_grid.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+    )
+    return bool(status == STATUS_OK)

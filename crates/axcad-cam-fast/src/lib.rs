@@ -315,6 +315,125 @@ pub unsafe extern "C" fn axcad_drop_cutter_batch(
     STATUS_OK
 }
 
+fn rasterize_height_map_impl(tris: &[f64], n_tris: usize, xs: &[f64], ys: &[f64], z_grid: &mut [f64]) {
+    let nx = xs.len();
+    let ny = ys.len();
+    if nx < 2 || ny < 2 || n_tris == 0 {
+        return;
+    }
+    let xmin = xs[0];
+    let ymin = ys[0];
+    let dx = (xs[nx - 1] - xmin) / ((nx - 1) as f64);
+    let dy = (ys[ny - 1] - ymin) / ((ny - 1) as f64);
+    if dx <= 0.0 || dy <= 0.0 {
+        return;
+    }
+
+    for t in 0..n_tris {
+        let base = t * 9;
+        let p0x = tris[base];
+        let p0y = tris[base + 1];
+        let p0z = tris[base + 2];
+        let p1x = tris[base + 3];
+        let p1y = tris[base + 4];
+        let p1z = tris[base + 5];
+        let p2x = tris[base + 6];
+        let p2y = tris[base + 7];
+        let p2z = tris[base + 8];
+
+        let v0x = p1x - p0x;
+        let v0y = p1y - p0y;
+        let v1x = p2x - p0x;
+        let v1y = p2y - p0y;
+        let denom = v0x * v1y - v1x * v0y;
+        if denom.abs() <= 1e-12 {
+            continue;
+        }
+        let inv_denom = 1.0 / denom;
+
+        let tx0 = p0x.min(p1x).min(p2x);
+        let tx1 = p0x.max(p1x).max(p2x);
+        let ty0 = p0y.min(p1y).min(p2y);
+        let ty1 = p0y.max(p1y).max(p2y);
+
+        let ix0_f = ((tx0 - xmin) / dx).floor() as isize;
+        let ix1_f = ((tx1 - xmin) / dx).ceil() as isize;
+        let iy0_f = ((ty0 - ymin) / dy).floor() as isize;
+        let iy1_f = ((ty1 - ymin) / dy).ceil() as isize;
+
+        let ix0 = ix0_f.max(0) as usize;
+        let ix1 = ix1_f.min((nx as isize) - 1);
+        let iy0 = iy0_f.max(0) as usize;
+        let iy1 = iy1_f.min((ny as isize) - 1);
+        if ix1 < 0 || iy1 < 0 {
+            continue;
+        }
+        let ix1 = ix1 as usize;
+        let iy1 = iy1 as usize;
+        if ix0 > ix1 || iy0 > iy1 {
+            continue;
+        }
+
+        let dz1 = p1z - p0z;
+        let dz2 = p2z - p0z;
+
+        for (ix, &xv) in xs.iter().enumerate().take(ix1 + 1).skip(ix0) {
+            let px = xv - p0x;
+            let row = ix * ny;
+            for (iy, &yv) in ys.iter().enumerate().take(iy1 + 1).skip(iy0) {
+                let py = yv - p0y;
+                let u = (px * v1y - v1x * py) * inv_denom;
+                let v = (v0x * py - px * v0y) * inv_denom;
+                if u >= -1e-6 && v >= -1e-6 && (u + v) <= 1.0 + 1e-6 {
+                    let zt = p0z + u * dz1 + v * dz2;
+                    let idx = row + iy;
+                    if zt > z_grid[idx] {
+                        z_grid[idx] = zt;
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn axcad_rasterize_height_map(
+    tris_ptr: *const f64,
+    n_tris: usize,
+    xs_ptr: *const f64,
+    nx: usize,
+    ys_ptr: *const f64,
+    ny: usize,
+    z_grid_ptr: *mut f64,
+) -> i32 {
+    if xs_ptr.is_null() || ys_ptr.is_null() || z_grid_ptr.is_null() || nx < 2 || ny < 2 {
+        return STATUS_ERROR;
+    }
+    if n_tris > 0 && tris_ptr.is_null() {
+        return STATUS_ERROR;
+    }
+    let grid_len = match nx.checked_mul(ny) {
+        Some(v) => v,
+        None => return STATUS_ERROR,
+    };
+    let tri_len = match n_tris.checked_mul(9) {
+        Some(v) => v,
+        None => return STATUS_ERROR,
+    };
+    let tris = if n_tris == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(tris_ptr, tri_len)
+    };
+    let xs = slice::from_raw_parts(xs_ptr, nx);
+    let ys = slice::from_raw_parts(ys_ptr, ny);
+    let z_grid = slice::from_raw_parts_mut(z_grid_ptr, grid_len);
+
+    rasterize_height_map_impl(tris, n_tris, xs, ys, z_grid);
+    STATUS_OK
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -367,5 +486,17 @@ mod tests {
         assert!((out_ball[0] - 10.0).abs() < 1e-9);
         let expected = 10.0 - 2.0 + (4.0_f64 - 1.0).sqrt();
         assert!((out_ball[1] - expected).abs() < 1e-9);
+    }
+
+    #[test]
+    fn rasterizes_sloped_triangle() {
+        let xs: Vec<f64> = (0..5).map(|i| i as f64).collect();
+        let ys: Vec<f64> = (0..5).map(|i| i as f64).collect();
+        let mut z_grid = vec![-1.0; 25];
+        let tris = [0.0, 0.0, 0.0, 4.0, 0.0, 4.0, 0.0, 4.0, 0.0];
+        rasterize_height_map_impl(&tris, 1, &xs, &ys, &mut z_grid);
+        assert!((z_grid[0] - 0.0).abs() < 1e-9);
+        assert!((z_grid[2 * 5 + 1] - 2.0).abs() < 1e-9);
+        assert!((z_grid[4 * 5 + 4] - (-1.0)).abs() < 1e-9);
     }
 }
