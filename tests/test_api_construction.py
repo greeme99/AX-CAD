@@ -230,3 +230,45 @@ def test_construction_report(client, world, estimator, revs, active, supplier): 
     assert r.status_code == 200 and r.content.startswith(b"%PDF")
     text = "".join(pg.extract_text() for pg in PdfReader(io.BytesIO(r.content)).pages)
     assert "%" in text and "제조간접비" not in text
+
+
+def test_sample_master_prices_a_construction_quote(client, world, estimator, revs):  # noqa: F811
+    """Playbook-01 C-1/C-2 on a new PC: the sample prices cover construction work items and
+    region/escalation factors, so a plan gives a priced (and sample-marked) construction quote."""
+    base, cur = revs
+    assert client.post("/api/master-data/sample", headers=world.h["admin"]).status_code == 200
+    req = {"kind": "CONSTRUCTION", "revision_id": cur, "height_mm": "2700"}
+    plain = client.post("/api/quotes", json=req, headers=estimator)
+    assert plain.status_code == 200, plain.text
+    q = plain.json()["data"]
+    assert not q["has_errors"] and D(q["total_amount"]) > 0
+    codes = {ln["item_code"] for ln in q["lines"]}
+    assert {"S-WALL-PAINT", "S-DOOR"} <= codes and "INDIRECT_LABOR" in codes
+    logs = client.post(f"/api/quotes/{q['quote_id']}/validate", headers=estimator).json()["data"]
+    assert "QUOTE_MASTER_SAMPLE" in {x["code"] for x in logs["logs"]}
+    r = client.post(
+        "/api/quotes",
+        json=req | {"base_revision_id": base, "region": "SEOUL", "escalation": "2027H1"},
+        headers=estimator,
+    )
+    assert r.status_code == 200, r.text
+    adjusted = r.json()["data"]
+    assert "S-DEMO-WALL" in {ln["item_code"] for ln in adjusted["lines"]}
+    paint = {ln["item_code"]: ln for ln in q["lines"] if ln["cost_category"] == "MATERIAL"}
+    paint2 = {ln["item_code"]: ln for ln in adjusted["lines"] if ln["cost_category"] == "MATERIAL"}
+    # 3000 × 1.05 (SEOUL) × 1.02 (2027H1)
+    assert D(paint["S-WALL-PAINT"]["calculated_unit_price"]) == D("3000")
+    assert D(paint2["S-WALL-PAINT"]["calculated_unit_price"]) == D("3213")
+
+
+def test_sample_laser_setup_is_shared_by_the_batch():
+    """Setup is once per batch, as in the machining defaults: 5 parts must not pay 5 setups."""
+    import json
+    from pathlib import Path
+
+    sample = json.loads(
+        (Path(__file__).parents[1] / "backend/config/sample_master.json").read_text("utf-8")
+    )
+    for rule in sample["process_rules"]:
+        if "setup_min" in rule["formula_text"]:
+            assert "setup_min / part_qty" in rule["formula_text"], rule["rule_code"]
