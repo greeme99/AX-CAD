@@ -1,0 +1,97 @@
+"""Parity, fallback, and kill-switch tests for the optional Rust DXF fast-path."""
+
+from __future__ import annotations
+
+import io
+import math
+from pathlib import Path
+from typing import Any
+
+import ezdxf
+import pytest
+
+from core.dxf import fast_bridge, reader
+
+
+def _write_dxf(doc: ezdxf.document.Drawing, tmp_path: Path, name: str = "sample.dxf") -> Path:
+    path = tmp_path / name
+    doc.saveas(str(path))
+    return path
+
+
+def _dxf_bytes(doc: ezdxf.document.Drawing) -> bytes:
+    buf = io.StringIO()
+    doc.write(buf)
+    return buf.getvalue().encode("utf-8")
+
+
+@pytest.mark.skipif(not fast_bridge.is_available(), reason="Rust cdylib not built")
+def test_rust_parity_with_ezdxf_entities_and_layers(tmp_path: Path, monkeypatch: Any) -> None:
+    doc = ezdxf.new("R2010")
+    doc.units = 4
+    doc.layers.add("HOLES", color=1)
+    doc.layers.add("NOTES", color=3)
+    msp = doc.modelspace()
+    msp.add_line((0, 0), (10, 5), dxfattribs={"layer": "HOLES"})
+    msp.add_circle((5, 5), radius=2.5, dxfattribs={"layer": "HOLES"})
+    msp.add_arc((0, 0), radius=4.0, start_angle=0, end_angle=90, dxfattribs={"layer": "HOLES"})
+    msp.add_lwpolyline([(0, 0), (6, 0), (6, 4), (0, 4)], close=True, dxfattribs={"layer": "HOLES"})
+    msp.add_ellipse((2, 2), major_axis=(5, 0), ratio=0.5, dxfattribs={"layer": "HOLES"})
+    msp.add_text("AX-CAD", height=2.5, dxfattribs={"insert": (1, 1), "layer": "NOTES"})
+    msp.add_solid([(0, 0), (2, 0), (0, 2), (2, 2)], dxfattribs={"layer": "HOLES"})
+
+    path = _write_dxf(doc, tmp_path)
+
+    monkeypatch.setenv("AXCAD_DXF_ENGINE", "python")
+    py_res = reader.parse_dxf(str(path))
+
+    monkeypatch.setenv("AXCAD_DXF_ENGINE", "rust")
+    rs_res = reader.parse_dxf(str(path))
+
+    assert rs_res["format"] == py_res["format"]
+    assert rs_res["units"] == py_res["units"]
+    assert rs_res["summary"]["entity_count"] == py_res["summary"]["entity_count"] == 7
+    assert rs_res["summary"]["layer_count"] == py_res["summary"]["layer_count"]
+
+    required_layer_keys = {
+        "name",
+        "color",
+        "visible",
+        "locked",
+        "aci",
+        "linetype",
+        "lwt",
+        "plot",
+        "frozen",
+        "off",
+        "description",
+    }
+    for lay in rs_res["layers"]:
+        assert required_layer_keys.issubset(lay.keys())
+
+    for key in ("min", "max"):
+        for a, b in zip(py_res["extents"][key], rs_res["extents"][key], strict=True):
+            assert math.isclose(a, b, abs_tol=1e-2)
+
+    rs_types = [e["type"] for e in rs_res["entities"]]
+    assert rs_types == ["LINE", "CIRCLE", "ARC", "LWPOLYLINE", "ELLIPSE", "TEXT", "SOLID"]
+
+
+def test_kill_switch_disables_rust(monkeypatch: Any) -> None:
+    doc = ezdxf.new("R2010")
+    doc.modelspace().add_line((0, 0), (1, 1))
+    monkeypatch.setenv("AXCAD_DXF_ENGINE", "python")
+    assert fast_bridge.parse_dxf_bytes_json(_dxf_bytes(doc)) is None
+
+
+@pytest.mark.skipif(not fast_bridge.is_available(), reason="Rust cdylib not built")
+def test_unsupported_entity_falls_back_cleanly(tmp_path: Path, monkeypatch: Any) -> None:
+    doc = ezdxf.new("R2010")
+    doc.modelspace().add_mtext("Fallback text", dxfattribs={"insert": (0, 0), "char_height": 2.5})
+    assert fast_bridge.parse_dxf_bytes_json(_dxf_bytes(doc)) is None
+
+    path = _write_dxf(doc, tmp_path, "fallback.dxf")
+    monkeypatch.setenv("AXCAD_DXF_ENGINE", "auto")
+    res = reader.parse_dxf(str(path))
+    assert res["summary"]["entity_count"] == 1
+    assert res["entities"][0]["type"] == "MTEXT"
