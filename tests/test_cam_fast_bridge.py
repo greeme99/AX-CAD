@@ -78,3 +78,44 @@ def test_kill_switch_disables_rust(monkeypatch: Any) -> None:
         )
         is None
     )
+
+
+@pytest.mark.skipif(not fast_bridge.is_available(), reason="Rust cdylib not built")
+@pytest.mark.parametrize("tool_type", ["ENDMILL_FLAT", "ENDMILL_BALL"])
+def test_rust_drop_cutter_parity_mill3d(monkeypatch: Any, tool_type: str) -> None:
+    from core.cam.mill3d import finish_scallop, rough_3d, sample_height_map
+    from core.cam.tools import CamTool
+
+    hmap = sample_height_map(
+        surface_fn=lambda x, y: 10.0 * np.sin(x * 0.1) * np.cos(y * 0.1),
+        bbox=(0.0, 0.0, -10.0, 40.0, 30.0, 10.0),
+        grid_step_mm=2.0,
+    )
+    tool = CamTool(
+        tool_code="T1",
+        tool_type=tool_type,
+        diameter_mm=6.0,
+        flutes=2,
+        stepdown_mm=3.0,
+        stepover_ratio=0.5,
+        feed_xy_mm_min=600.0,
+        feed_z_mm_min=200.0,
+        spindle_rpm=6000,
+    )
+
+    monkeypatch.setenv("AXCAD_CAM_ENGINE", "python")
+    py_rough = rough_3d(hmap, tool)
+    py_fin = finish_scallop(hmap, tool, target_scallop_mm=0.5)
+
+    monkeypatch.setenv("AXCAD_CAM_ENGINE", "rust")
+    rs_rough = rough_3d(hmap, tool)
+    rs_fin = finish_scallop(hmap, tool, target_scallop_mm=0.5)
+
+    assert len(rs_rough.segments) == len(py_rough.segments)
+    assert len(rs_fin.segments) == len(py_fin.segments)
+    for a, b in zip(py_rough.segments, rs_rough.segments, strict=True):
+        assert a.start == pytest.approx(b.start, abs=1e-9)
+        assert a.end == pytest.approx(b.end, abs=1e-9)
+    for a, b in zip(py_fin.segments, rs_fin.segments, strict=True):
+        assert a.start == pytest.approx(b.start, abs=1e-9)
+        assert a.end == pytest.approx(b.end, abs=1e-9)
