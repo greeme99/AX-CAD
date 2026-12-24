@@ -46,3 +46,6 @@ docs/inputs/private/
 deploy/config/
 deploy/backups/
 *.key
+
+# Rust accelerator build artifacts
+crates/*/target/
