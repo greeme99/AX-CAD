@@ -30,7 +30,6 @@ from core.cae.nonlinear import solve_nonlinear_elastoplastic
 from core.cae.tet10 import solve_tet10_static, upgrade_tet4_to_tet10
 from core.cae.thermal import solve_thermal_and_stress, solve_transient_thermal
 from core.geometry.errors import GeomError
-from core.geometry.serialize import from_brep
 
 router = APIRouter(tags=["cae"])
 DISCLAIMER_KO = "선형 정적 근사 해석 참고용 (Linear Static Approximation - Reference Only)"
@@ -192,6 +191,8 @@ def solve_cae_study(
         if feat is None or feat.document_id != row.document_id or feat.status != "OK":
             raise ApiError(422, "CAE_NO_BREP", "해석 대상 3D 피처 형상을 찾을 수 없습니다")
         try:
+            from core.geometry.serialize import from_brep
+
             shape = from_brep(_feature_brep(db, feat, {}))
         except GeomError as e:
             raise ApiError(422, e.code, str(e)) from e

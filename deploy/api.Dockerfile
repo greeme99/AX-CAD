@@ -1,6 +1,14 @@
 # AX-CAD API (FastAPI + ezdxf + OCCT). Build context: repository root.
 # Base images are build args so an internal registry / mirror can be used (closed networks).
 ARG PYTHON_IMAGE=python:3.13-slim-bookworm
+ARG RUST_IMAGE=rust:slim-bookworm
+
+FROM ${RUST_IMAGE} AS rust-builder
+WORKDIR /build
+COPY crates crates
+RUN cargo build --release --offline --manifest-path crates/axcad-dxf-fast/Cargo.toml \
+    && cargo build --release --offline --manifest-path crates/axcad-cam-fast/Cargo.toml
+
 FROM ${PYTHON_IMAGE}
 
 # OCP (OpenCASCADE) links libGL/X11 even headless
@@ -24,6 +32,8 @@ RUN --mount=type=secret,id=ca,required=false \
 COPY alembic.ini ./
 COPY core core
 COPY backend backend
+COPY --from=rust-builder /build/crates/axcad-dxf-fast/target/release/libaxcad_dxf_fast.so /app/core/dxf/
+COPY --from=rust-builder /build/crates/axcad-cam-fast/target/release/libaxcad_cam_fast.so /app/core/cam/
 
 RUN useradd --system --uid 10001 --no-create-home axcad && mkdir -p /data && chown axcad /data
 USER axcad

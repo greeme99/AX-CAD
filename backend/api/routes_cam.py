@@ -39,7 +39,6 @@ from core.cam.stock_sim import simulate_stock_removal
 from core.cam.tools import DEFAULT_TOOLS, CamError, CamTool
 from core.cam.turning import turn_finish, turn_groove, turn_rough, turn_thread
 from core.geometry.errors import GeomError
-from core.geometry.serialize import from_brep
 
 router = APIRouter(tags=["cam"])
 
@@ -498,6 +497,8 @@ def recognize_cam_setup(setup_id: int, db: Db, user: CurrentUser) -> dict[str, A
     if feat is None or feat.document_id != setup.document_id or feat.status != "OK":
         raise ApiError(422, "CAM_NO_BREP", "3D 피처 형상(BREP)이 연결되지 않았습니다")
     try:
+        from core.geometry.serialize import from_brep
+
         shape = from_brep(_feature_brep(db, feat, {}))
         rec = recognize_features(shape)
     except GeomError as e:
@@ -775,6 +776,8 @@ def recognize_cam_setup_nx(setup_id: int, db: Db, user: CurrentUser) -> dict[str
     if feat is None or feat.document_id != setup.document_id or feat.status != "OK":
         raise ApiError(422, "CAM_NO_BREP", "3D 피처 형상(BREP)이 연결되지 않았습니다")
     try:
+        from core.geometry.serialize import from_brep
+
         shape = from_brep(_feature_brep(db, feat, {}))
         features = recognize_features_nx(shape)
         process_plan = auto_process_plan(features)
