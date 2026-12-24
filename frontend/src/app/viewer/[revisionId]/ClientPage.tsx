@@ -150,6 +150,7 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
   const [gripMode, setGripMode] = useState<GripMode>("STRETCH");
   const [layer, setLayer] = useState("");
   const [saving, setSaving] = useState(false);
+  const [sending, setSending] = useState(false); // "3D Model로 보내기", not every save
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(() => {
     const t = savedNote;
     savedNote = null;
@@ -781,14 +782,18 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
   };
 
   const sendTo3dModel = async () => {
-    if (!docId || saving) return;
+    if (!docId || saving || sending) return;
     let targetRevId: string | number = revisionId;
     const pickedHandles = selEntities
       .filter((e) => !!e.geom && PROFILE_GEOM_TYPES.has(e.geom.type))
       .map((e) => e.handle);
+    setSending(true);
     if (mayEdit && unsaved) {
       const d = await persist(undefined, "3D Model로 보내기 전 자동 저장 실패: ");
-      if (!d) return;
+      if (!d) {
+        setSending(false);
+        return;
+      }
       targetRevId = d.revision_id;
     }
     router.push(buildSendTo3dModelUrl(docId, targetRevId, { action: "extrude", handles: pickedHandles }));
@@ -1210,12 +1215,12 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
             </Link>
             <button
               type="button"
-              disabled={saving}
+              disabled={saving || sending}
               onClick={() => void sendTo3dModel()}
               title="현재 2D 도면(미저장 편집 자동 저장 포함)을 3D Model 화면으로 보내 바로 돌출/회전 모델링합니다"
               className="rounded-md bg-[var(--color-primary)] px-2.5 py-1 text-xs font-medium text-white hover:bg-[var(--color-primary-hover)] focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
             >
-              {saving ? "저장 후 이동 중..." : "3D Model로 보내기 →"}
+              {sending ? "저장 후 이동 중..." : "3D Model로 보내기 →"}
             </button>
           </nav>
         )}
@@ -1442,7 +1447,7 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
                           value={ACI_COLORS.some(([a]) => a === l.aci) ? l.aci : ""}
                           onChange={(e) => queueLayer({ name: l.name, color: Number(e.target.value) })}
                         >
-                          {!ACI_COLORS.some(([a]) => a === l.aci) && <option value="">색상</option>}
+                          {!ACI_COLORS.some(([a]) => a === l.aci) && <option value="">{typeof l.aci === "number" ? `기타 색 (${Math.abs(l.aci)})` : "기타 색"}</option>}
                           {ACI_COLORS.map(([aci, label]) => (
                             <option key={aci} value={aci}>
                               {label}

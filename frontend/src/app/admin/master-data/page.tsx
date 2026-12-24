@@ -594,7 +594,7 @@ export default function MasterDataPage() {
           </button>
         </form>
       )}
-      <CostbookDraft />
+      {admin && <CostbookDraft />}
       {list.data && list.data.items.length > 1 && <VersionCompare versions={list.data.items} />}
       <Err text={msg || (list.error && errText(list.error))} />
       {!list.data ? (

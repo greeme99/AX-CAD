@@ -87,8 +87,14 @@ const BADGE: Record<string, [string, string, string]> = {
   SUCCESS: ["✓", "성공", "bg-snap/15 text-[var(--color-success-text)]"],
   FAILED: ["✕", "실패", "bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/20"],
 };
-export function StatusBadge({ status }: { status: string }) {
-  const [icon, label, cls] = BADGE[status] ?? ["", status, "border border-line text-muted-foreground"];
+// a project's ACTIVE is "in progress", not the "확정" of a frozen master version
+const PROJECT_BADGE: Record<string, [string, string, string]> = {
+  ACTIVE: ["●", "진행중", "bg-[var(--color-primary-light)] text-[var(--color-primary-hover)]"],
+  ARCHIVED: ["▣", "보관", "border border-line text-muted-foreground"],
+};
+
+export function StatusBadge({ status, kind }: { status: string; kind?: "project" }) {
+  const [icon, label, cls] = (kind === "project" ? PROJECT_BADGE[status] : undefined) ?? BADGE[status] ?? ["", status, "border border-line text-muted-foreground"];
   return (
     <span className={`inline-flex items-center gap-1 rounded-full whitespace-nowrap px-2 py-0.5 text-xs font-medium ${cls}`}>
       <span aria-hidden>{icon}</span>

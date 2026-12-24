@@ -225,7 +225,7 @@ function Detail({ projectId }: { projectId: string }) {
       <Err text={project.error && errText(project.error)} />
       {project.data && (
         <p className="text-sm text-body">
-          <span className="font-mono">{project.data.project_code}</span> · {project.data.project_name} · {project.data.customer_name ?? "-"} <StatusBadge status={project.data.status} />
+          <span className="font-mono">{project.data.project_code}</span> · {project.data.project_name} · {project.data.customer_name ?? "-"} <StatusBadge status={project.data.status} kind="project" />
         </p>
       )}
       <div className="flex flex-wrap items-end gap-3">
