@@ -14,7 +14,6 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-import OCP
 from fastapi import APIRouter, File, Query, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy import func, select, update
@@ -1034,6 +1033,8 @@ def _inputs(p: Params) -> list[int]:
 def _key(db: Db, p: Params, suppressed: bool = False) -> str:
     # chain-aware: a BOOLEAN key includes its inputs' keys, so a changed input changes the output key
     ins = [db.get(Feature, i) for i in _inputs(p)]
+    import OCP
+
     raw = json.dumps(p.model_dump(), sort_keys=True) + OCP.__version__ + ("S" if suppressed else "")
     raw += "".join(i.brep_key or "" for i in ins if i)
     return hashlib.sha256(raw.encode()).hexdigest()

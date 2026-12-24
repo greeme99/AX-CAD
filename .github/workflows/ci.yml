@@ -44,6 +44,12 @@ jobs:
           version: 0.11.32
           enable-cache: true
       - run: uv sync --locked  # fails when uv.lock is stale against pyproject.toml
+      - name: Test and build Rust accelerators (zero external crates)
+        run: |
+          cargo test --offline --manifest-path crates/axcad-dxf-fast/Cargo.toml
+          cargo build --release --offline --manifest-path crates/axcad-dxf-fast/Cargo.toml
+          cargo test --offline --manifest-path crates/axcad-cam-fast/Cargo.toml
+          cargo build --release --offline --manifest-path crates/axcad-cam-fast/Cargo.toml
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy core backend

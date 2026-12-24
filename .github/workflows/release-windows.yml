@@ -71,6 +71,13 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
         with:
           node-version: 22
+      - name: Build Rust accelerators (zero external crates)
+        shell: pwsh
+        run: |
+          cargo build --release --offline --manifest-path crates/axcad-dxf-fast/Cargo.toml
+          cargo build --release --offline --manifest-path crates/axcad-cam-fast/Cargo.toml
+          Copy-Item crates/axcad-dxf-fast/target/release/axcad_dxf_fast.dll core/dxf/
+          Copy-Item crates/axcad-cam-fast/target/release/axcad_cam_fast.dll core/cam/
       - name: Build the bundle
         shell: pwsh
         env:
