@@ -87,9 +87,12 @@ export default function ConstructionDialog({
   const revs = useApi<List<Rev>>(
     docId ? `/documents/${encodeURIComponent(docId)}/revisions` : null,
   ).data;
-  const factors =
-    useApi<{ adjust_factors: Factor[] }>("/master-versions/current").data
-      ?.adjust_factors ?? [];
+  const master = useApi<{ adjust_factors: Factor[]; work_items?: unknown[] }>(
+    "/master-versions/current",
+  ).data;
+  const factors = master?.adjust_factors ?? [];
+  // a construction quote without 공종 단가 is all ₩0: say so instead of making one
+  const noWorkItems = !!master && !master.work_items?.length;
   const { data: q, error: qErr } = useApi<Qto>(
     `/revisions/${encodeURIComponent(revisionId)}/qto${qs({ base_revision_id: base || undefined })}`,
   );
@@ -351,11 +354,17 @@ export default function ConstructionDialog({
           </div>
         )}
         <div className="flex items-center gap-2">
-          <button type="submit" disabled={busy || !q} className={btnPrimary}>
+          <button
+            type="submit"
+            disabled={busy || !q || noWorkItems}
+            className={btnPrimary}
+          >
             {busy ? "산출 중..." : "공사 견적 생성"}
           </button>
           <span className="text-xs text-muted-foreground">
-            벽 면적 등 높이가 필요한 공종은 층고를 입력해야 산출됩니다.
+            {noWorkItems
+              ? "적용 중인 기준정보에 공종 단가가 없어 금액을 낼 수 없습니다. 기준정보에서 공종 단가를 넣으세요."
+              : "벽 면적 등 높이가 필요한 공종은 층고를 입력해야 산출됩니다."}
           </span>
         </div>
         <QuoteErr error={error} />

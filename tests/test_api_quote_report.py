@@ -138,6 +138,8 @@ def test_sample_master_gives_marked_quotes(client, world, estimator, supplier): 
     assert cur["version_code"] == "SAMPLE-2"
     q = new_quote(client, world, estimator, **BODY)
     assert not q["has_errors"] and D(q["total_amount"]) > 0
+    # a 2D drawing is not told about each 3D-only machining rule it has no metric for
+    assert not [x for x in q["logs"] if "mill_removed_volume_mm3" in x["message"]]
     logs = client.post(f"/api/quotes/{q['quote_id']}/validate", headers=estimator).json()["data"]
     assert "QUOTE_MASTER_SAMPLE" in {x["code"] for x in logs["logs"]}
     pdf = client.get(f"/api/quotes/{q['quote_id']}/report", headers=estimator)

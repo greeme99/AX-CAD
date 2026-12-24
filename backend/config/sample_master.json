@@ -34,6 +34,18 @@
       "item_type": "MACHINE",
       "unit": "h",
       "unit_price": "60000"
+    },
+    {
+      "item_code": "BEND-LAB",
+      "item_type": "LABOR",
+      "unit": "h",
+      "unit_price": "35000"
+    },
+    {
+      "item_code": "BEND-MC",
+      "item_type": "MACHINE",
+      "unit": "h",
+      "unit_price": "25000"
     }
   ],
   "process_rules": [
@@ -48,6 +60,19 @@
       },
       "labor_item_code": "LASER-LAB",
       "machine_item_code": "LASER-MC"
+    },
+    {
+      "rule_code": "BEND",
+      "process_code": "BEND",
+      "process_name": "절곡",
+      "input_metric": "bend_count",
+      "formula_text": "setup_min / part_qty + bend_count * min_each",
+      "params": {
+        "setup_min": 15,
+        "min_each": 0.5
+      },
+      "labor_item_code": "BEND-LAB",
+      "machine_item_code": "BEND-MC"
     },
     {
       "rule_code": "M-DRILL",
