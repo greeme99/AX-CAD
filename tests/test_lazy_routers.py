@@ -1,0 +1,22 @@
+"""Tests for thread-safe lazy loading of heavy CAD/CAM/CAE/Photo3D API routers."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+
+
+def test_startup_skips_ocp_and_openapi_loads_all_paths() -> None:
+    code = (
+        "import sys; "
+        "import backend.api.main as m; "
+        "assert 'OCP' not in sys.modules, 'OCP must not load eagerly at startup'; "
+        "schema = m.app.openapi(); "
+        "assert '/api/cam/tools' in schema['paths']; "
+        "assert '/api/materials' in schema['paths']; "
+        "assert '/api/photo3d/status' in schema['paths']; "
+        "assert any(p.endswith('/cae/studies') for p in schema['paths']); "
+        "assert any(p.endswith('/assembly') for p in schema['paths']); "
+    )
+    res = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert res.returncode == 0, res.stderr
