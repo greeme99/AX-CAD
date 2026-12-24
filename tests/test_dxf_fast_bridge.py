@@ -95,3 +95,15 @@ def test_unsupported_entity_falls_back_cleanly(tmp_path: Path, monkeypatch: Any)
     res = reader.parse_dxf(str(path))
     assert res["summary"]["entity_count"] == 1
     assert res["entities"][0]["type"] == "MTEXT"
+
+
+@pytest.mark.skipif(not fast_bridge.is_available(), reason="Rust cdylib not built")
+def test_house_2f_sample_has_unique_handles(monkeypatch: Any) -> None:
+    sample = Path(__file__).resolve().parents[1] / "docs" / "samples" / "AXCAD_Sample_House_2F.dxf"
+    if not sample.is_file():
+        pytest.skip("sample DXF missing")
+    monkeypatch.setenv("AXCAD_DXF_ENGINE", "auto")
+    res = reader.parse_dxf(str(sample))
+    handles = [e["handle"] for e in res["entities"]]
+    assert all(handles)
+    assert len(handles) == len(set(handles))
