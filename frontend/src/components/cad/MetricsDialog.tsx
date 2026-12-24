@@ -153,6 +153,14 @@ export default function MetricsDialog({ revisionId, onClose, onShow, canQuote = 
         </div>
       )}
       {m && canQuote && <CreateQuote revisionId={revisionId} m={m} />}
+      {/* 12/24 Playbook-01 실연: without the ESTIMATOR role the form is hidden, so say why there is no 견적 생성 */}
+      {m && !canQuote && <p className="mt-4 border-t border-line pt-3 text-xs text-muted-foreground">견적 생성은 견적 담당자(ESTIMATOR) 권한이 있어야 보여요.</p>}
+      {/* 12/24: the dialog had no visible way out but Esc, which touch screens don't have */}
+      <div className="mt-4 flex justify-end">
+        <button type="button" onClick={onClose} className={btn2}>
+          닫기
+        </button>
+      </div>
     </Modal>
   );
 }
