@@ -31,6 +31,8 @@ const TABLES: [keyof Bundle, string, string[]][] = [
 const RATES = ["scrap_rate", "overhead_rate", "admin_rate", "profit_rate", "vat_rate", "loss_rate", "indirect_labor_rate", "indirect_cost_rate"];
 const show = (k: string, v: unknown) => (v == null || v === "" ? "—" : RATES.includes(k) ? `${Number(v) * 100}%` : typeof v === "object" ? JSON.stringify(v) : k === "remark" ? String(v).slice(0, 40) : String(v));
 
+// SAMPLE, or SAMPLE-2... when the sample prices were put in again (backend is_sample)
+const isSample = (code: string) => code === "SAMPLE" || code.startsWith("SAMPLE-");
 const PAGE_ROWS = 200; // thousands of rows would freeze the page: show a page at a time
 
 // one master table: text search over its columns, a page of rows at a time
@@ -610,6 +612,15 @@ export default function MasterDataPage() {
           )}
         </div>
       ) : (
+        <>
+        {admin && list.data.items.every((v) => isSample(v.version_code)) && (
+          <div className="mb-3 space-y-1 text-sm text-muted-foreground">
+            <button type="button" className={btn2} onClick={() => void sample()}>
+              최신 샘플 단가로 다시 넣기
+            </button>
+            <p className="text-xs">지금은 샘플 단가만 있습니다. 앱이 업데이트되어 샘플에 공종 단가·보정계수 등이 늘었다면, 새 샘플 버전을 넣어 바로 쓸 수 있습니다. 이전 샘플과 그 견적은 그대로 남습니다.</p>
+          </div>
+        )}
         <table className="w-full text-sm">
           <thead>
             <tr>
@@ -638,6 +649,7 @@ export default function MasterDataPage() {
             ))}
           </tbody>
         </table>
+        </>
       )}
       {sel && (
         <Detail

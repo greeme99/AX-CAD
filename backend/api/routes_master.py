@@ -632,7 +632,13 @@ def active_version(db: Db, on: date) -> MasterVersion | None:
 @router.post("/api/master-versions")
 def create_version(req: VersionCreate, user: CurrentUser, db: Db) -> Any:
     need(user)  # ADMIN only
-    if req.copy_from and _get(db, req.copy_from).version_code == SAMPLE_CODE:
+    if is_sample(req.version_code):  # the sample mark on a quote goes by this code
+        raise ApiError(
+            409,
+            "MASTER_SAMPLE_CODE",
+            f"{SAMPLE_CODE}로 시작하는 버전 코드는 샘플 단가 전용입니다",
+        )
+    if req.copy_from and is_sample(_get(db, req.copy_from).version_code):
         # a copy under another code would print made-up prices without the sample mark
         raise ApiError(
             409,
@@ -664,18 +670,30 @@ SAMPLE_CODE = "SAMPLE"
 SAMPLE_FILE = Path(__file__).resolve().parents[1] / "config" / "sample_master.json"
 
 
+def is_sample(code: str) -> bool:
+    """SAMPLE, or SAMPLE-2, -3... when the sample prices were put in again (an ACTIVE version is
+    frozen, so a newer sample is a new version that wins by its higher id)."""
+    return code == SAMPLE_CODE or code.startswith(f"{SAMPLE_CODE}-")
+
+
 @router.post("/api/master-data/sample")  # own prefix: /master-versions/{id} shadows it
 def create_sample(user: CurrentUser, db: Db) -> Any:
     """A new PC has no prices, so no quote can be made. This adds an ACTIVE version of made-up
-    prices to try the flow; quotes from it are marked. Dated far back: any real version wins."""
+    prices to try the flow; quotes from it are marked. Dated far back: any real version wins.
+    While only samples exist it may run again, to bring in a newer sample file."""
     from core.quote_engine.machining import add_defaults
 
     need(user)  # ADMIN only
-    if db.scalar(select(MasterVersion.version_id).limit(1)) is not None:
+    codes = set(db.scalars(select(MasterVersion.version_code)))
+    if any(not is_sample(c) for c in codes):
         raise ApiError(409, "MASTER_EXISTS", "기준정보가 이미 있어 샘플을 넣지 않았습니다")
+    code, n = SAMPLE_CODE, 1
+    while code in codes:
+        n += 1
+        code = f"{SAMPLE_CODE}-{n}"
     merged, _ = add_defaults(json.loads(SAMPLE_FILE.read_text(encoding="utf-8")))
     v = MasterVersion(
-        version_code=SAMPLE_CODE,
+        version_code=code,
         effective_from=date(2000, 1, 1),
         note="샘플(가상) 단가: 기능 확인용, 실제 견적에 쓰지 마세요",
         created_by=user.user_id,
