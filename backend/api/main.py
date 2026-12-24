@@ -24,11 +24,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from backend.api import (
     routes_admin,
     routes_agent,
-    routes_assembly,
     routes_blocks,
     routes_bom,
-    routes_cae,
-    routes_cam,
     routes_constraint2d,
     routes_construction_sim,
     routes_copilot,
@@ -36,8 +33,6 @@ from backend.api import (
     routes_dynamic_blocks,
     routes_lisp,
     routes_master,
-    routes_model,
-    routes_photo3d,
     routes_quote,
     routes_supplier,
     routes_system,
@@ -55,6 +50,7 @@ from backend.api.auth import (
 )
 from backend.api.common import ApiError, pick
 from backend.api.common import body as _body
+from backend.api.lazy_routers import install_lazy_routers
 from backend.db.models import Document, UnderlayFile, User
 from backend.db.models import Revision as RevisionRow
 from core.dxf import dimvars, param_blocks
@@ -93,24 +89,20 @@ app = FastAPI(title="AX-CAD")
 dwg_sweep()  # HANDOFF §6: DWG conversion folders left by an earlier crash or power cut
 app.include_router(routes_admin.router)
 app.include_router(routes_docs.router)
-app.include_router(routes_model.router)
 app.include_router(routes_master.router)
 app.include_router(routes_quote.router)
 app.include_router(routes_bom.router)
 app.include_router(routes_system.router)
 app.include_router(routes_copilot.router)
 app.include_router(routes_agent.router)
-app.include_router(routes_assembly.router)
-app.include_router(routes_cam.router)
-app.include_router(routes_cae.router)
 app.include_router(routes_blocks.router)
 app.include_router(routes_lisp.router)
 app.include_router(routes_underlay.router)
-app.include_router(routes_photo3d.router)
 app.include_router(routes_constraint2d.router)
 app.include_router(routes_dynamic_blocks.router)
 app.include_router(routes_construction_sim.router)
 app.include_router(routes_supplier.router)
+install_lazy_routers(app)
 PARSE_SLOTS = threading.Semaphore(2)  # each parse is a process holding up to 2 GB
 DWG_SLOTS = threading.Semaphore(1)  # a stuck converter (up to 120 s) must not block parsing
 _REPARSE_GUARD = threading.Lock()
@@ -195,7 +187,7 @@ async def _reject_oversized(request: Request, call_next: Any) -> Any:
             if request.method == "PATCH" or path.endswith(SMALL_POSTS)
             else MAX_EDIT_BODY
             if path.endswith("/edits")
-            else routes_model.MAX_IMPORT_BYTES + 1024**2
+            else 100 * 1024**2 + 1024**2  # matches routes_model.MAX_IMPORT_BYTES
             if path.endswith("/imports")
             else routes_system.MAX_PATCH_BYTES + 1024**2
             if path == "/api/system/updates"
