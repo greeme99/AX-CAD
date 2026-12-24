@@ -516,7 +516,8 @@ export default function ThreeViewport({ meshes, selectedId, onSelect, overlays =
   }, [selectedId, hoveredId, meshes, zebraId, renderMode]);
 
   useEffect(() => {
-    const c = ctx.current!;
+    const c = ctx.current;
+    if (!c) return; // no WebGL: the viewport shows its message and there is nothing to draw on
     if (!cloud) return;
     const g = new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(cloud.positions, 3)).setAttribute("color", new THREE.BufferAttribute(cloud.colors, 3));
     const pts = new THREE.Points(g, new THREE.PointsMaterial({ size: 7, sizeAttenuation: false, vertexColors: true, depthTest: false }));
@@ -532,7 +533,8 @@ export default function ThreeViewport({ meshes, selectedId, onSelect, overlays =
   }, [cloud]);
 
   useEffect(() => {
-    const c = ctx.current!;
+    const c = ctx.current;
+    if (!c) return; // no WebGL: the viewport shows its message and there is nothing to draw on
     if (!extra) return;
     c.scene.add(extra);
     c.draw();
@@ -556,7 +558,8 @@ export default function ThreeViewport({ meshes, selectedId, onSelect, overlays =
 
   // picked edges / faces of the pick mode, drawn over the body
   useEffect(() => {
-    const c = ctx.current!;
+    const c = ctx.current;
+    if (!c) return; // no WebGL: the viewport shows its message and there is nothing to draw on
     const clear = () => {
       for (const o of c.picks.children as THREE.Mesh[]) {
         o.geometry.dispose();
@@ -600,7 +603,8 @@ export default function ThreeViewport({ meshes, selectedId, onSelect, overlays =
 
   // sketch overlays: lines on top of the bodies so the sketch stays readable inside a part
   useEffect(() => {
-    const c = ctx.current!;
+    const c = ctx.current;
+    if (!c) return; // no WebGL: the viewport shows its message and there is nothing to draw on
     const clear = () => {
       for (const o of c.overlay.children as (THREE.Line | THREE.Points)[]) {
         o.geometry.dispose();
@@ -632,7 +636,8 @@ export default function ThreeViewport({ meshes, selectedId, onSelect, overlays =
   // fresh for each sketch session, so leaving it needs no restore.
   const planeKey = sketchPlane ? JSON.stringify(sketchPlane) : "";
   useEffect(() => {
-    const c = ctx.current!;
+    const c = ctx.current;
+    if (!c) return; // no WebGL: the viewport shows its message and there is nothing to draw on
     const pl = sketchPlane;
     if (!pl) return;
     const n = new THREE.Vector3(...pl.normal).normalize();
