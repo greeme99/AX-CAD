@@ -16,7 +16,10 @@ export function wakeServer(fetcher: typeof fetch = fetch): Promise<boolean> {
  * server itself can answer 503 while it starts. These mean "not up yet", not a broken request. */
 export const WAKE_STATUS = new Set([502, 503, 504]);
 export const WAKE = { tries: 30, gapMs: 5000 }; // about 2.5 minutes in all; tests shorten the gap
-export const WAKE_FAIL_TEXT = "서버가 깨어나는 중이라 요청을 받지 못했어요. 1~2분 뒤에 다시 해 주세요.";
+// 12/24: a 502 on a POST can also mean the server restarted mid-request (out of memory on the
+// free plan), so the text names both causes instead of blaming a cold start
+export const WAKE_FAIL_TEXT =
+  "서버가 요청을 끝내지 못했어요. 서버가 깨어나는 중이었거나, 작업이 커서 서버가 다시 시작됐을 수 있어요. 1~2분 뒤에 다시 해 보고, 같은 오류가 나면 요소 크기를 키우는 등 작업을 줄여 주세요.";
 
 /** Waits until the API answers its health check, or gives up after WAKE.tries; false if stopped. */
 export async function waitAwake(signal?: AbortSignal | null, fetcher: typeof fetch = fetch): Promise<boolean> {
