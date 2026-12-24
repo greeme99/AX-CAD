@@ -323,14 +323,20 @@ def _store(
     payload: dict[str, Any],
     data: bytes,
     note: str | None,
+    raw_json: bytes | None = None,
 ) -> Any:
     """Write the render JSON, add the revision row and make it current, in one DB transaction."""
     out = VAR_DIR / "revisions" / f"{revision_id}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(payload, allow_nan=False)
-    if len(text) > MAX_PAYLOAD_CHARS:
-        raise DxfError("DXF_BLOCK_LIMIT", "Drawing too large to render", 422)
-    out.write_text(text, encoding="utf-8")
+    if raw_json is not None:
+        if len(raw_json) > MAX_PAYLOAD_CHARS:
+            raise DxfError("DXF_BLOCK_LIMIT", "Drawing too large to render", 422)
+        out.write_bytes(raw_json)
+    else:
+        text = json.dumps(payload, allow_nan=False)
+        if len(text) > MAX_PAYLOAD_CHARS:
+            raise DxfError("DXF_BLOCK_LIMIT", "Drawing too large to render", 422)
+        out.write_text(text, encoding="utf-8")
     # revision_no from the count is race-free because callers hold the document row lock
     count = db.scalar(select(func.count()).where(RevisionRow.document_id == doc.document_id))
     rev = RevisionRow(
@@ -484,13 +490,21 @@ def _save_dxf(
     upload.parent.mkdir(parents=True, exist_ok=True)
     upload.write_bytes(data)
     try:
-        with PARSE_SLOTS:
-            payload = parse_dxf_with_timeout(str(upload))
-        payload["warnings"][:0] = converted
+        raw_json: bytes | None = None
+        if not converted and source is None:
+            from core.dxf import fast_bridge
+
+            raw_json = fast_bridge.parse_dxf_path_fast_json(str(upload), MAX_FILE_BYTES)
+        if raw_json is not None:
+            payload = json.loads(raw_json)
+        else:
+            with PARSE_SLOTS:
+                payload = parse_dxf_with_timeout(str(upload))
+            payload["warnings"][:0] = converted
         if source is not None:
             original.write_bytes(source["dwg"])
             report.write_text(json.dumps(_conversion(source, data, payload)), encoding="utf-8")
-        return _store(db, user, doc, revision_id, payload, data, note)
+        return _store(db, user, doc, revision_id, payload, data, note, raw_json=raw_json)
     except BaseException:
         db.rollback()
         for f in (upload, original, report, out):

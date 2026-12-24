@@ -110,8 +110,8 @@ def parse_dxf_bytes_fast(data: bytes) -> dict[str, Any] | None:
     return payload
 
 
-def parse_dxf_path_fast(path: str, max_bytes: int = 50 * 1024 * 1024) -> dict[str, Any] | None:
-    """Read a DXF file and parse via Rust fast-path, or return None to fall back to ezdxf."""
+def parse_dxf_path_fast_json(path: str, max_bytes: int = 50 * 1024 * 1024) -> bytes | None:
+    """Read a DXF file and return raw UTF-8 render JSON bytes via Rust, or None for fallback."""
     mode = os.environ.get("AXCAD_DXF_ENGINE", "auto").strip().lower()
     if mode == "python" or _load_lib() is None:
         return None
@@ -123,4 +123,13 @@ def parse_dxf_path_fast(path: str, max_bytes: int = 50 * 1024 * 1024) -> dict[st
             data = fp.read()
     except OSError:
         return None
-    return parse_dxf_bytes_fast(data)
+    return parse_dxf_bytes_json(data)
+
+
+def parse_dxf_path_fast(path: str, max_bytes: int = 50 * 1024 * 1024) -> dict[str, Any] | None:
+    """Read a DXF file and parse via Rust fast-path, or return None to fall back to ezdxf."""
+    raw = parse_dxf_path_fast_json(path, max_bytes)
+    if raw is None:
+        return None
+    payload: dict[str, Any] = json.loads(raw)
+    return payload
