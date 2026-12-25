@@ -17,9 +17,6 @@ from __future__ import annotations
 import io
 from typing import Any, Literal
 
-import ezdxf
-from ezdxf import units
-
 TemplateCode = Literal[
     "BLANK_KS",
     "COMPANY_INTERNAL",
@@ -545,6 +542,9 @@ def blank_dxf(
     w, h = SHEETS[sheet]
     if portrait:
         w, h = h, w
+    import ezdxf
+    from ezdxf import units
+
     doc = ezdxf.new("R2018", setup=True)
     doc.units = units.MM
     doc.header["$MEASUREMENT"] = 1  # metric

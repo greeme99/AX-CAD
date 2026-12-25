@@ -15,8 +15,6 @@ import math
 import re
 from typing import Any
 
-from ezdxf import const
-
 UNDERLAY_TYPES = ("PDFUNDERLAY", "DWFUNDERLAY")
 DEF_TYPES = {"pdf": "PDFDEFINITION", "dwf": "DWFDEFINITION"}
 FORMAT_OF = {"PDFUNDERLAY": "pdf", "DWFUNDERLAY": "dwf"}
@@ -76,6 +74,8 @@ def read(e: Any, s: float) -> dict[str, Any]:
     sx = max(
         1e-6, min(1e6, abs(sx))
     )  # a file from elsewhere may hold anything; the edit API's range
+    from ezdxf import const
+
     clip = None
     pts = [(float(p[0]), float(p[1])) for p in list(e.boundary_path)[:MAX_CLIP_POINTS]]
     if flags & const.UNDERLAY_CLIPPING and len(pts) >= 2:
@@ -139,6 +139,8 @@ def _write_hidden_layers(e: Any, doc: Any, layers: list[str]) -> None:
 
 
 def flags_of(f: dict[str, bool], clip: bool) -> int:
+    from ezdxf import const
+
     v = 0
     if f.get("on", True):
         v |= const.UNDERLAY_ON

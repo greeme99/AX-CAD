@@ -12,8 +12,6 @@ import re
 from collections import Counter
 from typing import Any
 
-import ezdxf
-
 from core.dxf.reader import MAX_DEPTH, DxfError
 
 MAX_QTY = 1_000_000_000  # a "BOM" beyond this is a block bomb, not a product
@@ -46,6 +44,8 @@ def _attrs(e: Any, tags: dict[str, list[str]]) -> dict[str, str]:
 
 
 def bom_from_dxf(path: str, tags: dict[str, list[str]] | None = None) -> dict[str, Any]:
+    import ezdxf
+
     tags = tags or DEFAULT_TAGS
     doc = ezdxf.readfile(path)
     warnings: list[str] = []

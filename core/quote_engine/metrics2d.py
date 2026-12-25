@@ -12,8 +12,6 @@ from dataclasses import dataclass, field
 from itertools import pairwise
 from typing import Any
 
-import ezdxf
-
 from core.dxf.reader import MAX_DEPTH, MAX_EXPANDED, DxfError, flatten, unit_scale
 
 FLATTEN_MM = 0.001  # splines/ellipses only; lines, arcs, bulges and circles are exact
@@ -328,6 +326,8 @@ def _title_block(doc: Any, rules: Rules, s: float) -> dict[str, Any]:
 
 
 def compute_metrics(path: str, rules: Rules | None = None) -> dict[str, Any]:
+    import ezdxf
+
     rules = rules or Rules()
     doc = ezdxf.readfile(path)
     s = unit_scale(doc)

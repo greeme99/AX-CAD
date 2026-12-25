@@ -12,6 +12,7 @@ def test_startup_skips_ocp_and_openapi_loads_all_paths() -> None:
         "import backend.api.main as m; "
         "assert 'OCP' not in sys.modules, 'OCP must not load eagerly at startup'; "
         "assert 'scipy' not in sys.modules, 'scipy must not load eagerly at startup'; "
+        "assert 'ezdxf' not in sys.modules, 'ezdxf must not load eagerly at startup'; "
         "schema = m.app.openapi(); "
         "assert '/api/cam/tools' in schema['paths']; "
         "assert '/api/materials' in schema['paths']; "
