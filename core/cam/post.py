@@ -94,6 +94,17 @@ def post_fanuc_mill(
                 lines.append(f"X{_fmt(cyc['x'])} Y{_fmt(cyc['y'])}")
             lines.append("G80")
         else:
+            from core.cam.fast_bridge import post_fanuc_mill_fast
+
+            fast_nc = (
+                post_fanuc_mill_fast(tp.segments, float(tool.feed_xy_mm_min))
+                if len(tp.segments) >= 256
+                else None
+            )
+            if fast_nc is not None:
+                if fast_nc:
+                    lines.append(fast_nc)
+                continue
             isfinite = math.isfinite
             append = lines.append
             default_feed = tool.feed_xy_mm_min

@@ -914,6 +914,96 @@ pub unsafe extern "C" fn axcad_gcode_verify(
     rc
 }
 
+fn post_fanuc_mill_impl(segs: &[f64], n_segs: usize) -> Result<String, i32> {
+    use std::fmt::Write as _;
+    const STRIDE: usize = 7; // kind, ex, ey, ez, i_off, j_off, feed
+    if segs.len() < n_segs.saturating_mul(STRIDE) {
+        return Err(STATUS_ERROR);
+    }
+    let mut out = String::with_capacity(n_segs.saturating_mul(42));
+    for idx in 0..n_segs {
+        let base = idx * STRIDE;
+        let kind = segs[base] as i32;
+        let ex = segs[base + 1];
+        let ey = segs[base + 2];
+        let ez = segs[base + 3];
+        if !ex.is_finite() || !ey.is_finite() || !ez.is_finite() {
+            return Err(STATUS_FALLBACK);
+        }
+        if idx > 0 {
+            out.push('\n');
+        }
+        match kind {
+            0 => {
+                let _ = write!(out, "G00 X{ex:.3} Y{ey:.3} Z{ez:.3}");
+            }
+            1 => {
+                let f = segs[base + 6];
+                if !f.is_finite() {
+                    return Err(STATUS_FALLBACK);
+                }
+                let _ = write!(out, "G01 X{ex:.3} Y{ey:.3} Z{ez:.3} F{f:.3}");
+            }
+            2 | 3 => {
+                let i_off = segs[base + 4];
+                let j_off = segs[base + 5];
+                let f = segs[base + 6];
+                if !i_off.is_finite() || !j_off.is_finite() || !f.is_finite() {
+                    return Err(STATUS_FALLBACK);
+                }
+                let code = if kind == 2 { "G02" } else { "G03" };
+                let _ = write!(
+                    out,
+                    "{code} X{ex:.3} Y{ey:.3} Z{ez:.3} I{i_off:.3} J{j_off:.3} F{f:.3}"
+                );
+            }
+            _ => return Err(STATUS_FALLBACK),
+        }
+    }
+    Ok(out)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn axcad_post_fanuc_mill(
+    segs_ptr: *const f64,
+    n_segs: usize,
+    out_ptr: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    if out_ptr.is_null() || out_len.is_null() {
+        return STATUS_ERROR;
+    }
+    if n_segs == 0 {
+        *out_ptr = std::ptr::null_mut();
+        *out_len = 0;
+        return STATUS_OK;
+    }
+    if segs_ptr.is_null() {
+        return STATUS_ERROR;
+    }
+    let Some(total) = n_segs.checked_mul(7) else {
+        return STATUS_ERROR;
+    };
+    let segs = slice::from_raw_parts(segs_ptr, total);
+    match post_fanuc_mill_impl(segs, n_segs) {
+        Ok(s) => {
+            let mut boxed = s.into_bytes().into_boxed_slice();
+            *out_len = boxed.len();
+            *out_ptr = boxed.as_mut_ptr();
+            std::mem::forget(boxed);
+            STATUS_OK
+        }
+        Err(rc) => rc,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn axcad_cam_free(ptr: *mut u8, len: usize) {
+    if !ptr.is_null() {
+        drop(Box::from_raw(slice::from_raw_parts_mut(ptr, len)));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1002,5 +1092,23 @@ mod tests {
         // Cutting move with spindle OFF falls back for warning
         let warn_nc = b"G90\nG01 X10.0 Y0.0 Z0.0 F500.0\n";
         assert_eq!(gcode_verify_impl(warn_nc, &lim, &mut sc, &mut ct), STATUS_FALLBACK);
+    }
+
+    #[test]
+    fn formats_fanuc_mill_segments() {
+        let segs = [
+            0.0, 1.0, 2.0, 20.0, 0.0, 0.0, 0.0, // RAPID
+            1.0, 10.5, -3.25, -5.0, 0.0, 0.0, 1200.0, // CUT
+            2.0, 20.0, 0.0, -5.0, 5.0, 0.0, 800.0, // ARC_CW
+        ];
+        let out = post_fanuc_mill_impl(&segs, 3).expect("should format");
+        assert_eq!(
+            out,
+            "G00 X1.000 Y2.000 Z20.000\n\
+             G01 X10.500 Y-3.250 Z-5.000 F1200.000\n\
+             G02 X20.000 Y0.000 Z-5.000 I5.000 J0.000 F800.000"
+        );
+        let bad = [1.0, f64::NAN, 0.0, 0.0, 0.0, 0.0, 100.0];
+        assert_eq!(post_fanuc_mill_impl(&bad, 1), Err(STATUS_FALLBACK));
     }
 }

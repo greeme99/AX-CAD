@@ -103,6 +103,19 @@ def _load_lib() -> ctypes.CDLL | None:
                         ctypes.POINTER(ctypes.c_size_t),
                     ]
                     cdll.axcad_gcode_verify.restype = ctypes.c_int
+                if hasattr(cdll, "axcad_post_fanuc_mill") and hasattr(cdll, "axcad_cam_free"):
+                    cdll.axcad_post_fanuc_mill.argtypes = [
+                        ctypes.POINTER(ctypes.c_double),
+                        ctypes.c_size_t,
+                        ctypes.POINTER(ctypes.POINTER(ctypes.c_ubyte)),
+                        ctypes.POINTER(ctypes.c_size_t),
+                    ]
+                    cdll.axcad_post_fanuc_mill.restype = ctypes.c_int
+                    cdll.axcad_cam_free.argtypes = [
+                        ctypes.POINTER(ctypes.c_ubyte),
+                        ctypes.c_size_t,
+                    ]
+                    cdll.axcad_cam_free.restype = None
                 found = cdll
                 break
             except OSError:
@@ -326,3 +339,67 @@ def verify_gcode_fast(
         float(sc_arr[6]),
         float(sc_arr[7]),
     )
+
+
+def post_fanuc_mill_fast(segments: Sequence[Any], default_feed: float) -> str | None:
+    """Format Fanuc milling NC lines for segments via Rust C-ABI.
+
+    Returns joined NC block string (without trailing newline), or None when disabled,
+    unavailable, or any segment requires Python fallback/error handling.
+    """
+    from array import array
+
+    mode = os.environ.get("AXCAD_CAM_ENGINE", "auto").strip().lower()
+    if mode == "python":
+        return None
+    lib = _load_lib()
+    if (
+        lib is None
+        or not hasattr(lib, "axcad_post_fanuc_mill")
+        or not hasattr(lib, "axcad_cam_free")
+    ):
+        return None
+    if not segments:
+        return ""
+    flat: list[float] = []
+    ext = flat.extend
+    n_emitted = 0
+    for seg in segments:
+        ex, ey, ez = seg.end
+        if type(ex) is not float or type(ey) is not float or type(ez) is not float:
+            return None
+        kind = seg.kind
+        if kind == "RAPID":
+            ext((0.0, ex, ey, ez, 0.0, 0.0, 0.0))
+            n_emitted += 1
+        elif kind == "CUT" or kind == "PLUNGE":
+            f = seg.feed if seg.feed is not None else default_feed
+            if type(f) is not float:
+                return None
+            ext((1.0, ex, ey, ez, 0.0, 0.0, f))
+            n_emitted += 1
+        elif (kind == "ARC_CW" or kind == "ARC_CCW") and seg.center is not None:
+            f = seg.feed if seg.feed is not None else default_feed
+            if type(f) is not float:
+                return None
+            i_off = seg.center[0] - seg.start[0]
+            j_off = seg.center[1] - seg.start[1]
+            ext((2.0 if kind == "ARC_CW" else 3.0, ex, ey, ez, float(i_off), float(j_off), f))
+            n_emitted += 1
+    if n_emitted == 0:
+        return ""
+    arr = array("d", flat)
+    addr, _ = arr.buffer_info()
+    ptr = ctypes.cast(addr, ctypes.POINTER(ctypes.c_double))
+    out_ptr = ctypes.POINTER(ctypes.c_ubyte)()
+    out_len = ctypes.c_size_t(0)
+    status = lib.axcad_post_fanuc_mill(ptr, n_emitted, ctypes.byref(out_ptr), ctypes.byref(out_len))
+    if status != STATUS_OK:
+        return None
+    try:
+        if not out_ptr or out_len.value == 0:
+            return ""
+        return ctypes.string_at(out_ptr, out_len.value).decode("ascii")
+    finally:
+        if out_ptr:
+            lib.axcad_cam_free(out_ptr, out_len.value)

@@ -163,3 +163,26 @@ def test_rust_gcode_verify_parity_and_fallback(monkeypatch: Any) -> None:
     assert rs_bad == py_bad
     assert rs_bad.ok is False
     assert rs_bad.errors
+
+
+@pytest.mark.skipif(not fast_bridge.is_available(), reason="Rust cdylib not built")
+def test_rust_post_fanuc_mill_parity(monkeypatch: Any) -> None:
+    import math
+
+    from core.cam.mill25d import pocket
+    from core.cam.post import post_fanuc_mill
+    from core.cam.tools import DEFAULT_TOOLS
+
+    tool = DEFAULT_TOOLS[0]
+    outer = [
+        (40.0 * math.cos(2 * math.pi * i / 32), 40.0 * math.sin(2 * math.pi * i / 32))
+        for i in range(32)
+    ]
+    tp = pocket(outer, [], tool, 6.0)
+    assert len(tp.segments) >= 256
+
+    monkeypatch.setenv("AXCAD_CAM_ENGINE", "python")
+    py_nc = post_fanuc_mill([(tool, tp, "POCKET")])
+    monkeypatch.setenv("AXCAD_CAM_ENGINE", "rust")
+    rs_nc = post_fanuc_mill([(tool, tp, "POCKET")])
+    assert rs_nc == py_nc
