@@ -133,3 +133,26 @@ def parse_dxf_path_fast(path: str, max_bytes: int = 50 * 1024 * 1024) -> dict[st
         return None
     payload: dict[str, Any] = json.loads(raw)
     return payload
+
+
+def extract_meta_from_json(raw: bytes) -> dict[str, Any] | None:
+    """Extract {"summary": ..., "warnings": ...} from the tail of Rust render JSON bytes.
+
+    Avoids running json.loads over multi-megabyte entity arrays when only summary metadata
+    is needed for the upload API response. Returns None if the tail cannot be parsed safely.
+    """
+    marker = b',"summary":'
+    idx = raw.rfind(marker)
+    if idx == -1 or len(raw) - idx > 16_384:
+        return None
+    try:
+        meta = json.loads(b"{" + raw[idx + 1 :])
+    except ValueError:
+        return None
+    if (
+        isinstance(meta, dict)
+        and isinstance(meta.get("summary"), dict)
+        and isinstance(meta.get("warnings"), list)
+    ):
+        return meta
+    return None

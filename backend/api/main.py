@@ -494,9 +494,11 @@ def _save_dxf(
         if not converted and source is None:
             from core.dxf import fast_bridge
 
-            raw_json = fast_bridge.parse_dxf_path_fast_json(str(upload), MAX_FILE_BYTES)
+            if 0 < len(data) <= MAX_FILE_BYTES:
+                raw_json = fast_bridge.parse_dxf_bytes_json(data)
         if raw_json is not None:
-            payload = json.loads(raw_json)
+            meta = fast_bridge.extract_meta_from_json(raw_json)
+            payload = meta if meta is not None else json.loads(raw_json)
         else:
             with PARSE_SLOTS:
                 payload = parse_dxf_with_timeout(str(upload))
