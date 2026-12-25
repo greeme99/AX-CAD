@@ -186,3 +186,12 @@ def test_rust_post_fanuc_mill_parity(monkeypatch: Any) -> None:
     monkeypatch.setenv("AXCAD_CAM_ENGINE", "rust")
     rs_nc = post_fanuc_mill([(tool, tp, "POCKET")])
     assert rs_nc == py_nc
+
+    from core.cam.post import post_generic_laser, post_heidenhain_tnc, post_siemens_840d
+
+    for fn in (post_siemens_840d, post_heidenhain_tnc, post_generic_laser):
+        monkeypatch.setenv("AXCAD_CAM_ENGINE", "python")
+        py_d = fn([(tool, tp, "POCKET")])
+        monkeypatch.setenv("AXCAD_CAM_ENGINE", "rust")
+        rs_d = fn([(tool, tp, "POCKET")])
+        assert rs_d == py_d
