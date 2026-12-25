@@ -565,14 +565,23 @@ def pocket(
 def _nearest_neighbor_order(points: list[Point2D]) -> list[Point2D]:
     remaining = list(points)
     ordered: list[Point2D] = []
-    cur: Point2D = (0.0, 0.0)
+    cx = 0.0
+    cy = 0.0
     while remaining:
-        best_idx = min(
-            range(len(remaining)),
-            key=lambda i: math.hypot(remaining[i][0] - cur[0], remaining[i][1] - cur[1]),
-        )
-        cur = remaining.pop(best_idx)
-        ordered.append(cur)
+        best_idx = 0
+        dx = remaining[0][0] - cx
+        dy = remaining[0][1] - cy
+        best_d2 = dx * dx + dy * dy
+        for i in range(1, len(remaining)):
+            px, py = remaining[i]
+            dx = px - cx
+            dy = py - cy
+            d2 = dx * dx + dy * dy
+            if d2 < best_d2:
+                best_d2 = d2
+                best_idx = i
+        cx, cy = remaining.pop(best_idx)
+        ordered.append((cx, cy))
     return ordered
 
 

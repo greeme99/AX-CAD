@@ -1089,6 +1089,18 @@ fn post_segments_impl(
                     }
                 }
             }
+            // Fanuc 2-axis CNC lathe
+            4 => {
+                if kind == 0 {
+                    let _ = write!(out, "G00 X{ex:.3} Z{ez:.3}");
+                } else {
+                    let f = segs[base + 6];
+                    if !f.is_finite() {
+                        return Err(STATUS_FALLBACK);
+                    }
+                    let _ = write!(out, "G01 X{ex:.3} Z{ez:.3} F{f:.3}");
+                }
+            }
             _ => return Err(STATUS_FALLBACK),
         }
     }
