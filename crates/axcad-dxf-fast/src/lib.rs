@@ -7,6 +7,9 @@ const MAX_FILE_BYTES: usize = 50 * 1024 * 1024;
 const MAX_POINTS: usize = 1_000_000;
 const MAX_LAYER_CHARS: usize = 255;
 const MAX_TEXT_CHARS: usize = 10_000;
+const MAX_BLOCKS: usize = 500;
+const MAX_BLOCK_DEPTH: usize = 16;
+const MAX_EXPANDED: usize = 50_000;
 const FLATTEN_MM: f64 = 0.01;
 const RENDER_FORMAT: u32 = 12;
 const BINARY_SIGNATURE: &[u8] = b"AutoCAD Binary DXF\r\n\x1a\x00";
@@ -226,7 +229,7 @@ fn lineweight_mm(v: i32) -> Option<f64> {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct EntityBuf {
     kind: String,
     handle: String,
@@ -271,6 +274,14 @@ struct EntityBuf {
     cur_x: f64,
     cur_y: f64,
     has_cur_pt: bool,
+    // INSERT
+    block_name: String,
+    xscale: f64,
+    yscale: f64,
+    rotation: f64,
+    row_count: i32,
+    col_count: i32,
+    attribs_follow: i32,
 }
 
 impl EntityBuf {
@@ -318,6 +329,13 @@ impl EntityBuf {
         self.cur_x = 0.0;
         self.cur_y = 0.0;
         self.has_cur_pt = false;
+        self.block_name.clear();
+        self.xscale = 1.0;
+        self.yscale = 1.0;
+        self.rotation = 0.0;
+        self.row_count = 1;
+        self.col_count = 1;
+        self.attribs_follow = 0;
     }
 
     fn flush_lw_pt(&mut self) {
@@ -326,6 +344,313 @@ impl EntityBuf {
             self.has_cur_pt = false;
         }
     }
+}
+
+struct BlockDef {
+    entities: Vec<EntityBuf>,
+}
+
+struct InsertCtx {
+    handle: String,
+    layer: String,
+    aci: i32,
+    true_color: Option<u32>,
+    linetype: String,
+    geom_json: String,
+    is_first: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Transform2D {
+    tx: f64,
+    ty: f64,
+    s: f64,
+    rot_deg: f64,
+    cos_r: f64,
+    sin_r: f64,
+}
+
+impl Transform2D {
+    fn from_insert(tx: f64, ty: f64, sx: f64, sy: f64, rot_deg: f64) -> Result<Self, ParseErr> {
+        if !sx.is_finite() || !sy.is_finite() || !rot_deg.is_finite() {
+            return Err(ParseErr::Fallback);
+        }
+        if sx <= 0.0 || (sx - sy).abs() > 1e-6 {
+            return Err(ParseErr::Fallback);
+        }
+        let rad = rot_deg.to_radians();
+        Ok(Self {
+            tx,
+            ty,
+            s: sx,
+            rot_deg,
+            cos_r: rad.cos(),
+            sin_r: rad.sin(),
+        })
+    }
+
+    fn apply_pt(&self, x: f64, y: f64) -> (f64, f64) {
+        let rx = x * self.cos_r - y * self.sin_r;
+        let ry = x * self.sin_r + y * self.cos_r;
+        (self.tx + self.s * rx, self.ty + self.s * ry)
+    }
+
+    fn apply_vec(&self, x: f64, y: f64) -> (f64, f64) {
+        let rx = x * self.cos_r - y * self.sin_r;
+        let ry = x * self.sin_r + y * self.cos_r;
+        (self.s * rx, self.s * ry)
+    }
+
+    fn compose(&self, child: &Transform2D) -> Transform2D {
+        let (tx, ty) = self.apply_pt(child.tx, child.ty);
+        let rot_deg = self.rot_deg + child.rot_deg;
+        let rad = rot_deg.to_radians();
+        Transform2D {
+            tx,
+            ty,
+            s: self.s * child.s,
+            rot_deg,
+            cos_r: rad.cos(),
+            sin_r: rad.sin(),
+        }
+    }
+
+    fn transform_entity(&self, src: &EntityBuf, parent_layer: &str, parent_handle: &str, parent_aci: i32, parent_tc: Option<u32>) -> EntityBuf {
+        let mut e = src.clone();
+        e.handle.clear();
+        e.handle.push_str(parent_handle);
+        if e.layer == "0" {
+            e.layer.clear();
+            e.layer.push_str(parent_layer);
+        }
+        if e.has_aci && e.aci == 0 {
+            e.aci = parent_aci;
+            e.true_color = parent_tc;
+        }
+        match e.kind.as_str() {
+            "LINE" => {
+                let (x1, y1) = self.apply_pt(e.x1, e.y1);
+                let (x2, y2) = self.apply_pt(e.x2, e.y2);
+                e.x1 = x1;
+                e.y1 = y1;
+                e.x2 = x2;
+                e.y2 = y2;
+            }
+            "POINT" => {
+                let (x1, y1) = self.apply_pt(e.x1, e.y1);
+                e.x1 = x1;
+                e.y1 = y1;
+            }
+            "CIRCLE" => {
+                let (x1, y1) = self.apply_pt(e.x1, e.y1);
+                e.x1 = x1;
+                e.y1 = y1;
+                e.radius *= self.s;
+            }
+            "ARC" => {
+                let (x1, y1) = self.apply_pt(e.x1, e.y1);
+                e.x1 = x1;
+                e.y1 = y1;
+                e.radius *= self.s;
+                e.start_angle += self.rot_deg;
+                e.end_angle += self.rot_deg;
+            }
+            "LWPOLYLINE" => {
+                for pt in &mut e.pts {
+                    let (nx, ny) = self.apply_pt(pt.0, pt.1);
+                    pt.0 = nx;
+                    pt.1 = ny;
+                }
+                e.const_width *= self.s;
+            }
+            "ELLIPSE" => {
+                let (cx, cy) = self.apply_pt(e.x1, e.y1);
+                let (mx, my) = self.apply_vec(e.x2, e.y2);
+                e.x1 = cx;
+                e.y1 = cy;
+                e.x2 = mx;
+                e.y2 = my;
+            }
+            "TEXT" => {
+                let (ix, iy) = self.apply_pt(e.x1, e.y1);
+                e.x1 = ix;
+                e.y1 = iy;
+                e.text_height *= self.s;
+                e.text_rot += self.rot_deg;
+            }
+            "SOLID" | "TRACE" => {
+                let (x1, y1) = self.apply_pt(e.x1, e.y1);
+                let (x2, y2) = self.apply_pt(e.x2, e.y2);
+                let (x3, y3) = self.apply_pt(e.x3, e.y3);
+                e.x1 = x1;
+                e.y1 = y1;
+                e.x2 = x2;
+                e.y2 = y2;
+                e.x3 = x3;
+                e.y3 = y3;
+                if e.has_p4 {
+                    let (x4, y4) = self.apply_pt(e.x4, e.y4);
+                    e.x4 = x4;
+                    e.y4 = y4;
+                }
+            }
+            _ => {}
+        }
+        e
+    }
+}
+
+fn apply_entity_pair(ebuf: &mut EntityBuf, c: i32, v: &str, vt: &str) -> Result<(), ParseErr> {
+    match c {
+        1001 | 102 => return Err(ParseErr::Fallback), // XDATA or reactors/xdict
+        1 => {
+            if ebuf.kind == "TEXT" {
+                ebuf.text_val.clear();
+                ebuf.text_val.push_str(v);
+            }
+        }
+        2 => {
+            if ebuf.kind == "INSERT" {
+                ebuf.block_name.clear();
+                ebuf.block_name.push_str(vt);
+            }
+        }
+        5 => {
+            ebuf.handle.clear();
+            ebuf.handle.push_str(vt);
+        }
+        6 => {
+            ebuf.linetype.clear();
+            ebuf.linetype.push_str(vt);
+        }
+        8 => {
+            ebuf.layer.clear();
+            ebuf.layer.push_str(vt);
+        }
+        48 => {
+            ebuf.ltscale = parse_float(vt)?;
+            ebuf.has_ltscale = true;
+        }
+        62 => {
+            ebuf.aci = parse_int(vt)?;
+            ebuf.has_aci = true;
+        }
+        66 => {
+            if ebuf.kind == "INSERT" {
+                ebuf.attribs_follow = parse_int(vt)?;
+            }
+        }
+        67 => {
+            ebuf.paperspace = parse_int(vt)?;
+        }
+        72 => {
+            if ebuf.kind == "TEXT" {
+                ebuf.halign = parse_int(vt)?;
+            }
+        }
+        73 => {
+            if ebuf.kind == "TEXT" {
+                ebuf.valign = parse_int(vt)?;
+            }
+        }
+        370 => {
+            ebuf.lw = parse_int(vt)?;
+            ebuf.has_lw = true;
+        }
+        420 => {
+            ebuf.true_color = Some(parse_int(vt)? as u32);
+        }
+        230 => {
+            ebuf.ext_z = parse_float(vt)?;
+            ebuf.has_ext = true;
+        }
+        210 | 220 => {
+            let ev = parse_float(vt)?;
+            if ev.abs() > 1e-6 {
+                return Err(ParseErr::Fallback);
+            }
+        }
+        10 => {
+            if ebuf.kind == "LWPOLYLINE" {
+                ebuf.flush_lw_pt();
+                ebuf.cur_x = parse_float(vt)?;
+                ebuf.cur_y = 0.0;
+                ebuf.has_cur_pt = true;
+            } else {
+                ebuf.x1 = parse_float(vt)?;
+            }
+        }
+        20 => {
+            if ebuf.kind == "LWPOLYLINE" {
+                ebuf.cur_y = parse_float(vt)?;
+            } else {
+                ebuf.y1 = parse_float(vt)?;
+            }
+        }
+        30 => {
+            ebuf.z1 = parse_float(vt)?;
+        }
+        11 => ebuf.x2 = parse_float(vt)?,
+        21 => ebuf.y2 = parse_float(vt)?,
+        31 => ebuf.z2 = parse_float(vt)?,
+        12 => ebuf.x3 = parse_float(vt)?,
+        22 => ebuf.y3 = parse_float(vt)?,
+        13 => {
+            ebuf.x4 = parse_float(vt)?;
+            ebuf.has_p4 = true;
+        }
+        23 => {
+            ebuf.y4 = parse_float(vt)?;
+            ebuf.has_p4 = true;
+        }
+        40 => match ebuf.kind.as_str() {
+            "LWPOLYLINE" => return Err(ParseErr::Fallback),
+            "TEXT" => ebuf.text_height = parse_float(vt)?,
+            "ELLIPSE" => ebuf.ratio = parse_float(vt)?,
+            _ => ebuf.radius = parse_float(vt)?,
+        },
+        41 => match ebuf.kind.as_str() {
+            "LWPOLYLINE" => return Err(ParseErr::Fallback),
+            "ELLIPSE" => ebuf.start_angle = parse_float(vt)?,
+            "INSERT" => ebuf.xscale = parse_float(vt)?,
+            _ => {}
+        },
+        42 => match ebuf.kind.as_str() {
+            "LWPOLYLINE" => {
+                let b = parse_float(vt)?;
+                if ebuf.has_cur_pt {
+                    ebuf.pts.push((ebuf.cur_x, ebuf.cur_y, b));
+                    ebuf.has_cur_pt = false;
+                }
+            }
+            "ELLIPSE" => ebuf.end_angle = parse_float(vt)?,
+            "INSERT" => ebuf.yscale = parse_float(vt)?,
+            _ => {}
+        },
+        43 => {
+            if ebuf.kind == "LWPOLYLINE" {
+                ebuf.const_width = parse_float(vt)?;
+            }
+        }
+        50 => match ebuf.kind.as_str() {
+            "TEXT" => ebuf.text_rot = parse_float(vt)?,
+            "INSERT" => ebuf.rotation = parse_float(vt)?,
+            _ => ebuf.start_angle = parse_float(vt)?,
+        },
+        51 => ebuf.end_angle = parse_float(vt)?,
+        70 => match ebuf.kind.as_str() {
+            "LWPOLYLINE" => ebuf.lw_flags = parse_int(vt)?,
+            "INSERT" => ebuf.col_count = parse_int(vt)?,
+            _ => {}
+        },
+        71 => {
+            if ebuf.kind == "INSERT" {
+                ebuf.row_count = parse_int(vt)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn parse_float(s: &str) -> Result<f64, ParseErr> {
@@ -349,7 +674,9 @@ fn emit_entity(
     total_pts: &mut usize,
     out: &mut String,
     first: &mut bool,
+    insert_ctx: Option<&mut InsertCtx>,
 ) -> Result<(), ParseErr> {
+    let emit_geom = insert_ctx.is_none();
     if e.handle.is_empty() {
         return Err(ParseErr::Fallback);
     }
@@ -412,11 +739,14 @@ fn emit_entity(
             push_pt(out, sx, sy);
             out.push(',');
             push_pt(out, ex, ey);
-            out.push_str("]],\"geom\":{\"type\":\"LINE\",\"start\":");
-            push_pt(out, sx, sy);
-            out.push_str(",\"end\":");
-            push_pt(out, ex, ey);
-            out.push('}');
+            out.push_str("]]");
+            if emit_geom {
+                out.push_str(",\"geom\":{\"type\":\"LINE\",\"start\":");
+                push_pt(out, sx, sy);
+                out.push_str(",\"end\":");
+                push_pt(out, ex, ey);
+                out.push('}');
+            }
         }
         "POINT" => {
             let px = round6(e.x1 * scale)?;
@@ -428,9 +758,11 @@ fn emit_entity(
             ext.add(px, py);
             out.push_str(",\"paths\":[],\"point\":");
             push_pt(out, px, py);
-            out.push_str(",\"geom\":{\"type\":\"POINT\",\"point\":");
-            push_pt(out, px, py);
-            out.push('}');
+            if emit_geom {
+                out.push_str(",\"geom\":{\"type\":\"POINT\",\"point\":");
+                push_pt(out, px, py);
+                out.push('}');
+            }
         }
         "CIRCLE" => {
             let cx = e.x1;
@@ -457,14 +789,17 @@ fn emit_entity(
                 ext.add(px, py);
             }
             *total_pts += segs + 1;
-            let rcx = round6(cx * scale)?;
-            let rcy = round6(cy * scale)?;
-            let rr = round6(r * scale)?;
-            out.push_str("]],\"geom\":{\"type\":\"CIRCLE\",\"center\":");
-            push_pt(out, rcx, rcy);
-            out.push_str(",\"radius\":");
-            push_f64(out, rr);
-            out.push('}');
+            out.push_str("]]");
+            if emit_geom {
+                let rcx = round6(cx * scale)?;
+                let rcy = round6(cy * scale)?;
+                let rr = round6(r * scale)?;
+                out.push_str(",\"geom\":{\"type\":\"CIRCLE\",\"center\":");
+                push_pt(out, rcx, rcy);
+                out.push_str(",\"radius\":");
+                push_f64(out, rr);
+                out.push('}');
+            }
         }
         "ARC" => {
             let cx = e.x1;
@@ -494,18 +829,21 @@ fn emit_entity(
                 ext.add(px, py);
             }
             *total_pts += segs + 1;
-            let rcx = round6(cx * scale)?;
-            let rcy = round6(cy * scale)?;
-            let rr = round6(r * scale)?;
-            out.push_str("]],\"geom\":{\"type\":\"ARC\",\"center\":");
-            push_pt(out, rcx, rcy);
-            out.push_str(",\"radius\":");
-            push_f64(out, rr);
-            out.push_str(",\"start_angle\":");
-            push_f64(out, round6(e.start_angle)?);
-            out.push_str(",\"end_angle\":");
-            push_f64(out, round6(e.end_angle)?);
-            out.push('}');
+            out.push_str("]]");
+            if emit_geom {
+                let rcx = round6(cx * scale)?;
+                let rcy = round6(cy * scale)?;
+                let rr = round6(r * scale)?;
+                out.push_str(",\"geom\":{\"type\":\"ARC\",\"center\":");
+                push_pt(out, rcx, rcy);
+                out.push_str(",\"radius\":");
+                push_f64(out, rr);
+                out.push_str(",\"start_angle\":");
+                push_f64(out, round6(e.start_angle)?);
+                out.push_str(",\"end_angle\":");
+                push_f64(out, round6(e.end_angle)?);
+                out.push('}');
+            }
         }
         "LWPOLYLINE" => {
             if e.const_width != 0.0 {
@@ -577,22 +915,25 @@ fn emit_entity(
                 }
             }
             *total_pts += emitted;
-            out.push_str("]],\"geom\":{\"type\":\"LWPOLYLINE\",\"points\":[");
-            for (i, (x, y, b)) in e.pts.iter().enumerate() {
-                if i > 0 {
+            out.push_str("]]");
+            if emit_geom {
+                out.push_str(",\"geom\":{\"type\":\"LWPOLYLINE\",\"points\":[");
+                for (i, (x, y, b)) in e.pts.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    out.push('[');
+                    push_f64(out, round6(x * scale)?);
                     out.push(',');
+                    push_f64(out, round6(y * scale)?);
+                    out.push(',');
+                    push_f64(out, round6(*b)?);
+                    out.push(']');
                 }
-                out.push('[');
-                push_f64(out, round6(x * scale)?);
-                out.push(',');
-                push_f64(out, round6(y * scale)?);
-                out.push(',');
-                push_f64(out, round6(*b)?);
-                out.push(']');
+                out.push_str("],\"closed\":");
+                out.push_str(if closed { "true" } else { "false" });
+                out.push('}');
             }
-            out.push_str("],\"closed\":");
-            out.push_str(if closed { "true" } else { "false" });
-            out.push('}');
         }
         "ELLIPSE" => {
             let cx = e.x1;
@@ -632,17 +973,20 @@ fn emit_entity(
                 ext.add(px, py);
             }
             *total_pts += segs + 1;
-            out.push_str("]],\"geom\":{\"type\":\"ELLIPSE\",\"center\":");
-            push_pt(out, round6(cx * scale)?, round6(cy * scale)?);
-            out.push_str(",\"major\":");
-            push_pt(out, round6(mx * scale)?, round6(my * scale)?);
-            out.push_str(",\"ratio\":");
-            push_f64(out, round6(ratio)?);
-            out.push_str(",\"start_param\":");
-            push_f64(out, round6(e.start_angle)?);
-            out.push_str(",\"end_param\":");
-            push_f64(out, round6(e.end_angle)?);
-            out.push('}');
+            out.push_str("]]");
+            if emit_geom {
+                out.push_str(",\"geom\":{\"type\":\"ELLIPSE\",\"center\":");
+                push_pt(out, round6(cx * scale)?, round6(cy * scale)?);
+                out.push_str(",\"major\":");
+                push_pt(out, round6(mx * scale)?, round6(my * scale)?);
+                out.push_str(",\"ratio\":");
+                push_f64(out, round6(ratio)?);
+                out.push_str(",\"start_param\":");
+                push_f64(out, round6(e.start_angle)?);
+                out.push_str(",\"end_param\":");
+                push_f64(out, round6(e.end_angle)?);
+                out.push('}');
+            }
         }
         "TEXT" => {
             if e.halign != 0 || e.valign != 0 || e.text_val.chars().count() > MAX_TEXT_CHARS {
@@ -665,15 +1009,18 @@ fn emit_entity(
             push_f64(out, h);
             out.push_str(",\"rotation\":");
             push_f64(out, rot);
-            out.push_str("},\"geom\":{\"type\":\"TEXT\",\"insert\":");
-            push_pt(out, ix, iy);
-            out.push_str(",\"value\":");
-            push_json_str(out, &e.text_val);
-            out.push_str(",\"height\":");
-            push_f64(out, h);
-            out.push_str(",\"rotation\":");
-            push_f64(out, rot);
             out.push('}');
+            if emit_geom {
+                out.push_str(",\"geom\":{\"type\":\"TEXT\",\"insert\":");
+                push_pt(out, ix, iy);
+                out.push_str(",\"value\":");
+                push_json_str(out, &e.text_val);
+                out.push_str(",\"height\":");
+                push_f64(out, h);
+                out.push_str(",\"rotation\":");
+                push_f64(out, rot);
+                out.push('}');
+            }
         }
         "SOLID" | "TRACE" => {
             // DXF SOLID/TRACE stores corners as p0, p1, p2, p3 in bowtie order (p0-p1-p3-p2)
@@ -703,15 +1050,116 @@ fn emit_entity(
         _ => return Err(ParseErr::Fallback),
     }
 
-    out.push_str(",\"aci\":");
-    let _ = write!(out, "{}", aci);
-    out.push_str(",\"linetype\":");
-    push_json_str(out, &e.linetype);
-    if e.has_ltscale && (e.ltscale - 1.0).abs() > 1e-12 {
-        out.push_str(",\"lts\":");
-        push_f64(out, round6(e.ltscale)?);
+    if let Some(ctx) = insert_ctx {
+        if ctx.is_first {
+            out.push_str(",\"geom\":");
+            out.push_str(&ctx.geom_json);
+            out.push_str(",\"aci\":");
+            let _ = write!(out, "{}", ctx.aci);
+            out.push_str(",\"linetype\":");
+            push_json_str(out, &ctx.linetype);
+            ctx.is_first = false;
+        }
+    } else {
+        out.push_str(",\"aci\":");
+        let _ = write!(out, "{}", aci);
+        out.push_str(",\"linetype\":");
+        push_json_str(out, &e.linetype);
+        if e.has_ltscale && (e.ltscale - 1.0).abs() > 1e-12 {
+            out.push_str(",\"lts\":");
+            push_f64(out, round6(e.ltscale)?);
+        }
     }
     out.push('}');
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn expand_insert(
+    ins: &EntityBuf,
+    tf: &Transform2D,
+    depth: usize,
+    blocks: &HashMap<String, BlockDef>,
+    scale: f64,
+    step: f64,
+    layer_colors: &HashMap<String, Option<String>>,
+    ext: &mut Extents,
+    total_pts: &mut usize,
+    entity_count: &mut usize,
+    expanded_count: &mut usize,
+    out: &mut String,
+    first: &mut bool,
+    ctx: &mut InsertCtx,
+) -> Result<(), ParseErr> {
+    if depth > MAX_BLOCK_DEPTH {
+        return Err(ParseErr::Invalid);
+    }
+    if ins.row_count > 1 || ins.col_count > 1 || ins.attribs_follow != 0 {
+        return Err(ParseErr::Fallback);
+    }
+    if ins.paperspace != 0 || (ins.has_ext && (ins.ext_z - 1.0).abs() > 1e-6) {
+        return Err(ParseErr::Fallback);
+    }
+    let blk = blocks.get(&ins.block_name).ok_or(ParseErr::Fallback)?;
+    let ins_layer = if ins.layer == "0" {
+        ctx.layer.clone()
+    } else {
+        ins.layer.clone()
+    };
+    let ins_aci = if ins.has_aci && ins.aci != 0 {
+        ins.aci
+    } else if ins.has_aci && ins.aci == 0 {
+        ctx.aci
+    } else {
+        256
+    };
+    let ins_tc = ins.true_color.or(ctx.true_color);
+    for child in &blk.entities {
+        *expanded_count += 1;
+        if *expanded_count > MAX_EXPANDED {
+            return Err(ParseErr::Invalid);
+        }
+        if child.kind == "INSERT" {
+            let child_tf = Transform2D::from_insert(
+                child.x1,
+                child.y1,
+                child.xscale,
+                child.yscale,
+                child.rotation,
+            )?;
+            let next_tf = tf.compose(&child_tf);
+            expand_insert(
+                child,
+                &next_tf,
+                depth + 1,
+                blocks,
+                scale,
+                step,
+                layer_colors,
+                ext,
+                total_pts,
+                entity_count,
+                expanded_count,
+                out,
+                first,
+                ctx,
+            )?;
+        } else {
+            let xformed = tf.transform_entity(child, &ins_layer, &ctx.handle, ins_aci, ins_tc);
+            emit_entity(
+                &xformed,
+                scale,
+                step,
+                layer_colors,
+                ext,
+                total_pts,
+                out,
+                first,
+                Some(ctx),
+            )?;
+            *entity_count += 1;
+        }
+    }
     Ok(())
 }
 
@@ -739,6 +1187,8 @@ fn parse_dxf_impl(data: &[u8]) -> Result<String, ParseErr> {
     let mut entities_json = String::with_capacity(data.len() * 2);
     let mut entities_first = true;
     let mut entity_count: usize = 0;
+    let mut expanded_count: usize = 0;
+    let mut blocks: HashMap<String, BlockDef> = HashMap::new();
     let mut total_pts: usize = 0;
     let mut ext = Extents::new();
     let mut scale: f64 = 1.0;
@@ -894,17 +1344,72 @@ fn parse_dxf_impl(data: &[u8]) -> Result<String, ParseErr> {
                                 if ebuf.kind == "LWPOLYLINE" {
                                     ebuf.flush_lw_pt();
                                 }
-                                emit_entity(
-                                    &ebuf,
-                                    scale,
-                                    step,
-                                    &layer_colors,
-                                    &mut ext,
-                                    &mut total_pts,
-                                    &mut entities_json,
-                                    &mut entities_first,
-                                )?;
-                                entity_count += 1;
+                                if ebuf.kind == "INSERT" {
+                                    if ebuf.handle.is_empty() {
+                                        return Err(ParseErr::Fallback);
+                                    }
+                                    let tf = Transform2D::from_insert(
+                                        ebuf.x1,
+                                        ebuf.y1,
+                                        ebuf.xscale,
+                                        ebuf.yscale,
+                                        ebuf.rotation,
+                                    )?;
+                                    let mut geom_json = String::with_capacity(128);
+                                    geom_json.push_str("{\"type\":\"INSERT\",\"name\":");
+                                    push_json_str(&mut geom_json, &ebuf.block_name);
+                                    geom_json.push_str(",\"insert\":");
+                                    push_pt(
+                                        &mut geom_json,
+                                        round6(ebuf.x1 * scale)?,
+                                        round6(ebuf.y1 * scale)?,
+                                    );
+                                    geom_json.push_str(",\"xscale\":");
+                                    push_f64(&mut geom_json, round6(ebuf.xscale)?);
+                                    geom_json.push_str(",\"yscale\":");
+                                    push_f64(&mut geom_json, round6(ebuf.yscale)?);
+                                    geom_json.push_str(",\"rotation\":");
+                                    push_f64(&mut geom_json, round6(ebuf.rotation)?);
+                                    geom_json.push('}');
+                                    let mut ctx = InsertCtx {
+                                        handle: ebuf.handle.clone(),
+                                        layer: ebuf.layer.clone(),
+                                        aci: if ebuf.has_aci { ebuf.aci } else { 256 },
+                                        true_color: ebuf.true_color,
+                                        linetype: ebuf.linetype.clone(),
+                                        geom_json,
+                                        is_first: true,
+                                    };
+                                    expand_insert(
+                                        &ebuf,
+                                        &tf,
+                                        1,
+                                        &blocks,
+                                        scale,
+                                        step,
+                                        &layer_colors,
+                                        &mut ext,
+                                        &mut total_pts,
+                                        &mut entity_count,
+                                        &mut expanded_count,
+                                        &mut entities_json,
+                                        &mut entities_first,
+                                        &mut ctx,
+                                    )?;
+                                } else {
+                                    emit_entity(
+                                        &ebuf,
+                                        scale,
+                                        step,
+                                        &layer_colors,
+                                        &mut ext,
+                                        &mut total_pts,
+                                        &mut entities_json,
+                                        &mut entities_first,
+                                        None,
+                                    )?;
+                                    entity_count += 1;
+                                }
                                 in_entity = false;
                             }
                             if vt == "ENDSEC" {
@@ -912,142 +1417,87 @@ fn parse_dxf_impl(data: &[u8]) -> Result<String, ParseErr> {
                             }
                             match vt {
                                 "LINE" | "CIRCLE" | "ARC" | "POINT" | "LWPOLYLINE" | "ELLIPSE"
-                                | "TEXT" | "SOLID" | "TRACE" => {
+                                | "TEXT" | "SOLID" | "TRACE" | "INSERT" => {
                                     ebuf.reset(vt);
                                     in_entity = true;
                                 }
                                 _ => return Err(ParseErr::Fallback),
                             }
                         } else if in_entity {
-                            match c {
-                                1001 | 102 => return Err(ParseErr::Fallback), // XDATA or reactors/xdict
-                                1 => {
-                                    if ebuf.kind == "TEXT" {
-                                        ebuf.text_val.clear();
-                                        ebuf.text_val.push_str(v);
-                                    }
+                            apply_entity_pair(&mut ebuf, c, v, vt)?;
+                        }
+                    }
+                }
+                "BLOCKS" => {
+                    let mut in_block = false;
+                    let mut skip_block = false;
+                    let mut blk_name = String::new();
+                    let mut blk_flags: i32 = 0;
+                    let mut blk_entities: Vec<EntityBuf> = Vec::new();
+                    let mut blk_ebuf = EntityBuf::default();
+                    let mut in_blk_entity = false;
+                    while let Some((c, v)) = it.next_pair()? {
+                        let vt = v.trim();
+                        if c == 0 {
+                            if in_blk_entity {
+                                if blk_ebuf.kind == "LWPOLYLINE" {
+                                    blk_ebuf.flush_lw_pt();
                                 }
-                                5 => {
-                                    ebuf.handle.clear();
-                                    ebuf.handle.push_str(vt);
-                                }
-                                6 => {
-                                    ebuf.linetype.clear();
-                                    ebuf.linetype.push_str(vt);
-                                }
-                                8 => {
-                                    ebuf.layer.clear();
-                                    ebuf.layer.push_str(vt);
-                                }
-                                48 => {
-                                    ebuf.ltscale = parse_float(vt)?;
-                                    ebuf.has_ltscale = true;
-                                }
-                                62 => {
-                                    ebuf.aci = parse_int(vt)?;
-                                    ebuf.has_aci = true;
-                                }
-                                67 => {
-                                    ebuf.paperspace = parse_int(vt)?;
-                                }
-                                72 => {
-                                    if ebuf.kind == "TEXT" {
-                                        ebuf.halign = parse_int(vt)?;
-                                    }
-                                }
-                                73 => {
-                                    if ebuf.kind == "TEXT" {
-                                        ebuf.valign = parse_int(vt)?;
-                                    }
-                                }
-                                370 => {
-                                    ebuf.lw = parse_int(vt)?;
-                                    ebuf.has_lw = true;
-                                }
-                                420 => {
-                                    ebuf.true_color = Some(parse_int(vt)? as u32);
-                                }
-                                230 => {
-                                    ebuf.ext_z = parse_float(vt)?;
-                                    ebuf.has_ext = true;
-                                }
-                                210 | 220 => {
-                                    let ev = parse_float(vt)?;
-                                    if ev.abs() > 1e-6 {
+                                blk_entities.push(blk_ebuf.clone());
+                                in_blk_entity = false;
+                            }
+                            if vt == "ENDSEC" {
+                                break;
+                            } else if vt == "BLOCK" {
+                                in_block = true;
+                                skip_block = false;
+                                blk_name.clear();
+                                blk_flags = 0;
+                                blk_entities.clear();
+                            } else if vt == "ENDBLK" {
+                                if in_block && !skip_block && !blk_name.is_empty() {
+                                    if (blk_flags & 28) != 0 || blk_name.starts_with("PB-") {
                                         return Err(ParseErr::Fallback);
                                     }
+                                    if blocks.len() >= MAX_BLOCKS {
+                                        return Err(ParseErr::Fallback);
+                                    }
+                                    blocks.insert(
+                                        blk_name.clone(),
+                                        BlockDef {
+                                            entities: std::mem::take(&mut blk_entities),
+                                        },
+                                    );
                                 }
-                                10 => {
-                                    if ebuf.kind == "LWPOLYLINE" {
-                                        ebuf.flush_lw_pt();
-                                        ebuf.cur_x = parse_float(vt)?;
-                                        ebuf.cur_y = 0.0;
-                                        ebuf.has_cur_pt = true;
-                                    } else {
-                                        ebuf.x1 = parse_float(vt)?;
+                                in_block = false;
+                                skip_block = false;
+                            } else if in_block && !skip_block {
+                                match vt {
+                                    "LINE" | "CIRCLE" | "ARC" | "POINT" | "LWPOLYLINE"
+                                    | "ELLIPSE" | "TEXT" | "SOLID" | "TRACE" | "INSERT" => {
+                                        blk_ebuf.reset(vt);
+                                        in_blk_entity = true;
+                                    }
+                                    _ => return Err(ParseErr::Fallback),
+                                }
+                            }
+                        } else if in_blk_entity {
+                            apply_entity_pair(&mut blk_ebuf, c, v, vt)?;
+                        } else if in_block && !skip_block {
+                            match c {
+                                2 => {
+                                    blk_name.clear();
+                                    blk_name.push_str(vt);
+                                    if blk_name.starts_with('*') {
+                                        skip_block = true;
                                     }
                                 }
-                                20 => {
-                                    if ebuf.kind == "LWPOLYLINE" {
-                                        ebuf.cur_y = parse_float(vt)?;
-                                    } else {
-                                        ebuf.y1 = parse_float(vt)?;
-                                    }
-                                }
-                                30 => {
-                                    ebuf.z1 = parse_float(vt)?;
-                                }
-                                11 => ebuf.x2 = parse_float(vt)?,
-                                21 => ebuf.y2 = parse_float(vt)?,
-                                31 => ebuf.z2 = parse_float(vt)?,
-                                12 => ebuf.x3 = parse_float(vt)?,
-                                22 => ebuf.y3 = parse_float(vt)?,
-                                13 => {
-                                    ebuf.x4 = parse_float(vt)?;
-                                    ebuf.has_p4 = true;
-                                }
-                                23 => {
-                                    ebuf.y4 = parse_float(vt)?;
-                                    ebuf.has_p4 = true;
-                                }
-                                40 => match ebuf.kind.as_str() {
-                                    "LWPOLYLINE" => return Err(ParseErr::Fallback),
-                                    "TEXT" => ebuf.text_height = parse_float(vt)?,
-                                    "ELLIPSE" => ebuf.ratio = parse_float(vt)?,
-                                    _ => ebuf.radius = parse_float(vt)?,
-                                },
-                                41 => match ebuf.kind.as_str() {
-                                    "LWPOLYLINE" => return Err(ParseErr::Fallback),
-                                    "ELLIPSE" => ebuf.start_angle = parse_float(vt)?,
-                                    _ => {}
-                                },
-                                42 => match ebuf.kind.as_str() {
-                                    "LWPOLYLINE" => {
-                                        let b = parse_float(vt)?;
-                                        if ebuf.has_cur_pt {
-                                            ebuf.pts.push((ebuf.cur_x, ebuf.cur_y, b));
-                                            ebuf.has_cur_pt = false;
-                                        }
-                                    }
-                                    "ELLIPSE" => ebuf.end_angle = parse_float(vt)?,
-                                    _ => {}
-                                },
-                                43 => {
-                                    if ebuf.kind == "LWPOLYLINE" {
-                                        ebuf.const_width = parse_float(vt)?;
-                                    }
-                                }
-                                50 => {
-                                    if ebuf.kind == "TEXT" {
-                                        ebuf.text_rot = parse_float(vt)?;
-                                    } else {
-                                        ebuf.start_angle = parse_float(vt)?;
-                                    }
-                                }
-                                51 => ebuf.end_angle = parse_float(vt)?,
                                 70 => {
-                                    if ebuf.kind == "LWPOLYLINE" {
-                                        ebuf.lw_flags = parse_int(vt)?;
+                                    blk_flags = parse_int(vt)?;
+                                }
+                                10 | 20 => {
+                                    if parse_float(vt)?.abs() > 1e-6 {
+                                        return Err(ParseErr::Fallback);
                                     }
                                 }
                                 _ => {}
@@ -1055,16 +1505,11 @@ fn parse_dxf_impl(data: &[u8]) -> Result<String, ParseErr> {
                         }
                     }
                 }
-                "BLOCKS" | "OBJECTS" | "CLASSES" => {
-                    // For safety with non-trivial blocks/dicts/XREFs, skip only empty system sections;
-                    // if any user block or XRECORD appears, fall back to ezdxf.
+                "OBJECTS" | "CLASSES" => {
                     while let Some((c, v)) = it.next_pair()? {
                         let vt = v.trim();
                         if c == 0 && vt == "ENDSEC" {
                             break;
-                        }
-                        if sec == "BLOCKS" && c == 2 && !vt.is_empty() && !vt.starts_with('*') {
-                            return Err(ParseErr::Fallback);
                         }
                         if sec == "OBJECTS" && c == 0 && vt == "XRECORD" {
                             return Err(ParseErr::Fallback);
@@ -1164,7 +1609,9 @@ fn parse_dxf_impl(data: &[u8]) -> Result<String, ParseErr> {
     let _ = write!(out, "{}", entity_count);
     out.push_str(",\"layer_count\":");
     let _ = write!(out, "{}", layers.len());
-    out.push_str(",\"block_count\":0,\"paperspace_layouts\":0},\"warnings\":[");
+    out.push_str(",\"block_count\":");
+    let _ = write!(out, "{}", blocks.len());
+    out.push_str(",\"paperspace_layouts\":0},\"warnings\":[");
     if insunits == 0 {
         out.push_str("\"UNITS_ASSUMED_MM\"");
     } else if (scale - 1.0).abs() > 1e-9 {
@@ -1269,5 +1716,55 @@ mod tests {
 0\nLINE\n8\n0\n10\n0\n20\n0\n11\n10\n21\n0\n\
 0\nENDSEC\n0\nEOF\n";
         assert!(matches!(parse_dxf_impl(dxf.as_bytes()), Err(ParseErr::Fallback)));
+    }
+
+    #[test]
+    fn expands_insert_and_nested_blocks() {
+        let dxf = "\
+0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n\
+0\nSECTION\n2\nBLOCKS\n\
+0\nBLOCK\n8\n0\n2\nLEAF\n70\n0\n10\n0\n20\n0\n\
+0\nLINE\n8\n0\n10\n0\n20\n0\n11\n10\n21\n0\n\
+0\nENDBLK\n\
+0\nBLOCK\n8\n0\n2\nWRAP\n70\n0\n10\n0\n20\n0\n\
+0\nINSERT\n8\n0\n2\nLEAF\n10\n5\n20\n0\n41\n1\n42\n1\n50\n90\n\
+0\nCIRCLE\n8\n0\n10\n0\n20\n0\n40\n2\n\
+0\nENDBLK\n\
+0\nENDSEC\n\
+0\nSECTION\n2\nENTITIES\n\
+0\nINSERT\n5\nB1\n8\nARCH\n2\nWRAP\n10\n100\n20\n200\n41\n2\n42\n2\n50\n0\n\
+0\nENDSEC\n0\nEOF\n";
+        let out = parse_dxf_impl(dxf.as_bytes()).expect("should expand nested INSERT");
+        assert!(out.contains("\"entity_count\":2"));
+        assert!(out.contains("\"block_count\":2"));
+        assert!(out.contains("\"handle\":\"B1\""));
+        assert!(out.contains("\"layer\":\"ARCH\""));
+        assert!(out.contains("\"type\":\"INSERT\",\"name\":\"WRAP\""));
+        // LEAF line (0,0)-(10,0) rotated 90° -> (0,0)-(0,10), shifted (5,0) -> (5,0)-(5,10),
+        // scaled 2x + shifted (100,200) -> (110,200)-(110,220)
+        assert!(out.contains("[[110.0,200.0],[110.0,220.0]]"), "got: {out}");
+    }
+
+    #[test]
+    fn falls_back_on_non_uniform_or_minsert() {
+        let non_uni = "\
+0\nSECTION\n2\nBLOCKS\n\
+0\nBLOCK\n8\n0\n2\nB\n70\n0\n10\n0\n20\n0\n\
+0\nLINE\n8\n0\n10\n0\n20\n0\n11\n1\n21\n0\n\
+0\nENDBLK\n0\nENDSEC\n\
+0\nSECTION\n2\nENTITIES\n\
+0\nINSERT\n5\nB1\n8\n0\n2\nB\n10\n0\n20\n0\n41\n2\n42\n1\n\
+0\nENDSEC\n0\nEOF\n";
+        assert!(matches!(parse_dxf_impl(non_uni.as_bytes()), Err(ParseErr::Fallback)));
+
+        let minsert = "\
+0\nSECTION\n2\nBLOCKS\n\
+0\nBLOCK\n8\n0\n2\nB\n70\n0\n10\n0\n20\n0\n\
+0\nLINE\n8\n0\n10\n0\n20\n0\n11\n1\n21\n0\n\
+0\nENDBLK\n0\nENDSEC\n\
+0\nSECTION\n2\nENTITIES\n\
+0\nINSERT\n5\nB1\n8\n0\n2\nB\n10\n0\n20\n0\n70\n2\n71\n2\n\
+0\nENDSEC\n0\nEOF\n";
+        assert!(matches!(parse_dxf_impl(minsert.as_bytes()), Err(ParseErr::Fallback)));
     }
 }
