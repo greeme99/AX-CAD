@@ -6,9 +6,6 @@ import math
 import re
 from typing import Any
 
-import ezdxf
-from ezdxf.lldxf.tagwriter import TagCollector
-
 from core.dxf.reader import DxfError
 
 MAX_XDATA_BYTES = 16_383  # per entity, all applications together (the DXF limit)
@@ -245,6 +242,9 @@ def _value(v: Any) -> Any:
 
 def entity_tags(path: str, handle: str) -> dict[str, Any]:
     """`entget`-level group list of one object (XDATA and the extension dictionary included)."""
+    import ezdxf
+    from ezdxf.lldxf.tagwriter import TagCollector
+
     doc = ezdxf.readfile(path)
     e = doc.entitydb.get(handle.upper())
     if e is None or not e.is_alive:
@@ -262,6 +262,8 @@ def entity_tags(path: str, handle: str) -> dict[str, Any]:
 
 def dictionary_entry(path: str, names: list[str], handle: str | None) -> dict[str, Any]:
     """A dictionary's entries or an XRecord's groups, `names` down from the root."""
+    import ezdxf
+
     doc = ezdxf.readfile(path)
     if handle is None:
         x: Any = doc.rootdict

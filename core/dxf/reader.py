@@ -9,15 +9,6 @@ from collections import Counter
 from collections.abc import Callable
 from typing import Any
 
-import ezdxf
-from ezdxf import colors, units
-from ezdxf.entities import BoundaryPathType, DXFGraphic
-from ezdxf.math import Vec3
-from ezdxf.path import from_hatch, make_path
-from ezdxf.render import hatching
-from ezdxf.render.mleader import get_style
-from ezdxf.tools.pattern import ISO_PATTERN
-
 from core.dxf import fast_bridge
 from core.dxf import underlay as ul
 from core.dxf.param_blocks import parse_description
@@ -27,6 +18,47 @@ try:
     import resource
 except ImportError:  # Windows (per-PC install, Track 7): no RLIMIT_AS; job timeouts still apply
     resource = None  # type: ignore[assignment]
+
+ezdxf: Any = None
+colors: Any = None
+units: Any = None
+BoundaryPathType: Any = None
+Vec3: Any = None
+from_hatch: Any = None
+make_path: Any = None
+hatching: Any = None
+get_style: Any = None
+ISO_PATTERN: Any = None
+
+
+def _ensure_ezdxf() -> None:
+    """Import ezdxf lazily so startup and Rust DXF fast-path never pay the ~500 ms import cost."""
+    global ezdxf, colors, units, BoundaryPathType, Vec3, from_hatch, make_path
+    global hatching, get_style, ISO_PATTERN
+    if ezdxf is not None:
+        return
+    import ezdxf as _ezdxf
+    from ezdxf import colors as _colors
+    from ezdxf import units as _units
+    from ezdxf.entities import BoundaryPathType as _BoundaryPathType
+    from ezdxf.math import Vec3 as _Vec3
+    from ezdxf.path import from_hatch as _from_hatch
+    from ezdxf.path import make_path as _make_path
+    from ezdxf.render import hatching as _hatching
+    from ezdxf.render.mleader import get_style as _get_style
+    from ezdxf.tools.pattern import ISO_PATTERN as _ISO_PATTERN
+
+    ezdxf = _ezdxf
+    colors = _colors
+    units = _units
+    BoundaryPathType = _BoundaryPathType
+    Vec3 = _Vec3
+    from_hatch = _from_hatch
+    make_path = _make_path
+    hatching = _hatching
+    get_style = _get_style
+    ISO_PATTERN = _ISO_PATTERN
+
 
 MAX_FILE_BYTES = 50 * 1024 * 1024
 MAX_DEPTH = 16
@@ -95,7 +127,11 @@ def validate_dxf_bytes(data: bytes) -> None:
 
 
 def _aci_color(aci: int) -> str | None:
-    return None if aci == 7 else colors.aci2rgb(aci).to_hex()
+    if aci == 7:
+        return None
+    _ensure_ezdxf()
+    hex_color: str = colors.aci2rgb(aci).to_hex()
+    return hex_color
 
 
 def _round(p: Any) -> list[float]:
@@ -108,6 +144,7 @@ def _round(p: Any) -> list[float]:
 def flatten(e: Any, step: float, limit: int) -> Any:
     """make_path(e).flattening, bounded: adaptive subdivision never ends on a non-finite control
     point or a step below float resolution, so both are ruled out before it starts."""
+    _ensure_ezdxf()
     return flatten_path(make_path(e), step, limit)
 
 
@@ -123,6 +160,7 @@ def unit_scale(doc: Any) -> float:
     """mm per drawing unit (unitless = 1.0, same rule for read and write)."""
     if doc.units == 0:
         return 1.0
+    _ensure_ezdxf()
     return float(
         units.conversion_factor(units.InsertUnits(doc.units), units.InsertUnits.Millimeters)
     )
@@ -146,6 +184,7 @@ def is_editable(e: Any) -> bool:
     kind = e.dxftype()
     if kind not in EDITABLE_TYPES:
         return False
+    _ensure_ezdxf()
     if kind == "MULTILEADER":  # one straight leader to unrotated text in the XY plane
         c = e.context
         return (
@@ -203,6 +242,7 @@ def _num(v: float) -> float:
 
 
 def _geom(e: Any, s: float) -> dict[str, Any]:
+    _ensure_ezdxf()
     kind = e.dxftype()
     d = e.dxf
     if kind == "LINE":
@@ -417,6 +457,7 @@ def parse_dxf(path: str) -> dict[str, Any]:
     fast = fast_bridge.parse_dxf_path_fast(path, MAX_FILE_BYTES)
     if fast is not None:
         return fast
+    _ensure_ezdxf()
     # readfile (strict) instead of recover: a corrupt drawing must be rejected with
     # DXF_PARSE_ERROR, not silently "repaired" into quantities that feed quotes.
     doc = ezdxf.readfile(path)
@@ -670,7 +711,7 @@ def parse_dxf(path: str) -> dict[str, Any]:
                     rec["lts"] = _num(e.dxf.ltscale)
             out.append(rec)
 
-    def _color(e: DXFGraphic, layer: str, parent: Ctx | None) -> str | None:
+    def _color(e: Any, layer: str, parent: Ctx | None) -> str | None:
         tc = e.dxf.get("true_color")
         if tc is not None:
             return colors.int2rgb(tc).to_hex()
@@ -990,6 +1031,7 @@ def _dash_pattern(doc: Any, name: str) -> list[float] | None:
 
 def _hatch_lines(e: Any, scale: float) -> list[list[list[float]]] | None:
     """Pattern lines of a hatch in mm, None when the pattern is too dense to draw."""
+    _ensure_ezdxf()
     try:
         lines = list(itertools.islice(hatching.hatch_entity(e), HATCH_MAX_LINES + 1))
     except hatching.HatchingError:

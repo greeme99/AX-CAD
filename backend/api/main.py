@@ -76,7 +76,6 @@ from core.dxf.reader import (
     validate_dxf_bytes,
 )
 from core.dxf.template import TemplateCode, blank_dxf, list_template_samples
-from core.dxf.writer import apply_edits
 from core.geometry.errors import GeomError
 
 # ponytail: DXF/JSON stay on local disk (rows reference revision_id); object storage when multi-node
@@ -1440,6 +1439,8 @@ def edit_revision(revision_id: str, req: EditRequest, user: CurrentUser, db: Db)
     if not PARSE_SLOTS.acquire(timeout=SLOT_WAIT_S):
         return _error(503, "SERVER_BUSY", "Server busy, retry later")
     try:
+        from core.dxf.writer import apply_edits
+
         run_isolated(
             apply_edits,
             str(src),

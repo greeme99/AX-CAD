@@ -18,8 +18,6 @@ import math
 from collections import defaultdict
 from typing import Any
 
-import ezdxf
-
 from core.dxf.reader import MAX_EXPANDED, DxfError, unit_scale
 from core.quote_engine.metrics2d import (
     MAX_ITEMS,
@@ -117,6 +115,8 @@ def _read(
 ) -> dict[str, Any]:
     """One drawing -> role-tagged primitives, inserts and texts (mm, WCS), and the drawing
     objects' entities as (code, handle, geometry key, raw quantity)."""
+    import ezdxf
+
     doc = ezdxf.readfile(path)
     s = unit_scale(doc)
     prims: dict[str, list[Prim]] = defaultdict(list)
