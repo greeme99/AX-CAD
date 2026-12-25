@@ -180,6 +180,25 @@ def post_generic_laser(
         power_i = round(check_finite(power, "laser_power_pct", positive=True) * 10)  # 0..1000 scale
         lines.append(f"(LASER OP {idx}: {label})")
 
+        from core.cam.fast_bridge import post_segments_fast
+
+        fast_laser = (
+            post_segments_fast(
+                tp.segments,
+                float(tool.feed_xy_mm_min),
+                dialect=3,
+                laser_power_i=power_i,
+                beam_on=beam_on,
+            )
+            if len(tp.segments) >= 256
+            else None
+        )
+        if fast_laser is not None:
+            text, beam_on = fast_laser
+            if text:
+                lines.append(text)
+            continue
+
         for seg in tp.segments:
             ex, ey, _ = seg.end
             if seg.kind == "RAPID":
@@ -244,6 +263,19 @@ def post_siemens_840d(
         lines.append(f"; OP {idx}: {label}")
         lines.append(f'T="{tool.tool_code}" D1 M6')
         lines.append(f"S{tool.spindle_rpm} M3")
+        from core.cam.fast_bridge import post_segments_fast
+
+        fast_siem = (
+            post_segments_fast(tp.segments, float(tool.feed_xy_mm_min), dialect=1)
+            if len(tp.segments) >= 256
+            else None
+        )
+        if fast_siem is not None:
+            text, _ = fast_siem
+            if text:
+                lines.append(text)
+            continue
+
         for seg in tp.segments:
             ex, ey, ez = seg.end
             if seg.kind == "RAPID":
@@ -285,6 +317,19 @@ def post_heidenhain_tnc(
         raw_lines.append(f"; OP {idx}: {label}")
         raw_lines.append(f"TOOL CALL {tnum} Z S{tool.spindle_rpm}")
         raw_lines.append("M3")
+        from core.cam.fast_bridge import post_segments_fast
+
+        fast_hh = (
+            post_segments_fast(tp.segments, float(tool.feed_xy_mm_min), dialect=2)
+            if len(tp.segments) >= 256
+            else None
+        )
+        if fast_hh is not None:
+            text, _ = fast_hh
+            if text:
+                raw_lines.extend(text.split("\n"))
+            continue
+
         for seg in tp.segments:
             ex, ey, ez = seg.end
             if seg.kind == "RAPID":

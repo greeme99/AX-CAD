@@ -116,6 +116,18 @@ def _load_lib() -> ctypes.CDLL | None:
                         ctypes.c_size_t,
                     ]
                     cdll.axcad_cam_free.restype = None
+                if hasattr(cdll, "axcad_post_segments") and hasattr(cdll, "axcad_cam_free"):
+                    cdll.axcad_post_segments.argtypes = [
+                        ctypes.POINTER(ctypes.c_double),
+                        ctypes.c_size_t,
+                        ctypes.c_int,
+                        ctypes.c_int,
+                        ctypes.c_int,
+                        ctypes.POINTER(ctypes.c_int),
+                        ctypes.POINTER(ctypes.POINTER(ctypes.c_ubyte)),
+                        ctypes.POINTER(ctypes.c_size_t),
+                    ]
+                    cdll.axcad_post_segments.restype = ctypes.c_int
                 found = cdll
                 break
             except OSError:
@@ -400,6 +412,76 @@ def post_fanuc_mill_fast(segments: Sequence[Any], default_feed: float) -> str | 
         if not out_ptr or out_len.value == 0:
             return ""
         return ctypes.string_at(out_ptr, out_len.value).decode("ascii")
+    finally:
+        if out_ptr:
+            lib.axcad_cam_free(out_ptr, out_len.value)
+
+
+def post_segments_fast(
+    segments: Sequence[Any],
+    default_feed: float,
+    *,
+    dialect: int,
+    laser_power_i: int = 0,
+    beam_on: bool = False,
+) -> tuple[str, bool] | None:
+    """Format NC lines for Siemens(1), Heidenhain(2), or Laser(3) via Rust C-ABI."""
+    from array import array
+
+    mode = os.environ.get("AXCAD_CAM_ENGINE", "auto").strip().lower()
+    if mode == "python":
+        return None
+    lib = _load_lib()
+    if lib is None or not hasattr(lib, "axcad_post_segments") or not hasattr(lib, "axcad_cam_free"):
+        return None
+    if not segments:
+        return ("", beam_on)
+    flat: list[float] = []
+    ext = flat.extend
+    for seg in segments:
+        ex, ey, ez = seg.end
+        if type(ex) is not float or type(ey) is not float or type(ez) is not float:
+            return None
+        kind = seg.kind
+        if kind == "RAPID":
+            ext((0.0, ex, ey, ez, 0.0, 0.0, 0.0))
+        elif (kind == "ARC_CW" or kind == "ARC_CCW") and seg.center is not None and dialect == 3:
+            f = seg.feed if seg.feed is not None else default_feed
+            if type(f) is not float:
+                return None
+            i_off = seg.center[0] - seg.start[0]
+            j_off = seg.center[1] - seg.start[1]
+            ext((2.0 if kind == "ARC_CW" else 3.0, ex, ey, ez, float(i_off), float(j_off), f))
+        else:
+            f = seg.feed if seg.feed is not None else default_feed
+            if type(f) is not float:
+                return None
+            ext((1.0, ex, ey, ez, 0.0, 0.0, f))
+    arr = array("d", flat)
+    addr, _ = arr.buffer_info()
+    ptr = ctypes.cast(addr, ctypes.POINTER(ctypes.c_double))
+    out_ptr = ctypes.POINTER(ctypes.c_ubyte)()
+    out_len = ctypes.c_size_t(0)
+    beam_out = ctypes.c_int(0)
+    status = lib.axcad_post_segments(
+        ptr,
+        len(segments),
+        dialect,
+        laser_power_i,
+        1 if beam_on else 0,
+        ctypes.byref(beam_out),
+        ctypes.byref(out_ptr),
+        ctypes.byref(out_len),
+    )
+    if status != STATUS_OK:
+        return None
+    try:
+        text = (
+            ""
+            if (not out_ptr or out_len.value == 0)
+            else ctypes.string_at(out_ptr, out_len.value).decode("ascii")
+        )
+        return (text, beam_out.value != 0)
     finally:
         if out_ptr:
             lib.axcad_cam_free(out_ptr, out_len.value)

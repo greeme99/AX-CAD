@@ -1004,6 +1004,137 @@ pub unsafe extern "C" fn axcad_cam_free(ptr: *mut u8, len: usize) {
     }
 }
 
+fn post_segments_impl(
+    segs: &[f64],
+    n_segs: usize,
+    dialect: i32,
+    laser_power_i: i32,
+    beam_on_in: bool,
+) -> Result<(String, bool), i32> {
+    use std::fmt::Write as _;
+    const STRIDE: usize = 7; // kind, ex, ey, ez, i_off, j_off, feed
+    if segs.len() < n_segs.saturating_mul(STRIDE) {
+        return Err(STATUS_ERROR);
+    }
+    let mut beam_on = beam_on_in;
+    let mut out = String::with_capacity(n_segs.saturating_mul(42));
+    for idx in 0..n_segs {
+        let base = idx * STRIDE;
+        let kind = segs[base] as i32;
+        let ex = segs[base + 1];
+        let ey = segs[base + 2];
+        let ez = segs[base + 3];
+        if !ex.is_finite() || !ey.is_finite() || !ez.is_finite() {
+            return Err(STATUS_FALLBACK);
+        }
+        if idx > 0 {
+            out.push('\n');
+        }
+        match dialect {
+            // Siemens Sinumerik 840D
+            1 => {
+                if kind == 0 {
+                    let _ = write!(out, "G0 X{ex:.3} Y{ey:.3} Z{ez:.3}");
+                } else {
+                    let f = segs[base + 6];
+                    if !f.is_finite() {
+                        return Err(STATUS_FALLBACK);
+                    }
+                    let _ = write!(out, "G1 X{ex:.3} Y{ey:.3} Z{ez:.3} F{f:.3}");
+                }
+            }
+            // Heidenhain TNC (unnumbered lines; caller prepends line numbers)
+            2 => {
+                if kind == 0 {
+                    let _ = write!(out, "L X{ex:.3} Y{ey:.3} Z{ez:.3} FMAX");
+                } else {
+                    let f = segs[base + 6];
+                    if !f.is_finite() {
+                        return Err(STATUS_FALLBACK);
+                    }
+                    let f_i = f.round() as i64;
+                    let _ = write!(out, "L X{ex:.3} Y{ey:.3} Z{ez:.3} F{f_i}");
+                }
+            }
+            // Generic 2D laser
+            3 => {
+                if kind == 0 {
+                    if beam_on {
+                        out.push_str("M05\n");
+                        beam_on = false;
+                    }
+                    let _ = write!(out, "G00 X{ex:.3} Y{ey:.3}");
+                } else {
+                    if !beam_on {
+                        let _ = write!(out, "M03 S{laser_power_i}\n");
+                        beam_on = true;
+                    }
+                    let f = segs[base + 6];
+                    if !f.is_finite() {
+                        return Err(STATUS_FALLBACK);
+                    }
+                    if kind == 2 || kind == 3 {
+                        let i_off = segs[base + 4];
+                        let j_off = segs[base + 5];
+                        if !i_off.is_finite() || !j_off.is_finite() {
+                            return Err(STATUS_FALLBACK);
+                        }
+                        let code = if kind == 2 { "G02" } else { "G03" };
+                        let _ = write!(
+                            out,
+                            "{code} X{ex:.3} Y{ey:.3} I{i_off:.3} J{j_off:.3} F{f:.3}"
+                        );
+                    } else {
+                        let _ = write!(out, "G01 X{ex:.3} Y{ey:.3} F{f:.3}");
+                    }
+                }
+            }
+            _ => return Err(STATUS_FALLBACK),
+        }
+    }
+    Ok((out, beam_on))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn axcad_post_segments(
+    segs_ptr: *const f64,
+    n_segs: usize,
+    dialect: i32,
+    laser_power_i: i32,
+    beam_on_in: i32,
+    beam_on_out: *mut i32,
+    out_ptr: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    if out_ptr.is_null() || out_len.is_null() || beam_on_out.is_null() {
+        return STATUS_ERROR;
+    }
+    if n_segs == 0 {
+        *out_ptr = std::ptr::null_mut();
+        *out_len = 0;
+        *beam_on_out = beam_on_in;
+        return STATUS_OK;
+    }
+    if segs_ptr.is_null() {
+        return STATUS_ERROR;
+    }
+    let Some(total) = n_segs.checked_mul(7) else {
+        return STATUS_ERROR;
+    };
+    let segs = slice::from_raw_parts(segs_ptr, total);
+    match post_segments_impl(segs, n_segs, dialect, laser_power_i, beam_on_in != 0) {
+        Ok((s, beam_after)) => {
+            let mut boxed = s.into_bytes().into_boxed_slice();
+            *out_len = boxed.len();
+            *out_ptr = boxed.as_mut_ptr();
+            *beam_on_out = if beam_after { 1 } else { 0 };
+            std::mem::forget(boxed);
+            STATUS_OK
+        }
+        Err(rc) => rc,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1110,5 +1241,23 @@ mod tests {
         );
         let bad = [1.0, f64::NAN, 0.0, 0.0, 0.0, 0.0, 100.0];
         assert_eq!(post_fanuc_mill_impl(&bad, 1), Err(STATUS_FALLBACK));
+    }
+
+    #[test]
+    fn formats_other_post_dialects() {
+        let segs = [
+            0.0, 1.0, 2.0, 20.0, 0.0, 0.0, 0.0, // RAPID
+            1.0, 10.0, 5.0, -2.0, 0.0, 0.0, 600.4, // CUT
+        ];
+        let (siem, _) = post_segments_impl(&segs, 2, 1, 0, false).expect("siemens");
+        assert_eq!(siem, "G0 X1.000 Y2.000 Z20.000\nG1 X10.000 Y5.000 Z-2.000 F600.400");
+
+        let (hh, _) = post_segments_impl(&segs, 2, 2, 0, false).expect("heidenhain");
+        assert_eq!(hh, "L X1.000 Y2.000 Z20.000 FMAX\nL X10.000 Y5.000 Z-2.000 F600");
+
+        let (las, beam) = post_segments_impl(&segs, 2, 3, 800, true).expect("laser");
+        assert!(!beam || las.contains("M03 S800"));
+        assert!(beam);
+        assert_eq!(las, "M05\nG00 X1.000 Y2.000\nM03 S800\nG01 X10.000 Y5.000 F600.400");
     }
 }
