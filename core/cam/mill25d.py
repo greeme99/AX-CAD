@@ -427,12 +427,33 @@ def pocket(
     if not rings:
         raise CamError("CAM_TOOL_TOO_LARGE", "tool diameter exceeds pocket boundary")
 
-    # Precompute island keep-out rings (offset outward by tool radius)
-    island_rings: list[list[Point2D]] = []
+    # Precompute island keep-out rings (offset outward by tool radius) and their bboxes
+    island_entries: list[tuple[tuple[float, float, float, float], list[Point2D]]] = []
     for isl in clean_islands:
         keepout = offset_polygon(isl, tool.radius_mm)
         if keepout is not None:
-            island_rings.append(keepout)
+            island_entries.append((_bbox(keepout), keepout))
+
+    # Precompute Z-independent blocked segment masks once per ring (avoids N_z × redundant PIP tests)
+    ring_blocked: list[list[bool]] = []
+    for ring in rings:
+        n_pts = len(ring)
+        if not island_entries:
+            ring_blocked.append([False] * n_pts)
+        else:
+            masks: list[bool] = []
+            for i in range(n_pts):
+                a = ring[i]
+                b = ring[(i + 1) % n_pts]
+                mx = 0.5 * (a[0] + b[0])
+                my = 0.5 * (a[1] + b[1])
+                blocked = False
+                for (bx0, by0, bx1, by1), ko in island_entries:
+                    if bx0 <= mx <= bx1 and by0 <= my <= by1 and point_in_polygon((mx, my), ko):
+                        blocked = True
+                        break
+                masks.append(blocked)
+            ring_blocked.append(masks)
 
     segments: list[ToolpathSegment] = []
     cur: Point3D = (0.0, 0.0, sz)
@@ -462,12 +483,12 @@ def pocket(
                         feed=tool.feed_xy_mm_min,
                     ),
                 )
-            for i in range(len(ring)):
+            masks = ring_blocked[r_idx]
+            n_pts = len(ring)
+            for i in range(n_pts):
                 a = ring[i]
-                b = ring[(i + 1) % len(ring)]
-                # Skip segments whose midpoint lies strictly inside an island keepout
-                mid = (0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]))
-                if any(point_in_polygon(mid, ko) for ko in island_rings):
+                b = ring[(i + 1) % n_pts]
+                if masks[i]:
                     _append_seg(
                         segments, ToolpathSegment("RAPID", (a[0], a[1], z), (a[0], a[1], sz))
                     )
@@ -506,7 +527,7 @@ def pocket(
             pos_xy = c1
 
         # Finish around island boundaries
-        for ko in island_rings:
+        for _, ko in island_entries:
             kp0 = ko[0]
             _append_seg(
                 segments,
