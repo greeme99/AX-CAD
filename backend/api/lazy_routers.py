@@ -45,6 +45,17 @@ LAZY_SPECS: tuple[tuple[str, re.Pattern[str]], ...] = (
         "backend.api.routes_underlay",
         re.compile(r"^/api/underlays(/|$)|^/api/projects/[^/]+/underlays(/|$)"),
     ),
+    (
+        "backend.api.routes_constraint2d",
+        re.compile(r"^/api/constraint2d(/|$)"),
+    ),
+    (
+        "backend.api.routes_construction_sim",
+        re.compile(
+            r"^/api/(construction-sim|construction-plans)(/|$)"
+            r"|^/api/projects/[^/]+/construction-plans(/|$)"
+        ),
+    ),
 )
 
 
