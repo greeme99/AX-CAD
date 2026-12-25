@@ -2,6 +2,7 @@ use std::slice;
 
 const STATUS_OK: i32 = 0;
 const STATUS_ERROR: i32 = 1;
+const STATUS_FALLBACK: i32 = 2;
 const SEG_STRIDE: usize = 7; // sx, sy, sz, ex, ey, ez, is_rapid
 
 #[allow(clippy::too_many_arguments)]
@@ -434,6 +435,485 @@ pub unsafe extern "C" fn axcad_rasterize_height_map(
     STATUS_OK
 }
 
+fn parse_gcode_number(bytes: &[u8], start: usize) -> Option<(f64, usize)> {
+    let n = bytes.len();
+    let mut i = start;
+    if i < n && (bytes[i] == b'-' || bytes[i] == b'+') {
+        i += 1;
+    }
+    let digits_start = i;
+    while i < n && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i == digits_start {
+        return None;
+    }
+    if i < n && bytes[i] == b'.' {
+        let dot_pos = i;
+        i += 1;
+        let frac_start = i;
+        while i < n && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == frac_start {
+            i = dot_pos;
+        }
+    }
+    let s = std::str::from_utf8(&bytes[start..i]).ok()?;
+    let val = s.parse::<f64>().ok()?;
+    if !val.is_finite() {
+        return None;
+    }
+    Some((val, i))
+}
+
+fn contains_bytes(hay: &[u8], needle: &[u8]) -> bool {
+    if needle.len() > hay.len() {
+        return false;
+    }
+    hay.windows(needle.len()).any(|w| w == needle)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MotionMode {
+    Rapid,
+    Cut,
+    ArcCw,
+    ArcCcw,
+}
+
+fn gcode_verify_impl(
+    data: &[u8],
+    limits: &[f64; 10],
+    out_scalars: &mut [f64; 8],
+    out_counts: &mut [usize; 3],
+) -> i32 {
+    if data.iter().any(|&b| b >= 0x80) {
+        return STATUS_FALLBACK;
+    }
+    let (x_min, x_max, y_min, y_max, z_min, z_max, a_min, a_max, max_rpm, max_feed) = (
+        limits[0], limits[1], limits[2], limits[3], limits[4], limits[5], limits[6], limits[7],
+        limits[8], limits[9],
+    );
+
+    let mut motion_mode = MotionMode::Rapid;
+    let mut abs_mode = true;
+    let mut spindle_on = false;
+    let mut rtcp_on = false;
+    let mut rtcp_blocks: usize = 0;
+
+    let mut cx = 0.0_f64;
+    let mut cy = 0.0_f64;
+    let mut cz = 0.0_f64;
+    let mut ca = 0.0_f64;
+    let mut known_x = false;
+    let mut known_y = false;
+    let mut known_z = false;
+
+    let mut cycle_on = false;
+    let mut cycle_z = 0.0_f64;
+    let mut cycle_r = 0.0_f64;
+    let mut return_initial = true;
+
+    let mut feed = 0.0_f64;
+    let mut max_rpm_seen = 0.0_f64;
+    let mut max_feed_seen = 0.0_f64;
+    let mut has_bounds = false;
+    let mut min_x = 0.0_f64;
+    let mut min_y = 0.0_f64;
+    let mut min_z = 0.0_f64;
+    let mut max_x = 0.0_f64;
+    let mut max_y = 0.0_f64;
+    let mut max_z = 0.0_f64;
+
+    let mut line_count: usize = 0;
+    let mut segment_count: usize = 0;
+    let mut clean: Vec<u8> = Vec::with_capacity(128);
+
+    let mut pos = 0usize;
+    let total = data.len();
+    while pos < total {
+        let line_start = pos;
+        while pos < total && data[pos] != b'\n' && data[pos] != b'\r' {
+            pos += 1;
+        }
+        let raw = &data[line_start..pos];
+        if pos < total {
+            if data[pos] == b'\r' && pos + 1 < total && data[pos + 1] == b'\n' {
+                pos += 2;
+            } else {
+                pos += 1;
+            }
+        }
+        line_count += 1;
+
+        clean.clear();
+        let mut in_paren = false;
+        for &b in raw {
+            if in_paren {
+                if b == b')' {
+                    in_paren = false;
+                }
+                continue;
+            }
+            if b == b'(' {
+                in_paren = true;
+                continue;
+            }
+            if b == b';' {
+                break;
+            }
+            clean.push(b.to_ascii_uppercase());
+        }
+        if in_paren {
+            return STATUS_FALLBACK;
+        }
+
+        let mut s = 0usize;
+        let mut e = clean.len();
+        while s < e && clean[s].is_ascii_whitespace() {
+            s += 1;
+        }
+        while e > s && clean[e - 1].is_ascii_whitespace() {
+            e -= 1;
+        }
+        let mut line = &clean[s..e];
+        if line.is_empty() || line == b"%" {
+            continue;
+        }
+        if line[0] == b'O' && !line.iter().any(|b| b.is_ascii_whitespace()) {
+            continue;
+        }
+
+        if contains_bytes(line, b"TRAORI")
+            || contains_bytes(line, b"G43.4")
+            || contains_bytes(line, b"M128")
+        {
+            rtcp_on = true;
+        }
+        if contains_bytes(line, b"TRAFOOF")
+            || contains_bytes(line, b"G49")
+            || contains_bytes(line, b"M129")
+        {
+            rtcp_on = false;
+        }
+
+        if line[0].is_ascii_digit() {
+            let mut j = 0usize;
+            while j < line.len() && line[j].is_ascii_digit() {
+                j += 1;
+            }
+            if j < line.len() && line[j].is_ascii_whitespace() {
+                while j < line.len() && line[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                line = &line[j..];
+            }
+        }
+        if line.starts_with(b"L ") {
+            motion_mode = if contains_bytes(line, b"FMAX") {
+                MotionMode::Rapid
+            } else {
+                MotionMode::Cut
+            };
+        }
+
+        let mut has_x = false;
+        let mut has_y = false;
+        let mut has_z = false;
+        let mut has_a = false;
+        let mut has_c = false;
+        let mut has_r = false;
+        let mut has_s = false;
+        let mut has_f = false;
+        let mut vx = 0.0_f64;
+        let mut vy = 0.0_f64;
+        let mut vz = 0.0_f64;
+        let mut va = 0.0_f64;
+        let mut vr = 0.0_f64;
+        let mut vs = 0.0_f64;
+        let mut vf = 0.0_f64;
+
+        let mut i = 0usize;
+        while i < line.len() {
+            let ch = line[i];
+            if ch.is_ascii_uppercase() {
+                if let Some((val, next_i)) = parse_gcode_number(line, i + 1) {
+                    match ch {
+                        b'X' => {
+                            has_x = true;
+                            vx = val;
+                        }
+                        b'Y' => {
+                            has_y = true;
+                            vy = val;
+                        }
+                        b'Z' => {
+                            has_z = true;
+                            vz = val;
+                        }
+                        b'A' => {
+                            has_a = true;
+                            va = val;
+                        }
+                        b'C' => {
+                            has_c = true;
+                        }
+                        b'R' => {
+                            has_r = true;
+                            vr = val;
+                        }
+                        b'F' => {
+                            has_f = true;
+                            vf = val;
+                        }
+                        b'S' => {
+                            has_s = true;
+                            vs = val;
+                        }
+                        b'G' => {
+                            let gi = (val * 10.0).round() as i64;
+                            match gi {
+                                0 => motion_mode = MotionMode::Rapid,
+                                10 => motion_mode = MotionMode::Cut,
+                                20 => motion_mode = MotionMode::ArcCw,
+                                30 => motion_mode = MotionMode::ArcCcw,
+                                730 | 810 | 820 | 830 | 850 | 860 | 890 => cycle_on = true,
+                                800 => cycle_on = false,
+                                980 => return_initial = true,
+                                990 => return_initial = false,
+                                900 => abs_mode = true,
+                                910 => abs_mode = false,
+                                _ => {}
+                            }
+                        }
+                        b'M' => {
+                            let mi = val.round() as i64;
+                            if mi == 3 || mi == 4 {
+                                spindle_on = true;
+                            } else if mi == 5 {
+                                spindle_on = false;
+                            }
+                        }
+                        _ => {}
+                    }
+                    i = next_i;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+
+        if has_s {
+            if vs > max_rpm_seen {
+                max_rpm_seen = vs;
+            }
+            if vs > max_rpm {
+                return STATUS_FALLBACK;
+            }
+        }
+        if has_f {
+            feed = vf;
+            if feed > max_feed_seen {
+                max_feed_seen = feed;
+            }
+            if feed > max_feed {
+                return STATUS_FALLBACK;
+            }
+        }
+
+        if cycle_on {
+            if has_z {
+                cycle_z = vz;
+            }
+            if has_r {
+                cycle_r = vr;
+            }
+        }
+        let has_axis = has_x || has_y || has_z || has_a || has_c;
+        if cycle_on && has_axis && abs_mode {
+            let hx = if has_x { vx } else { cx };
+            let hy = if has_y { vy } else { cy };
+            if !(x_min <= hx && hx <= x_max)
+                || !(y_min <= hy && hy <= y_max)
+                || !(z_min <= cycle_z && cycle_z <= z_max)
+                || !(z_min <= cycle_r && cycle_r <= z_max)
+            {
+                return STATUS_FALLBACK;
+            }
+            if !spindle_on || feed <= 0.0 {
+                return STATUS_FALLBACK;
+            }
+            let z0 = if known_z { cz } else { cycle_r };
+            let back = if return_initial { z0 } else { cycle_r };
+            let mut prev = if known_x && known_y {
+                (cx, cy, z0)
+            } else {
+                (hx, hy, z0)
+            };
+            let pts = [(hx, hy, z0), (hx, hy, cycle_r), (hx, hy, cycle_z), (hx, hy, back)];
+            let start_idx = if known_x && known_y { 0 } else { 1 };
+            for &pt in &pts[start_idx..] {
+                if pt != prev {
+                    segment_count += 1;
+                    prev = pt;
+                }
+            }
+            known_x = true;
+            known_y = true;
+            known_z = true;
+            cx = hx;
+            cy = hy;
+            cz = back;
+            let zlo = cycle_z.min(cz);
+            let zhi = cycle_z.max(cz);
+            if !has_bounds {
+                min_x = cx;
+                max_x = cx;
+                min_y = cy;
+                max_y = cy;
+                min_z = zlo;
+                max_z = zhi;
+                has_bounds = true;
+            } else {
+                min_x = min_x.min(cx);
+                max_x = max_x.max(cx);
+                min_y = min_y.min(cy);
+                max_y = max_y.max(cy);
+                min_z = min_z.min(zlo);
+                max_z = max_z.max(zhi);
+            }
+            continue;
+        }
+        if has_axis {
+            let nx = if has_x {
+                if abs_mode { vx } else { cx + vx }
+            } else {
+                cx
+            };
+            let ny = if has_y {
+                if abs_mode { vy } else { cy + vy }
+            } else {
+                cy
+            };
+            let nz = if has_z {
+                if abs_mode { vz } else { cz + vz }
+            } else {
+                cz
+            };
+            let na = if has_a {
+                if abs_mode { va } else { ca + va }
+            } else {
+                ca
+            };
+
+            if !(x_min <= nx && nx <= x_max)
+                || !(y_min <= ny && ny <= y_max)
+                || !(z_min <= nz && nz <= z_max)
+                || !(a_min <= na && na <= a_max)
+            {
+                return STATUS_FALLBACK;
+            }
+            if motion_mode != MotionMode::Rapid && (!spindle_on || feed <= 0.0) {
+                return STATUS_FALLBACK;
+            }
+
+            let start_known = known_x && known_y && known_z;
+            if abs_mode {
+                if has_x {
+                    known_x = true;
+                }
+                if has_y {
+                    known_y = true;
+                }
+                if has_z {
+                    known_z = true;
+                }
+            }
+            if start_known && (nx != cx || ny != cy || nz != cz) {
+                segment_count += 1;
+            }
+            if rtcp_on {
+                rtcp_blocks += 1;
+            }
+            cx = nx;
+            cy = ny;
+            cz = nz;
+            ca = na;
+            if !has_bounds {
+                min_x = cx;
+                max_x = cx;
+                min_y = cy;
+                max_y = cy;
+                min_z = cz;
+                max_z = cz;
+                has_bounds = true;
+            } else {
+                min_x = min_x.min(cx);
+                max_x = max_x.max(cx);
+                min_y = min_y.min(cy);
+                max_y = max_y.max(cy);
+                min_z = min_z.min(cz);
+                max_z = max_z.max(cz);
+            }
+        }
+    }
+
+    if has_bounds {
+        out_scalars[0] = min_x;
+        out_scalars[1] = min_y;
+        out_scalars[2] = min_z;
+        out_scalars[3] = max_x;
+        out_scalars[4] = max_y;
+        out_scalars[5] = max_z;
+    } else {
+        out_scalars[0] = 0.0;
+        out_scalars[1] = 0.0;
+        out_scalars[2] = 0.0;
+        out_scalars[3] = 0.0;
+        out_scalars[4] = 0.0;
+        out_scalars[5] = 0.0;
+    }
+    out_scalars[6] = max_rpm_seen;
+    out_scalars[7] = max_feed_seen;
+    out_counts[0] = line_count;
+    out_counts[1] = segment_count;
+    out_counts[2] = rtcp_blocks;
+    STATUS_OK
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn axcad_gcode_verify(
+    data: *const u8,
+    len: usize,
+    limits: *const f64,
+    out_scalars: *mut f64,
+    out_counts: *mut usize,
+) -> i32 {
+    if limits.is_null() || out_scalars.is_null() || out_counts.is_null() {
+        return STATUS_ERROR;
+    }
+    if len > 0 && data.is_null() {
+        return STATUS_ERROR;
+    }
+    let bytes = if len == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(data, len)
+    };
+    let lim_slice = slice::from_raw_parts(limits, 10);
+    let mut lim = [0.0_f64; 10];
+    lim.copy_from_slice(lim_slice);
+    let mut sc = [0.0_f64; 8];
+    let mut ct = [0usize; 3];
+    let rc = gcode_verify_impl(bytes, &lim, &mut sc, &mut ct);
+    if rc == STATUS_OK {
+        slice::from_raw_parts_mut(out_scalars, 8).copy_from_slice(&sc);
+        slice::from_raw_parts_mut(out_counts, 3).copy_from_slice(&ct);
+    }
+    rc
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -498,5 +978,29 @@ mod tests {
         assert!((z_grid[0] - 0.0).abs() < 1e-9);
         assert!((z_grid[2 * 5 + 1] - 2.0).abs() < 1e-9);
         assert!((z_grid[4 * 5 + 4] - (-1.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn verifies_valid_gcode_and_falls_back_on_error_or_warning() {
+        let lim = [-500.0, 500.0, -400.0, 400.0, -300.0, 300.0, -120.0, 120.0, 24000.0, 15000.0];
+        let mut sc = [0.0; 8];
+        let mut ct = [0usize; 3];
+        let ok_nc = b"%\nO0001\n(COMMENT)\nG90 G17 G21\nS12000 M03\nG00 X0.0 Y0.0 Z20.0\nG01 X50.0 Y25.0 Z-5.0 F1000.0\nM05\nM30\n%\n";
+        assert_eq!(gcode_verify_impl(ok_nc, &lim, &mut sc, &mut ct), STATUS_OK);
+        assert_eq!(ct[0], 10);
+        assert_eq!(ct[1], 1);
+        assert!((sc[0] - 0.0).abs() < 1e-9);
+        assert!((sc[3] - 50.0).abs() < 1e-9);
+        assert!((sc[2] - (-5.0)).abs() < 1e-9);
+        assert!((sc[6] - 12000.0).abs() < 1e-9);
+        assert!((sc[7] - 1000.0).abs() < 1e-9);
+
+        // Out-of-bounds X falls back so Python formats exact error message
+        let bad_nc = b"G90\nS1000 M03\nG00 X999.0 Y0.0 Z0.0\n";
+        assert_eq!(gcode_verify_impl(bad_nc, &lim, &mut sc, &mut ct), STATUS_FALLBACK);
+
+        // Cutting move with spindle OFF falls back for warning
+        let warn_nc = b"G90\nG01 X10.0 Y0.0 Z0.0 F500.0\n";
+        assert_eq!(gcode_verify_impl(warn_nc, &lim, &mut sc, &mut ct), STATUS_FALLBACK);
     }
 }

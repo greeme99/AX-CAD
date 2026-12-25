@@ -135,3 +135,31 @@ def test_rust_rasterize_height_map_parity(monkeypatch: Any) -> None:
 
     assert rs_map.z.shape == py_map.z.shape
     assert np.allclose(rs_map.z, py_map.z, atol=1e-9)
+
+
+@pytest.mark.skipif(not fast_bridge.is_available(), reason="Rust cdylib not built")
+def test_rust_gcode_verify_parity_and_fallback(monkeypatch: Any) -> None:
+    from core.cam.gcode_verify import verify_gcode
+
+    valid_nc = (
+        "%\nO0001\n(TEST)\nG90 G17 G21\nS12000 M03\n"
+        "G00 X0.0 Y0.0 Z20.0\nG01 X50.0 Y25.0 Z-5.0 F1000.0\n"
+        "G02 X60.0 Y25.0 Z-5.0 I5.0 J0.0 F800.0\n"
+        "G81 G98 X10.0 Y10.0 Z-8.0 R2.0 F300.0\nG80\nM05\nM30\n%\n"
+    )
+    monkeypatch.setenv("AXCAD_CAM_ENGINE", "python")
+    py_ok = verify_gcode(valid_nc)
+    monkeypatch.setenv("AXCAD_CAM_ENGINE", "rust")
+    rs_ok = verify_gcode(valid_nc)
+    assert rs_ok == py_ok
+    assert rs_ok.ok is True
+
+    # Out-of-bounds error falls back to Python with exact error message
+    bad_nc = "G90\nS1000 M03\nG00 X999.0 Y0.0 Z0.0\n"
+    monkeypatch.setenv("AXCAD_CAM_ENGINE", "python")
+    py_bad = verify_gcode(bad_nc)
+    monkeypatch.setenv("AXCAD_CAM_ENGINE", "rust")
+    rs_bad = verify_gcode(bad_nc)
+    assert rs_bad == py_bad
+    assert rs_bad.ok is False
+    assert rs_bad.errors

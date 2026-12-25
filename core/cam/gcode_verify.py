@@ -83,6 +83,36 @@ def verify_gcode(
 ) -> GCodeVerifyResult:
     """Parse G-code program, verify machine limits & modal state, and optionally verify stock."""
     lim = limits or MachineLimits()
+    if blank_bbox is None:
+        from core.cam.fast_bridge import verify_gcode_fast
+
+        fast = verify_gcode_fast(
+            gcode,
+            (
+                lim.x_min,
+                lim.x_max,
+                lim.y_min,
+                lim.y_max,
+                lim.z_min,
+                lim.z_max,
+                lim.a_min,
+                lim.a_max,
+                float(lim.max_rpm),
+                lim.max_feed_mm_min,
+            ),
+        )
+        if fast is not None:
+            line_count, seg_count, rtcp_blocks, min_xyz, max_xyz, max_rpm, max_feed = fast
+            return GCodeVerifyResult(
+                ok=True,
+                line_count=line_count,
+                segment_count=seg_count,
+                min_xyz=min_xyz,
+                max_xyz=max_xyz,
+                max_rpm_seen=max_rpm,
+                max_feed_seen=max_feed,
+                rtcp_active_blocks=rtcp_blocks,
+            )
     lines = gcode.splitlines()
     errors: list[str] = []
     warnings: list[str] = []
