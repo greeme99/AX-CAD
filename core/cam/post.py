@@ -381,6 +381,16 @@ def post_fanuc_lathe(
                 f"P{depth_um} Q200 F{_fmt(thread_cycle['pitch_mm'])}"
             )
         else:
+            from core.cam.fast_bridge import post_segments_fast
+
+            fast_lathe = (
+                post_segments_fast(tp.segments, 0.2, dialect=4) if len(tp.segments) >= 256 else None
+            )
+            if fast_lathe is not None:
+                text, _ = fast_lathe
+                if text:
+                    lines.append(text)
+                continue
             for seg in tp.segments:
                 ex, _, ez = seg.end
                 if seg.kind == "RAPID":
