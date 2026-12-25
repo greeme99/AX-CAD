@@ -94,6 +94,15 @@ def _load_lib() -> ctypes.CDLL | None:
                         ctypes.POINTER(ctypes.c_double),
                     ]
                     cdll.axcad_rasterize_height_map.restype = ctypes.c_int
+                if hasattr(cdll, "axcad_gcode_verify"):
+                    cdll.axcad_gcode_verify.argtypes = [
+                        ctypes.c_char_p,
+                        ctypes.c_size_t,
+                        ctypes.POINTER(ctypes.c_double),
+                        ctypes.POINTER(ctypes.c_double),
+                        ctypes.POINTER(ctypes.c_size_t),
+                    ]
+                    cdll.axcad_gcode_verify.restype = ctypes.c_int
                 found = cdll
                 break
             except OSError:
@@ -270,3 +279,50 @@ def rasterize_height_map_fast(
         z_grid.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
     )
     return bool(status == STATUS_OK)
+
+
+def verify_gcode_fast(
+    gcode: str,
+    limits: tuple[float, float, float, float, float, float, float, float, float, float],
+) -> (
+    tuple[
+        int,
+        int,
+        int,
+        tuple[float, float, float],
+        tuple[float, float, float],
+        float,
+        float,
+    ]
+    | None
+):
+    """Verify ASCII G-code with no errors/warnings via Rust C-ABI.
+
+    Returns (line_count, segment_count, rtcp_blocks, min_xyz, max_xyz, max_rpm, max_feed),
+    or None when disabled, unavailable, non-ASCII, or any error/warning requires Python formatting.
+    """
+    mode = os.environ.get("AXCAD_CAM_ENGINE", "auto").strip().lower()
+    if mode == "python":
+        return None
+    lib = _load_lib()
+    if lib is None or not hasattr(lib, "axcad_gcode_verify"):
+        return None
+    try:
+        raw = gcode.encode("ascii")
+    except UnicodeEncodeError:
+        return None
+    lim_arr = (ctypes.c_double * 10)(*limits)
+    sc_arr = (ctypes.c_double * 8)()
+    ct_arr = (ctypes.c_size_t * 3)()
+    status = lib.axcad_gcode_verify(raw, len(raw), lim_arr, sc_arr, ct_arr)
+    if status != STATUS_OK:
+        return None
+    return (
+        int(ct_arr[0]),
+        int(ct_arr[1]),
+        int(ct_arr[2]),
+        (float(sc_arr[0]), float(sc_arr[1]), float(sc_arr[2])),
+        (float(sc_arr[3]), float(sc_arr[4]), float(sc_arr[5])),
+        float(sc_arr[6]),
+        float(sc_arr[7]),
+    )
