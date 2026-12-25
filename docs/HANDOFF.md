@@ -9,20 +9,23 @@
 > - 잔여 대기열: `docs/TASKS.md` (`TASK-016` 감사 보고서 수집 + §4 사용자 PC/외부 입력 항목). 새 세션은 `docs/AGENT_CONTRACT.md` → `docs/RACI.md` → `docs/TASKS.md` → 이 문서 순서로 읽고 시작한다.
 > - `security-reviewer` 검토 필요: 신규 API 엔드포인트 4개(`routes_dynamic_blocks.py`) 및 DXF 파서 변경(`eval_graph.py` XRecord 읽기/쓰기).
 
-## 하이브리드 Rust · 기동 최적화 인계 (2026-12-24, `ANTIGRAVITY-PM`, PR #267~#274 머지 완료)
+## 하이브리드 Rust · 기동 최적화 인계 (2026-12-25, `ANTIGRAVITY-PM`, PR #267~#278 머지 완료)
 
-- **전략**: 전면 Rust 재작성 대신 **A안(하이브리드 병목 치환)** 채택 (`origin/main` = `c5f43d1`). 공유 패키지 파일(`pyproject.toml`, `uv.lock`, `frontend/package.json`) 수정 **0건**.
+- **전략**: 전면 Rust 재작성 대신 **A안(하이브리드 병목 치환)** 채택 (`origin/main` = `cc0c60e`). 공유 패키지 파일(`pyproject.toml`, `uv.lock`, `frontend/package.json`) 수정 **0건**.
 - **외부 의존성 0개 (`std` only) · 안정 C ABI (`cdylib`)**:
   - `crates/axcad-dxf-fast` (`519 KB`): `LINE`/`CIRCLE`/`ARC`/`POINT`/`LWPOLYLINE`/`ELLIPSE`/`TEXT`/`SOLID`/`TRACE` fast-path (**27.4x ~ 31.5x** JSON speedup, #267). `XRECORD`/빈 handle(code 5)/바이너리 DXF/미지원 엔티티는 자동 `ezdxf` fallback (#269).
   - `crates/axcad-cam-fast` (`410 KB+`): `axcad_stock_sim_run` (**47.7x ~ 90.4x**, #268) + `axcad_drop_cutter_batch` (**5.5x ~ 10.8x**, #273) + `axcad_rasterize_height_map` (**4.3x**, #274). 전 항목 `atol=1e-9` 정합성 통과.
-- **배포/CI 통합 (#269)**:
+- **배포/CI 통합 (#269, #275)**:
   - `deploy/api.Dockerfile`: multi-stage `rust:slim-bookworm` `--offline` 빌더 → 런타임 이미지에는 `.so` 2개만 복사.
   - `.github/workflows/ci.yml`: `cargo test/build --offline` 추가, `deploy` job `AXCAD_TLS_PORT=8443` 적용(호스트 443 충돌 해소).
   - `.github/workflows/release-windows.yml`: `.dll` 2개를 `core/dxf/`, `core/cam/`으로 복사해 `server` 소형 패치(`patch.zip`)에 자동 포함.
-- **기동/전송 최적화 (#270~#272)**:
-  - `backend/api/lazy_routers.py`: `routes_assembly`/`routes_cam`/`routes_cae`/`routes_model`/`routes_photo3d`/`routes_underlay` 지연 로드 → `import backend.api.main` **`5.181 s` → `2.511 s` (-51.5%)**, `OCP=False` + `scipy=False` (#270, #271).
+  - `.gitignore`: `crates/*/target/` 제외 (#275).
+- **기동/전송 최적화 (#270~#272, #276~#278)**:
+  - `backend/api/lazy_routers.py`: `routes_assembly`/`routes_cam`/`routes_cae`/`routes_model`/`routes_photo3d`/`routes_underlay`/`routes_constraint2d`/`routes_construction_sim` 지연 로드 (#270, #271, #278).
   - `core/dxf/reader.py`: `timeout_s >= 1.0`에서 Rust fast-path `spawn` bypass (#271).
-  - `backend/api/main.py`: 일반 DXF 업로드 `_store(raw_json=...)` Zero-Copy JSON 직결 쓰기 (`json.dumps` 제거, #272).
+  - `backend/api/main.py`: 일반 DXF 업로드 `_store(raw_json=...)` Zero-Copy JSON 직결 쓰기 (`json.dumps` 제거, #272) + `parse_dxf_bytes_json`·`extract_meta_from_json`으로 전체 `json.loads` 생략 (3.18 MB DXF **2.51x**, `0.870 s` → `0.347 s`, #276).
+  - `ezdxf` 지연 임포트 (`core/dxf/{reader,objects,template,underlay}.py`, `core/bom/dxf.py`, `core/quote_engine/{qto,metrics2d}.py`, `backend/api/main.py`): `import backend.api.main` **`5.181 s` → `1.987 s` (-61.6%)** (#277).
+  - 최종 기동 시 무거운 라이브러리 9종 **전부 미로드**: `OCP=False`, `scipy=False`, `ezdxf=False`, `numpy=False`, `openpyxl=False`, `reportlab=False`, `pdfplumber=False`, `PIL=False`, `pypdfium2=False` (#278, `tests/test_lazy_routers.py` 검증).
 - **킬스위치(즉시 롤백)**: `AXCAD_DXF_ENGINE=auto|python|rust`, `AXCAD_CAM_ENGINE=auto|python|rust`, `AXCAD_LAZY_ROUTERS=1|0`.
 - **결론**: 남은 3D B-Rep(`OCP` C++), CAE(`numpy`/`scipy` C/Fortran), DWG(`ezdwg` Rust), PDF(`pypdfium2` C++), 이미지(`Pillow` C), AI/LLM(외부 API)은 이미 네이티브/외부 I-O 병목이므로 전면 Rust 재작성은 비권장.
 
