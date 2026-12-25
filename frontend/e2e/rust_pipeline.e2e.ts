@@ -25,7 +25,7 @@ test("lazy routers and Rust CAM post/verify pipeline", async ({ request }) => {
         geom: { start: [0, 0], end: [100, 10] },
       },
     ],
-    constraints: [{ type: "horizontal", refs: [{ handle: "L1", p: "all" }] }],
+    constraints: [{ type: "HORIZONTAL", refs: [{ handle: "L1", p: "edge" }] }],
   });
   expect(solved.entities).toBeTruthy();
 
