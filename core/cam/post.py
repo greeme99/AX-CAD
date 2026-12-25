@@ -94,19 +94,45 @@ def post_fanuc_mill(
                 lines.append(f"X{_fmt(cyc['x'])} Y{_fmt(cyc['y'])}")
             lines.append("G80")
         else:
+            isfinite = math.isfinite
+            append = lines.append
+            default_feed = tool.feed_xy_mm_min
             for seg in tp.segments:
                 ex, ey, ez = seg.end
-                if seg.kind == "RAPID":
-                    lines.append(f"G00 X{_fmt(ex)} Y{_fmt(ey)} Z{_fmt(ez)}")
-                elif seg.kind in ("CUT", "PLUNGE"):
-                    f = seg.feed if seg.feed is not None else tool.feed_xy_mm_min
-                    lines.append(f"G01 X{_fmt(ex)} Y{_fmt(ey)} Z{_fmt(ez)} F{_fmt(f)}")
-                elif seg.kind in ("ARC_CW", "ARC_CCW") and seg.center is not None:
-                    gcode = "G02" if seg.kind == "ARC_CW" else "G03"
+                kind = seg.kind
+                if kind == "RAPID":
+                    if (
+                        type(ex) is float
+                        and type(ey) is float
+                        and type(ez) is float
+                        and isfinite(ex)
+                        and isfinite(ey)
+                        and isfinite(ez)
+                    ):
+                        append(f"G00 X{ex:.3f} Y{ey:.3f} Z{ez:.3f}")
+                    else:
+                        append(f"G00 X{_fmt(ex)} Y{_fmt(ey)} Z{_fmt(ez)}")
+                elif kind in ("CUT", "PLUNGE"):
+                    f = seg.feed if seg.feed is not None else default_feed
+                    if (
+                        type(ex) is float
+                        and type(ey) is float
+                        and type(ez) is float
+                        and type(f) is float
+                        and isfinite(ex)
+                        and isfinite(ey)
+                        and isfinite(ez)
+                        and isfinite(f)
+                    ):
+                        append(f"G01 X{ex:.3f} Y{ey:.3f} Z{ez:.3f} F{f:.3f}")
+                    else:
+                        append(f"G01 X{_fmt(ex)} Y{_fmt(ey)} Z{_fmt(ez)} F{_fmt(f)}")
+                elif kind in ("ARC_CW", "ARC_CCW") and seg.center is not None:
+                    gcode = "G02" if kind == "ARC_CW" else "G03"
                     i_off = seg.center[0] - seg.start[0]
                     j_off = seg.center[1] - seg.start[1]
-                    f = seg.feed if seg.feed is not None else tool.feed_xy_mm_min
-                    lines.append(
+                    f = seg.feed if seg.feed is not None else default_feed
+                    append(
                         f"{gcode} X{_fmt(ex)} Y{_fmt(ey)} Z{_fmt(ez)} "
                         f"I{_fmt(i_off)} J{_fmt(j_off)} F{_fmt(f)}"
                     )
