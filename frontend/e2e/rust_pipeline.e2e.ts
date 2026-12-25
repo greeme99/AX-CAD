@@ -11,11 +11,11 @@ test("lazy routers and Rust CAM post/verify pipeline", async ({ request }) => {
 
   // 1. Verify lazy-loaded routers wake up cleanly on first HTTP hit.
   const tools = await apiCall(request, tok, "GET", "/api/cam/tools");
-  expect(Array.isArray(tools.items)).toBe(true);
-  expect(tools.items.length).toBeGreaterThan(0);
+  expect(Array.isArray(tools.tools)).toBe(true);
+  expect(tools.tools.length).toBeGreaterThan(0);
 
   const templates = await apiCall(request, tok, "GET", "/api/construction-sim/templates");
-  expect(Array.isArray(templates.items ?? templates)).toBe(true);
+  expect(Array.isArray(templates.templates)).toBe(true);
 
   const solved = await apiCall(request, tok, "POST", "/api/constraint2d/solve", {
     entities: [
@@ -55,7 +55,7 @@ test("lazy routers and Rust CAM post/verify pipeline", async ({ request }) => {
     });
     await apiCall(request, tok, "POST", `/api/cam/setups/${setup.setup_id}/operations`, {
       op_type: postTarget === "GENERIC_LASER" ? "LASER_CUT" : "POCKET",
-      tool_code: tools.items[0].tool_code,
+      tool_code: tools.tools[0].tool_code,
       params:
         postTarget === "GENERIC_LASER"
           ? { loops: [outer], depth_mm: 2.0 }
