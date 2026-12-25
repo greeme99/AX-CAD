@@ -9,11 +9,11 @@
 > - 잔여 대기열: `docs/TASKS.md` (`TASK-016` 감사 보고서 수집 + §4 사용자 PC/외부 입력 항목). 새 세션은 `docs/AGENT_CONTRACT.md` → `docs/RACI.md` → `docs/TASKS.md` → 이 문서 순서로 읽고 시작한다.
 > - `security-reviewer` 검토 필요: 신규 API 엔드포인트 4개(`routes_dynamic_blocks.py`) 및 DXF 파서 변경(`eval_graph.py` XRecord 읽기/쓰기).
 
-## 하이브리드 Rust · 기동 최적화 인계 (2026-12-25, `ANTIGRAVITY-PM`, PR #267~#278 머지 완료)
+## 하이브리드 Rust · 기동 최적화 인계 (2026-12-25, `ANTIGRAVITY-PM`, PR #267~#280 머지 완료)
 
-- **전략**: 전면 Rust 재작성 대신 **A안(하이브리드 병목 치환)** 채택 (`origin/main` = `cc0c60e`). 공유 패키지 파일(`pyproject.toml`, `uv.lock`, `frontend/package.json`) 수정 **0건**.
+- **전략**: 전면 Rust 재작성 대신 **A안(하이브리드 병목 치환)** 채택 (`origin/main` = `076dc07`). 공유 패키지 파일(`pyproject.toml`, `uv.lock`, `frontend/package.json`) 수정 **0건**.
 - **외부 의존성 0개 (`std` only) · 안정 C ABI (`cdylib`)**:
-  - `crates/axcad-dxf-fast` (`519 KB`): `LINE`/`CIRCLE`/`ARC`/`POINT`/`LWPOLYLINE`/`ELLIPSE`/`TEXT`/`SOLID`/`TRACE` fast-path (**27.4x ~ 31.5x** JSON speedup, #267). `XRECORD`/빈 handle(code 5)/바이너리 DXF/미지원 엔티티는 자동 `ezdxf` fallback (#269).
+  - `crates/axcad-dxf-fast` (`519 KB`): `LINE`/`CIRCLE`/`ARC`/`POINT`/`LWPOLYLINE`/`ELLIPSE`/`TEXT`/`SOLID`/`TRACE` fast-path (**27.4x ~ 31.5x** JSON speedup, #267) + `BLOCKS`/중첩 `INSERT` 2D 변환 확장(500 `INSERT`s `847.9 ms` → `50.6 ms`, **16.8x**, `MAX_BLOCKS=500`/`MAX_BLOCK_DEPTH=16`/`MAX_EXPANDED=50_000`, #280). `XRECORD`/빈 handle(code 5)/`PB-*` 파라메트릭 블록/비등방·음수 스케일/`MINSERT`/`ATTRIB`/바이너리 DXF/미지원 엔티티는 자동 `ezdxf` fallback (#269, #280; `docs/samples/*.dxf` 11건 = handle 부재 9건 + `PB-*` 2건으로 전건 의도적 fallback 확인).
   - `crates/axcad-cam-fast` (`410 KB+`): `axcad_stock_sim_run` (**47.7x ~ 90.4x**, #268) + `axcad_drop_cutter_batch` (**5.5x ~ 10.8x**, #273) + `axcad_rasterize_height_map` (**4.3x**, #274). 전 항목 `atol=1e-9` 정합성 통과.
 - **배포/CI 통합 (#269, #275)**:
   - `deploy/api.Dockerfile`: multi-stage `rust:slim-bookworm` `--offline` 빌더 → 런타임 이미지에는 `.so` 2개만 복사.
