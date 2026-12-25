@@ -5,6 +5,9 @@ import json
 import logging
 import math
 import multiprocessing
+import os
+import re
+import tempfile
 from collections import Counter
 from collections.abc import Callable
 from typing import Any
@@ -453,8 +456,92 @@ def _block_catalog(doc: Any, s: float) -> list[dict[str, Any]]:
     return out
 
 
+# The ENTITIES section of an ASCII DXF: "0/SECTION/2/ENTITIES" up to the next "0/ENDSEC". A code
+# line is always a number, so "0" followed by SECTION or ENDSEC can only be a group code 0.
+_ENTITIES_START = re.compile(
+    rb"^[ \t]*0[ \t]*\r?\n[ \t]*SECTION[ \t]*\r?\n[ \t]*2[ \t]*\r?\n[ \t]*ENTITIES[ \t]*\r?\n",
+    re.MULTILINE,
+)
+_SECTION_END = re.compile(rb"^[ \t]*0[ \t]*\r?\n[ \t]*ENDSEC[ \t]*\r?$", re.MULTILINE)
+_PAPER_SPACE = re.compile(
+    rb"^[ \t]*67[ \t]*\r?\n[ \t]*1[ \t]*\r?$", re.MULTILINE
+)  # 67/1: on a sheet
+# ezdxf reads the rest of the drawing in this process (no spawn): above this, the full Python path
+MAX_META_BYTES = 2 * 1024 * 1024
+_RUST_TAIL = b',"sheets":'  # the Rust JSON lists sheets ... parent_revision_id after the entities
+
+
+def fast_json(data: bytes) -> bytes | None:
+    """Render JSON from the Rust fast-path, or None for the Python path.
+
+    Rust draws the entities but does not read the symbol table records, block previews or the
+    OBJECTS section, so the block catalog, tables, object ids, dictionaries and layout count come
+    from ezdxf reading the same drawing without its ENTITIES section: the Python path's own code.
+    The entities stay as Rust wrote them (no json.loads over them)."""
+    raw = fast_bridge.parse_dxf_bytes_json(data)
+    if raw is None:
+        return None
+    idx = raw.rfind(_RUST_TAIL)
+    start = _ENTITIES_START.search(data)
+    end = _SECTION_END.search(data, start.end()) if start else None
+    if idx == -1 or start is None or end is None:
+        return None
+    # Rust draws model space only: a drawing with sheets (paper space) goes to Python
+    if _PAPER_SPACE.search(data, start.end(), end.start()):
+        return None
+    rest = data[: start.end()] + data[end.start() :]
+    if len(rest) > MAX_META_BYTES:
+        return None
+    try:
+        tail = json.loads(b"{" + raw[idx + 1 :])
+        _ensure_ezdxf()
+        # a file, not a stream: readfile decodes by $DWGCODEPAGE exactly like the Python path
+        fd, tmp = tempfile.mkstemp(suffix=".dxf")
+        try:
+            with os.fdopen(fd, "wb") as fp:
+                fp.write(rest)
+            doc = ezdxf.readfile(tmp)
+        finally:
+            os.unlink(tmp)
+        # a group lists its entities, which are not loaded here: leave such drawings to Python
+        if any(n and not n.startswith("*") and len(g) for n, g in doc.groups):
+            return None
+        if any(len(doc.layouts.get(n)) for n in doc.layouts.names_in_taborder()[1:]):
+            return None  # a sheet kept in BLOCKS (*Paper_Space0 ...)
+        scale = unit_scale(doc)
+        dict_left = [MAX_DICT_CHARS]
+        tail["blocks"] = _block_catalog(doc, scale)
+        tail["tables"] = _tables(doc, scale)
+        tail["object_ids"] = _object_ids(doc)
+        tail["dicts"] = _dict_tree(doc.rootdict, dict_left, set(), system=False)
+        tail["summary"]["block_count"] = sum(1 for b in doc.blocks if not b.name.startswith("*"))
+        tail["summary"]["paperspace_layouts"] = len(doc.layouts.names_in_taborder()) - 1
+        body = json.dumps(tail, allow_nan=False, separators=(",", ":"))
+    except Exception:
+        logging.getLogger(__name__).info(
+            "Rust DXF metadata pass failed, using Python", exc_info=True
+        )
+        return None
+    return raw[:idx] + b"," + body[1:].encode("utf-8")
+
+
+def _fast_payload(path: str) -> dict[str, Any] | None:
+    try:
+        st = os.stat(path)
+        if st.st_size <= 0 or st.st_size > MAX_FILE_BYTES:
+            return None
+        with open(path, "rb") as fp:
+            raw = fast_json(fp.read())
+    except OSError:
+        return None
+    if raw is None:
+        return None
+    payload: dict[str, Any] = json.loads(raw)
+    return payload
+
+
 def parse_dxf(path: str) -> dict[str, Any]:
-    fast = fast_bridge.parse_dxf_path_fast(path, MAX_FILE_BYTES)
+    fast = _fast_payload(path)
     if fast is not None:
         return fast
     _ensure_ezdxf()
@@ -1093,7 +1180,7 @@ def run_isolated(
 
 def parse_dxf_with_timeout(path: str, timeout_s: float = 30) -> dict[str, Any]:
     if timeout_s >= 1.0:
-        fast = fast_bridge.parse_dxf_path_fast(path, MAX_FILE_BYTES)
+        fast = _fast_payload(path)
         if fast is not None:
             return fast
     result: dict[str, Any] = run_isolated(parse_dxf, path, timeout_s=timeout_s)
