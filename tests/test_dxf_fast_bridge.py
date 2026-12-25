@@ -107,3 +107,22 @@ def test_house_2f_sample_has_unique_handles(monkeypatch: Any) -> None:
     handles = [e["handle"] for e in res["entities"]]
     assert all(handles)
     assert len(handles) == len(set(handles))
+
+
+@pytest.mark.skipif(not fast_bridge.is_available(), reason="Rust cdylib not built")
+def test_extract_meta_from_json_matches_full_decode() -> None:
+    import json
+
+    doc = ezdxf.new("R2010")
+    doc.units = 1  # inches -> UNITS_CONVERTED:in warning
+    msp = doc.modelspace()
+    for i in range(50):
+        msp.add_circle((i * 5.0, 0.0), radius=1.5)
+    raw = fast_bridge.parse_dxf_bytes_json(_dxf_bytes(doc))
+    assert raw is not None
+    full = json.loads(raw)
+    meta = fast_bridge.extract_meta_from_json(raw)
+    assert meta is not None
+    assert meta["summary"] == full["summary"]
+    assert meta["warnings"] == full["warnings"]
+    assert fast_bridge.extract_meta_from_json(b'{"entities": []}') is None
