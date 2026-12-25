@@ -36,6 +36,7 @@ test("lazy routers and Rust CAM post/verify pipeline", async ({ request }) => {
   });
   const doc = await apiCall(request, tok, "POST", `/api/projects/${project.project_id}/documents`, {
     doc_no: `CM-${run}`,
+    doc_type: "DRAWING",
     title: "CAM Rust E2E",
   });
 
