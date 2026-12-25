@@ -126,3 +126,45 @@ def test_extract_meta_from_json_matches_full_decode() -> None:
     assert meta["summary"] == full["summary"]
     assert meta["warnings"] == full["warnings"]
     assert fast_bridge.extract_meta_from_json(b'{"entities": []}') is None
+
+
+@pytest.mark.skipif(not fast_bridge.is_available(), reason="Rust cdylib not built")
+def test_rust_parity_with_ezdxf_insert_and_nested_block(tmp_path: Path, monkeypatch: Any) -> None:
+    import json
+
+    doc = ezdxf.new("R2010")
+    doc.units = 4
+    doc.layers.add("ARCH", color=3)
+    door = doc.blocks.new(name="DOOR")
+    door.add_line((0, 0), (10, 0))
+    door.add_arc((0, 0), radius=10, start_angle=0, end_angle=90)
+    unit = doc.blocks.new(name="UNIT")
+    unit.add_blockref("DOOR", (5, 0), dxfattribs={"rotation": 90})
+    unit.add_circle((0, 0), radius=2)
+    doc.modelspace().add_blockref(
+        "UNIT",
+        (100, 200),
+        dxfattribs={"layer": "ARCH", "rotation": 45, "xscale": 2.0, "yscale": 2.0},
+    )
+    path = _write_dxf(doc, tmp_path, "insert.dxf")
+
+    raw = path.read_bytes()
+    monkeypatch.setenv("AXCAD_DXF_ENGINE", "rust")
+    rs_raw = fast_bridge.parse_dxf_bytes_json(raw)
+    assert rs_raw is not None, "INSERT with uniform scale should hit Rust fast-path"
+    rs_res = json.loads(rs_raw)
+
+    monkeypatch.setenv("AXCAD_DXF_ENGINE", "python")
+    py_res = reader.parse_dxf(str(path))
+
+    assert rs_res["summary"]["entity_count"] == py_res["summary"]["entity_count"] == 3
+    assert rs_res["summary"]["block_count"] == py_res["summary"]["block_count"] == 2
+    assert [e["type"] for e in rs_res["entities"]] == [e["type"] for e in py_res["entities"]]
+    assert [e["handle"] for e in rs_res["entities"]] == [e["handle"] for e in py_res["entities"]]
+    assert rs_res["entities"][0]["layer"] == "ARCH"
+    assert rs_res["entities"][0]["geom"]["type"] == "INSERT"
+    assert rs_res["entities"][0]["geom"]["name"] == "UNIT"
+    assert "geom" not in rs_res["entities"][1]
+    for key in ("min", "max"):
+        for a, b in zip(py_res["extents"][key], rs_res["extents"][key], strict=True):
+            assert math.isclose(a, b, abs_tol=1e-2)
