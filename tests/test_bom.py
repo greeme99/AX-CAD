@@ -117,3 +117,58 @@ def test_work_budget(tmp_path, monkeypatch):
     with pytest.raises(DxfError) as e:
         bom_from_dxf(str(tmp_path / "w.dxf"))
     assert e.value.code == "DXF_BLOCK_LIMIT"
+
+
+def _pb(doc, template, values, state=None):
+    from core.bom.dxf import TEMPLATES
+    from core.dxf.param_blocks import instantiate
+
+    b = instantiate(TEMPLATES[template], values, state)
+    if b["name"] not in doc.blocks:
+        blk = doc.blocks.new(b["name"])
+        blk.add_point((0, 0))
+        blk.block.dxf.description = b["description"]
+    return b["name"]
+
+
+def test_parametric_blocks_are_rows_in_words(tmp_path):
+    """B-1: a left and a right door of one size are one row, other sizes or types stay apart,
+    and the north arrow is a drawing symbol, not a part."""
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    for name in (
+        _pb(doc, "DOOR", {"W": 800, "T": 40}, "왼쪽"),
+        _pb(doc, "DOOR", {"W": 800, "T": 40}, "오른쪽"),
+        _pb(doc, "DOOR", {"W": 800, "T": 40}, "오른쪽"),
+        _pb(doc, "DOOR", {"W": 900, "T": 40}, "왼쪽"),
+        _pb(doc, "OFFICE_PARTITION", {"W": 1400, "D": 700}, "2인대면"),
+        _pb(doc, "OFFICE_PARTITION", {"W": 1400, "D": 700}, "4인클러스터"),
+        _pb(doc, "NORTH_ARROW", {"R": 300}),
+    ):
+        msp.add_blockref(name, (0, 0))
+    doc.saveas(tmp_path / "pb.dxf")
+    bom = bom_from_dxf(str(tmp_path / "pb.dxf"))
+    by = {it["part_name"]: it for it in bom["items"]}
+    assert set(by) == {
+        "문 (여닫이) W800·T40 (왼쪽 1·오른쪽 2)",
+        "문 (여닫이) W900·T40 (왼쪽)",
+        "오피스 파티션 워크스테이션 (2인·4인) W1400·D700 2인대면",
+        "오피스 파티션 워크스테이션 (2인·4인) W1400·D700 4인클러스터",
+    }
+    door = by["문 (여닫이) W800·T40 (왼쪽 1·오른쪽 2)"]
+    assert door["qty"] == 3 and len(door["source_refs"]) == 3
+    assert door["source_name"].startswith("PB-DOOR-")  # the CAD name stays traceable
+    assert bom["warnings"] == []  # the north arrow is left out without a warning
+
+
+def test_parametric_row_keeps_attrib_part_number(tmp_path):
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    left = _pb(doc, "DOOR", {"W": 800, "T": 40}, "왼쪽")
+    msp.add_blockref(left, (0, 0))
+    msp.add_blockref(_pb(doc, "DOOR", {"W": 800, "T": 40}, "오른쪽"), (0, 0)).add_attrib(
+        "PART_NO", "DR-800"
+    )
+    doc.saveas(tmp_path / "pb2.dxf")
+    (it,) = bom_from_dxf(str(tmp_path / "pb2.dxf"))["items"]
+    assert (it["part_no"], it["mapping_status"], it["qty"]) == ("DR-800", "AUTO", 2)
