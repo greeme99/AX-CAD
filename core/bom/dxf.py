@@ -4,6 +4,9 @@ Nested blocks multiply (a block placed 3x that holds 4 bolts gives 12 bolts). Bl
 counted once per block definition (memoized, never expanded) and the counter merges are budgeted
 (MAX_OPS), so deep, repeated or wide nesting fails fast instead of eating the worker.
 Part number/name come from the instance ATTRIBs (title-tag patterns); otherwise UNMAPPED.
+Parametric blocks (PB-<template>-<hash>) become one row per template, sizes and type, named in
+words ("문 (여닫이) W800·T40"): a left and a right door of one size are one item, and drawing
+symbols such as the north arrow are left out.
 """
 
 import hashlib
@@ -12,6 +15,7 @@ import re
 from collections import Counter
 from typing import Any
 
+from core.dxf.param_blocks import BUILTIN, parse_description
 from core.dxf.reader import MAX_DEPTH, DxfError
 
 MAX_QTY = 1_000_000_000  # a "BOM" beyond this is a block bomb, not a product
@@ -23,6 +27,11 @@ MAX_OPS = 5_000_000  # counter merges across the block graph: bounds CPU, not ju
 PART_NO = r"^\w[\w.\-/ ]{0,63}$"
 PART_NO_RE = re.compile(PART_NO)
 CONTROL = re.compile(r"[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]")  # incl. bidi overrides
+# drawing symbols, not parts: never a BOM row
+SYMBOLS = {"NORTH_ARROW", "SURFACE_ROUGHNESS"}
+# a mirror placement of the same part: one row, the hands counted in its name
+HANDING = ("왼쪽", "오른쪽", "좌열림", "우열림")
+TEMPLATES = {t["name"]: t for t in BUILTIN}
 DEFAULT_TAGS = {
     "part_no": ["PART_NO", "PARTNO", "P/N", "품번"],
     "part_name": ["PART_NAME", "NAME", "DESC", "품명"],
@@ -43,6 +52,21 @@ def _attrs(e: Any, tags: dict[str, list[str]]) -> dict[str, str]:
     return out
 
 
+def _pb_row(desc: dict[str, Any]) -> tuple[str, str, str | None]:
+    """(group key, name in words, hand) of a parametric block from its description."""
+    t = TEMPLATES.get(desc["template"], {})
+    vals = {str(k): clean(str(v)) for k, v in desc["values"].items()}
+    order = [p["name"] for p in t.get("params", []) if p["name"] in vals]
+    order += sorted(k for k in vals if k not in order)
+    size = "·".join(f"{k}{vals[k]}" for k in order)
+    state = clean(str(desc["state"])) if desc.get("state") else None
+    hand = state if state in HANDING else None
+    kind = None if hand else state
+    key = json.dumps([desc["template"], [(k, vals[k]) for k in order], kind], ensure_ascii=False)
+    name = " ".join(x for x in (clean(t.get("label", desc["template"])), size, kind) if x)
+    return key, name, hand
+
+
 def bom_from_dxf(path: str, tags: dict[str, list[str]] | None = None) -> dict[str, Any]:
     import ezdxf
 
@@ -52,6 +76,7 @@ def bom_from_dxf(path: str, tags: dict[str, list[str]] | None = None) -> dict[st
     memo: dict[str, Counter[str]] = {}
     first_attrs: dict[str, dict[str, str]] = {}
     skipped: Counter[str] = Counter()
+    pb: dict[str, tuple[str, str, str | None] | None] = {}  # block name -> _pb_row or None
 
     ops = 0
 
@@ -64,6 +89,15 @@ def bom_from_dxf(path: str, tags: dict[str, list[str]] | None = None) -> dict[st
             skipped["XREF_OR_MISSING"] += 1
             return None
         name: str = blk.name  # the definition's own spelling: "bolt" and "BOLT" are one block
+        if name not in pb:
+            desc = (
+                parse_description(blk.block.dxf.get("description")) if name[:3] == "PB-" else None
+            )
+            pb[name] = _pb_row(desc) if desc else None
+            if desc and desc["template"] in SYMBOLS:
+                pb[name] = ("SYMBOL", "", None)
+        if pb[name] and pb[name][0] == "SYMBOL":  # type: ignore[index]
+            return None  # expected, so no warning
         if name not in first_attrs:
             a = _attrs(e, tags)
             if "part_no" in a and not PART_NO_RE.match(a["part_no"]):
@@ -126,21 +160,43 @@ def bom_from_dxf(path: str, tags: dict[str, list[str]] | None = None) -> dict[st
     warnings += [f"BOM_SKIPPED:{k} x{v}" for k, v in sorted(skipped.items())][:50]
     if not qty:
         warnings.append("BOM_NO_BLOCKS")
-    items = []
+    rows: dict[str, dict[str, Any]] = {}
+    hands: dict[str, Counter[str]] = {}
     for name in sorted(qty, key=lambda k: (level[k], k)):
         a = first_attrs.get(name, {})
-        items.append(
-            {
+        key, words, hand = pb.get(name) or (name, name[:MAX_ATTR_CHARS], None)
+        it = rows.get(key)
+        if it is None:
+            it = rows[key] = {
                 "source_name": name[:MAX_ATTR_CHARS],
-                "part_no": a.get("part_no"),
-                "part_name": a.get("part_name") or name[:MAX_ATTR_CHARS],
-                "qty": qty[name],
+                "part_no": None,
+                "part_name": words[:MAX_ATTR_CHARS],
+                "qty": 0,
                 "unit": "EA",
                 "level": level[name],
-                "mapping_status": "AUTO" if a.get("part_no") else "UNMAPPED",
-                "source_refs": handles[name],
+                "mapping_status": "UNMAPPED",
+                "source_refs": [],
+                "_named": False,
             }
-        )
+        it["qty"] += qty[name]
+        it["level"] = min(it["level"], level[name])
+        if not it["part_no"] and a.get("part_no"):
+            it["part_no"], it["mapping_status"] = a["part_no"], "AUTO"
+        if not it["_named"] and a.get("part_name"):
+            it["part_name"], it["_named"] = a["part_name"], True
+        it["source_refs"] = (it["source_refs"] + handles[name])[:MAX_HANDLES]
+        if hand:
+            hands.setdefault(key, Counter())[hand] += qty[name]
+    for key, c in hands.items():
+        it = rows[key]
+        if not it["_named"]:
+            tag = (
+                "·".join(f"{h} {c[h]}" for h in HANDING if h in c) if len(c) > 1 else next(iter(c))
+            )
+            it["part_name"] = f"{it['part_name']} ({tag})"[:MAX_ATTR_CHARS]
+    items = sorted(rows.values(), key=lambda it: (it["level"], it["source_name"]))
+    for it in items:
+        del it["_named"]
     return {"source_type": "DXF_BLOCK", "items": items, "warnings": warnings}
 
 
