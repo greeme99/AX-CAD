@@ -168,3 +168,48 @@ def test_rust_parity_with_ezdxf_insert_and_nested_block(tmp_path: Path, monkeypa
     for key in ("min", "max"):
         for a, b in zip(py_res["extents"][key], rs_res["extents"][key], strict=True):
             assert math.isclose(a, b, abs_tol=1e-2)
+
+
+@pytest.mark.skipif(not fast_bridge.is_available(), reason="Rust cdylib not built")
+def test_fast_path_keeps_blocks_tables_and_object_ids(tmp_path: Path, monkeypatch: Any) -> None:
+    """Rust draws the entities, but the editor's block catalog, symbol tables, object ids and
+    layout count must be the Python path's own (they were empty on the Rust path)."""
+    import json
+
+    doc = ezdxf.new("R2018", setup=False)
+    doc.units = 4
+    doc.layers.add("CUT", color=1)
+    bolt = doc.blocks.new(name="BOLT")
+    bolt.add_circle((0, 0), radius=3)
+    bolt.add_line((-4, 0), (4, 0))
+    msp = doc.modelspace()
+    msp.add_blockref("BOLT", (10, 10), dxfattribs={"layer": "CUT"})
+    msp.add_lwpolyline([(0, 0, 0, 0, 0.5), (20, 0, 0, 0, 0)], format="xyseb", close=True)
+    path = _write_dxf(doc, tmp_path, "meta.dxf")
+
+    raw = reader.fast_json(path.read_bytes())
+    assert raw is not None, "plain drawing should take the Rust fast-path"
+    rs_res = json.loads(raw)
+    assert fast_bridge.extract_meta_from_json(raw) is not None  # upload keeps its quick summary
+
+    monkeypatch.setenv("AXCAD_DXF_ENGINE", "python")
+    py_res = reader.parse_dxf(str(path))
+
+    for key in ("blocks", "tables", "object_ids", "dicts", "summary", "sheets", "layers"):
+        assert rs_res[key] == py_res[key], key
+    assert [b["name"] for b in rs_res["blocks"]] == ["BOLT"]
+    assert rs_res["tables"]["textstyles"] and rs_res["object_ids"]["model_space"]
+
+
+@pytest.mark.skipif(not fast_bridge.is_available(), reason="Rust cdylib not built")
+def test_fast_path_leaves_sheets_and_groups_to_python(tmp_path: Path) -> None:
+    """Rust reads model space only: a drawing with a sheet or a named group goes to Python."""
+    sheet = ezdxf.new("R2010", setup=False)
+    sheet.modelspace().add_line((0, 0), (1, 0))
+    sheet.layouts.new("Sheet2").add_line((0, 0), (100, 0))
+    assert reader.fast_json(_write_dxf(sheet, tmp_path, "sheet.dxf").read_bytes()) is None
+
+    grouped = ezdxf.new("R2010", setup=False)
+    msp = grouped.modelspace()
+    grouped.groups.new("G1").extend([msp.add_line((0, 0), (1, 0))])
+    assert reader.fast_json(_write_dxf(grouped, tmp_path, "group.dxf").read_bytes()) is None

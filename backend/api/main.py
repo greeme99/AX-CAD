@@ -69,6 +69,7 @@ from core.dxf.reader import (
     MAX_TEXT_CHARS,
     RENDER_FORMAT,
     DxfError,
+    fast_json,
     parse_dxf_with_timeout,
     run_isolated,
     validate_dxf_bytes,
@@ -490,7 +491,7 @@ def _save_dxf(
             from core.dxf import fast_bridge
 
             if 0 < len(data) <= MAX_FILE_BYTES:
-                raw_json = fast_bridge.parse_dxf_bytes_json(data)
+                raw_json = fast_json(data)
         if raw_json is not None:
             meta = fast_bridge.extract_meta_from_json(raw_json)
             payload = meta if meta is not None else json.loads(raw_json)
