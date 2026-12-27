@@ -374,6 +374,41 @@ def test_modal_iterative_path_matches_shift_invert(monkeypatch) -> None:
     assert fast.frequencies_hz == pytest.approx(exact.frequencies_hz, rel=1e-3)
 
 
+def test_modal_iterative_path_keeps_the_thin_case_lowest_mode(monkeypatch) -> None:
+    """12/28 운영: on the 2 mm-walled case the old ILU (drop 1e-3) let LOBPCG run to its cap and
+    come back without the lowest mode (1126 Hz first, not 1050 Hz), past the trial host's time.
+    The iterative path must give shift-invert's modes, without falling back to the full LU."""
+    from core.cae import modal
+
+    mesh = generate_tet4_mesh(_thin_case(), 12.0)
+    args = {"youngs_modulus_mpa": 2400.0, "poissons_ratio": 0.37, "density_kg_m3": 1200.0}
+    fixed = [{"axis": "z", "value": 0.0}]
+    fast, _ = modal.solve_modal(mesh, restraints=fixed, mode_count=3, **args)
+    monkeypatch.setattr(modal, "ITERATIVE_DOFS", 10**9)  # shift-invert only
+    exact, _ = modal.solve_modal(mesh, restraints=fixed, mode_count=3, **args)
+    assert fast.frequencies_hz == pytest.approx(exact.frequencies_hz, rel=1e-4)
+
+
+def test_modal_iterative_path_does_not_fall_back_on_the_thin_case(monkeypatch) -> None:
+    from core.cae import modal
+
+    mesh = generate_tet4_mesh(_thin_case(), 12.0)
+
+    def no_lu(*_a, **_k):
+        raise AssertionError("fell back to the full LU (too much memory for the host)")
+
+    monkeypatch.setattr(modal.spla, "splu", no_lu)
+    res, _ = modal.solve_modal(
+        mesh,
+        youngs_modulus_mpa=2400.0,
+        poissons_ratio=0.37,
+        density_kg_m3=1200.0,
+        restraints=[{"axis": "z", "value": 0.0}],
+        mode_count=3,
+    )
+    assert len(res.frequencies_hz) == 3
+
+
 def _cantilever_study(client, world) -> int:
     return client.post(
         f"/api/documents/{world.doc}/cae/studies",
