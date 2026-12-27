@@ -24,3 +24,9 @@ services:
       # data files in Postgres too (backend/api/var_store.py)
       - key: AXCAD_VAR_IN_DB
         value: "1"
+      # 512 MB: one OCCT worker (~300 MB) beside the API, and it gives its memory back after 2
+      # minutes without a job (core/idle_pool.py). The next job waits about a second for a new one.
+      - key: AXCAD_WORKERS
+        value: "1"
+      - key: AXCAD_WORKER_IDLE_S
+        value: "120"
