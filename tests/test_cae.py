@@ -266,3 +266,109 @@ def test_cae_mesh_error_from_the_worker_marks_the_study(client, world) -> None:
     assert r.json()["error"]["code"] == "CAE_MESH_LIMIT_EXCEEDED"
     got = client.get(f"/api/cae/studies/{sid}", headers=h).json()["data"]
     assert got["status"] == "ERROR"
+
+
+def _thin_case():
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+
+    from core.geometry.dressup import fillet, shell
+
+    return shell(fillet(BRepPrimAPI_MakeBox(120, 80, 30).Shape(), 8.0, "VERTICAL"), 2.0, "TOP")
+
+
+def test_thin_wall_mesh_is_refined_until_it_holds_the_wall() -> None:
+    """12/28 Playbook-03 E-2: a 2 mm-walled case at the default 12 mm kept 12 loose tets and
+    solved to 0 Hz; the grid is now retried finer until one face-joined piece holds the body."""
+    from core.cae.mesh import _face_pieces
+
+    mesh = generate_tet4_mesh(_thin_case(), 12.0)
+    assert mesh.size_mm is not None and mesh.size_mm < 12.0
+    assert int(_face_pieces(mesh.elements).max()) == 0
+    mesh = generate_tet4_mesh(_thin_case(), 4.0)  # had 8 pieces (a few tets on an edge): 0 Hz
+    assert mesh.size_mm == 4.0
+    assert int(_face_pieces(mesh.elements).max()) == 0
+
+
+def test_thin_wall_mesh_is_refused_when_refining_is_not_enough(monkeypatch) -> None:
+    import core.cae.mesh as cae_mesh
+
+    monkeypatch.setattr(cae_mesh, "REFINE_TRIES", 1)
+    with pytest.raises(CaeError) as exc:
+        generate_tet4_mesh(_thin_case(), 12.0)
+    assert exc.value.code == "CAE_MESH_TOO_COARSE"
+    assert "12 mm부터 9 mm까지" in exc.value.message
+
+
+def test_refined_mesh_size_is_reported(client, world, monkeypatch) -> None:
+    from core.cae import study
+
+    real = study.generate_tet4_mesh
+
+    def finer(shape, size, *, box_dims=None):
+        m = real(shape, size, box_dims=box_dims)
+        m.size_mm = size * 0.75
+        return m
+
+    monkeypatch.setattr(study, "generate_tet4_mesh", finer)
+    monkeypatch.setattr("backend.api.routes_cae.run_kernel", lambda job, spec, timeout_s: job(spec))
+    h = world.h["designer"]
+    sid = client.post(
+        f"/api/documents/{world.doc}/cae/studies",
+        headers=h,
+        json={
+            "mesh_size_mm": 10.0,
+            "restraints": [{"axis": "x", "value": 0.0}],
+            "loads": [
+                {
+                    "type": "FORCE",
+                    "face_ref": {"axis": "x", "value": 200.0},
+                    "vector_n": [0, 0, -100.0],
+                }
+            ],
+        },
+    ).json()["data"]["study_id"]
+    r = client.post(
+        f"/api/cae/studies/{sid}/solve", headers=h, json={"box_dims": [200.0, 20.0, 10.0]}
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["data"]["summary_metrics"]["mesh_size_used_mm"] == 7.5
+
+
+def test_cae_worker_killed_reads_as_out_of_memory(client, world, monkeypatch) -> None:
+    from backend.api import routes_cae
+    from core.geometry.errors import GeomError
+
+    def killed(*_a, **_k):
+        raise GeomError("GEOM_KERNEL_CRASH", "Geometry kernel crashed", 422)
+
+    monkeypatch.setattr(routes_cae, "run_kernel", killed)
+    h = world.h["designer"]
+    sid = client.post(
+        f"/api/documents/{world.doc}/cae/studies",
+        headers=h,
+        json={"restraints": [{"axis": "x", "value": 0.0}]},
+    ).json()["data"]["study_id"]
+    r = client.post(
+        f"/api/cae/studies/{sid}/solve", headers=h, json={"box_dims": [200.0, 20.0, 10.0]}
+    )
+    assert r.status_code == 422
+    assert r.json()["error"]["code"] == "CAE_OUT_OF_MEMORY"
+    assert client.get(f"/api/cae/studies/{sid}", headers=h).json()["data"]["status"] == "ERROR"
+
+
+def test_modal_iterative_path_matches_shift_invert(monkeypatch) -> None:
+    """12/28: big modal problems use LOBPCG with an incomplete-LU preconditioner (the full LU
+    did not fit a 512 MB host); it gives the shift-invert frequencies."""
+    from core.cae import modal
+
+    mesh = generate_tet4_mesh(box_dims=(200.0, 20.0, 10.0), mesh_size_mm=5.0)
+    args = {"youngs_modulus_mpa": 210_000.0, "poissons_ratio": 0.3, "density_kg_m3": 7850.0}
+    fixed = [{"axis": "x", "value": 0.0}]
+    exact, _ = modal.solve_modal(mesh, restraints=fixed, mode_count=3, **args)
+    monkeypatch.setattr(modal, "ITERATIVE_DOFS", 0)
+    called = []
+    real = modal.spla.lobpcg
+    monkeypatch.setattr(modal.spla, "lobpcg", lambda *a, **k: called.append(1) or real(*a, **k))
+    fast, _ = modal.solve_modal(mesh, restraints=fixed, mode_count=3, **args)
+    assert called
+    assert fast.frequencies_hz == pytest.approx(exact.frequencies_hz, rel=1e-3)

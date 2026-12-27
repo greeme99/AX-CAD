@@ -7,9 +7,11 @@ import { AXES, defaultMesh, freqText, historyLine, materialLabel, MATERIALS, MOD
 import type { CaeResultData } from "@/lib/cad/cae";
 import type { BBox, Sig } from "@/lib/cad/mesh";
 
-type Study = { study_id: number; status: string; node_count: number | null; element_count: number | null; max_disp_mm: number | null; max_von_mises_mpa: number | null; min_safety_factor: number | null; analysis_type?: string; summary_metrics?: { frequencies_hz?: number[] } };
+type Study = { study_id: number; status: string; node_count: number | null; element_count: number | null; max_disp_mm: number | null; max_von_mises_mpa: number | null; min_safety_factor: number | null; analysis_type?: string; summary_metrics?: { frequencies_hz?: number[]; mesh_size_used_mm?: number } };
 const SOLVE_TIMEOUT_MS = 3 * 60 * 1000; // S11: past 3 minutes the page stops waiting
 const num = (v: number | null, d = 2) => (v === null ? "-" : v.toLocaleString("ko-KR", { maximumFractionDigits: d }));
+// 12/28: the server retries a grid too coarse for a thin wall or a gear's teeth finer; say so
+const refined = (s: Study) => (s.summary_metrics?.mesh_size_used_mm ? ` · 얇은 부분을 담으려고 요소 크기를 ${num(s.summary_metrics.mesh_size_used_mm)} mm로 줄여 풀었습니다` : "");
 
 /** 12/22 점검 S1 1단계: fix one side of the selected body, push another, and read the largest
  * displacement, von Mises stress and the lowest safety factor (static, linear, tet4). */
@@ -174,6 +176,7 @@ export default function CaeQuickPanel({ docId, featureId, name, bbox, onClose, o
             </p>
             <p className="text-xs text-muted-foreground">
               모터·팬 회전수(rpm÷60)나 맞물림 주파수가 1차 진동수 가까이 오면 공진 위험이 있습니다. 절점 {num(study.node_count, 0)} · 요소 {num(study.element_count, 0)}
+              {refined(study)}
             </p>
           </section>
         )}
@@ -186,6 +189,7 @@ export default function CaeQuickPanel({ docId, featureId, name, bbox, onClose, o
             {v && <p className={v.ok ? "text-emerald-700" : "text-red-700"}>{v.text}</p>}
             <p className="text-xs text-muted-foreground">
               절점 {num(study.node_count, 0)} · 요소 {num(study.element_count, 0)}
+              {refined(study)}
             </p>
           </section>
         )}

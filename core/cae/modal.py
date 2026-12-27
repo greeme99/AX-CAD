@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import warnings
 from dataclasses import dataclass
 from typing import Any
 
@@ -30,6 +31,46 @@ class ModalResult:
             "nodes": np.round(mesh.nodes, 5).tolist(),
             "mode_shapes": [np.round(m, 5).tolist() for m in self.mode_shapes],
         }
+
+
+# 12/28: past this many free DOFs the lowest modes come from LOBPCG preconditioned by an incomplete
+# LU of K: the full LU of shift-invert took ~420 MB more for a 5,600-tet gear (512 MB host), for
+# the same frequencies to 5 digits. Smaller problems keep the exact shift-invert.
+ITERATIVE_DOFS = 10_000
+
+
+def _lowest_modes(k_ff: Any, m_ff: Any, k_req: int) -> tuple[np.ndarray, np.ndarray]:
+    if k_ff.shape[0] > ITERATIVE_DOFS:
+        ilu = spla.spilu(
+            k_ff.tocsc(),
+            drop_tol=1e-3,
+            fill_factor=3,
+            permc_spec="MMD_AT_PLUS_A",
+            options={"SymmetricMode": True},
+        )
+        pre = spla.LinearOperator(k_ff.shape, matvec=ilu.solve, dtype=np.float64)
+        x0 = np.random.default_rng(0).standard_normal((k_ff.shape[0], k_req + 3))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # "not reaching the requested tolerance": checked below
+            vals, vecs, res = spla.lobpcg(
+                k_ff.tocsr(),
+                x0,
+                B=m_ff.tocsr(),
+                M=pre,
+                largest=False,
+                tol=1e-4,
+                maxiter=200,
+                retResidualNormsHistory=True,
+            )
+        order = np.argsort(vals)[:k_req]
+        last = np.asarray(res[-1])[order] if res else np.full(k_req, np.inf)
+        if np.all(last <= 1e-2 * np.maximum(1.0, np.abs(vals[order]))):
+            return vals[order], vecs[:, order]
+    # Shift-invert around sigma=0.0 finds the smallest positive eigenvalues omega^2 accurately;
+    # factor K with a symmetric fill-reducing order (eigsh's own COLAMD took ~360 MB more)
+    lu = spla.splu(k_ff.tocsc(), permc_spec="MMD_AT_PLUS_A", options={"SymmetricMode": True})
+    op_inv = spla.LinearOperator(k_ff.shape, matvec=lu.solve, dtype=np.float64)
+    return spla.eigsh(k_ff, k=k_req, M=m_ff, sigma=0.0, which="LM", OPinv=op_inv)
 
 
 def solve_modal(
@@ -74,10 +115,10 @@ def solve_modal(
 
     k_ff = k_global[free_dofs, :][:, free_dofs]
     m_ff = m_global[free_dofs, :][:, free_dofs]
+    del k_global, m_global  # 12/28: the full matrices are not needed while solving
     k_req = min(mode_count, max(1, free_dofs.size - 2))
 
-    # Shift-invert around sigma=0.0 finds the smallest positive eigenvalues omega^2 accurately
-    eigvals, eigvecs = spla.eigsh(k_ff, k=k_req, M=m_ff, sigma=0.0, which="LM")
+    eigvals, eigvecs = _lowest_modes(k_ff, m_ff, k_req)
     order = np.argsort(eigvals)
     eigvals = eigvals[order]
     eigvecs = eigvecs[:, order]
