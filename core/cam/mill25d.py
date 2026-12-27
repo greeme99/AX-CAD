@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 from dataclasses import dataclass, field
 from typing import Any, Literal
+
+import numpy as np
 
 from core.cam.tools import CamError, CamTool, check_finite
 
@@ -186,6 +189,82 @@ def offset_polygon(loop: list[Point2D], delta: float) -> list[Point2D] | None:
         return None
     if delta < 0 and area >= signed_area(pts) - 1e-6:
         return None
+    if delta > 0:
+        return _clear_of(out, pts, delta)
+    return out
+
+
+def _edge_distance(xy: np.ndarray, poly: list[Point2D]) -> np.ndarray:
+    """Distance from each point to the polygon's boundary."""
+    a = np.asarray(poly, dtype=np.float64)
+    ab = np.roll(a, -1, axis=0) - a
+    best = np.full(len(xy), np.inf)
+    for i in range(0, len(xy), 2048):  # bounded memory for long paths
+        q = xy[i : i + 2048, None, :] - a[None, :, :]
+        t = np.clip((q * ab).sum(2) / np.maximum((ab * ab).sum(1), 1e-18), 0.0, 1.0)
+        d = q - ab[None, :, :] * t[:, :, None]
+        best[i : i + 2048] = np.sqrt((d * d).sum(2)).min(1)
+    return best
+
+
+def _inside(xy: np.ndarray, poly: list[Point2D]) -> np.ndarray:
+    a = np.asarray(poly, dtype=np.float64)
+    x0, y0 = a[:, 0], a[:, 1]
+    x1, y1 = np.roll(x0, -1), np.roll(y0, -1)
+    px, py = xy[:, 0:1], xy[:, 1:2]
+    dy = np.where(y1 == y0, 1e-18, y1 - y0)
+    cross = ((y0 > py) != (y1 > py)) & (px < (x1 - x0) * (py - y0) / dy + x0)
+    return np.asarray(cross.sum(1) % 2 == 1)
+
+
+def clearance(xy: np.ndarray, poly: list[Point2D]) -> np.ndarray:
+    """Signed distance from the polygon: negative inside it."""
+    d = _edge_distance(xy, poly)
+    return np.where(_inside(xy, poly), -d, d)
+
+
+def _clear_of(path: list[Point2D], part: list[Point2D], r: float) -> list[Point2D]:
+    """12/28 운영 (Playbook-03 G-2): the vertex offset of a gear outline swings into tooth gaps
+    narrower than the tool (3.5 mm into the teeth with a 6 mm end mill). Keep only the points that
+    stay a tool radius clear of the part; across a gap the path bridges straight over its mouth."""
+    pts = np.asarray(path + path[:1], dtype=np.float64)
+    step = max(0.02, 0.1 * r)
+    samples = [pts[:1]]
+    for p0, p1 in itertools.pairwise(pts):
+        n = max(1, math.ceil(float(np.hypot(*(p1 - p0))) / step))
+        samples.append(p0 + (p1 - p0) * (np.arange(1, n + 1) / n)[:, None])
+    xy = np.concatenate(samples)[:-1]
+    ok = clearance(xy, part) >= r - 1e-6
+    if ok.all():
+        return path
+    kept = xy[ok]
+    if len(kept) < 3:
+        return path
+    return _simplify([(float(x), float(y)) for x, y in kept], part, r)
+
+
+def _simplify(
+    pts: list[Point2D], part: list[Point2D], r: float, tol: float = 0.005
+) -> list[Point2D]:
+    """Drop near-collinear points (within tol) while every chord stays clear of the part."""
+    out = [pts[0]]
+    i = 0
+    n = len(pts)
+    while i < n - 1:
+        j = i + 1
+        while j + 1 < n:
+            a, b = np.array(pts[i]), np.array(pts[j + 1])
+            mid = np.array(pts[i + 1 : j + 1])
+            ab = b - a
+            t = np.clip(((mid - a) @ ab) / max(float(ab @ ab), 1e-18), 0.0, 1.0)
+            off = np.hypot(*(mid - (a + ab * t[:, None])).T)
+            if off.max() > tol:
+                break
+            j += 1
+        out.append(pts[j])
+        i = j
+    if len(out) > 3 and np.hypot(out[-1][0] - out[0][0], out[-1][1] - out[0][1]) < 1e-9:
+        out.pop()
     return out
 
 
@@ -649,3 +728,34 @@ def drill(
         cur = (x, y, sz)
 
     return _finalize(segments, tool, 1 if pk is None else math.ceil(d / pk), cycles)
+
+
+def contour_gouges(
+    loops: list[list[Point2D]],
+    segments: list[ToolpathSegment],
+    radius: float,
+    *,
+    side: str = "OUTSIDE",
+    tol: float = 0.05,
+) -> tuple[int, float]:
+    """Cutting points of a contour toolpath that come closer to its part outline than the tool
+    radius (OUTSIDE) or reach past it (INSIDE): how many, and the deepest, in mm.
+    Straight cuts only: arcs are the lead-in and lead-out, off the part."""
+    pts = []
+    for s in segments:
+        if s.kind != "CUT":
+            continue
+        a, b = np.asarray(s.start[:2]), np.asarray(s.end[:2])
+        n = max(1, math.ceil(float(np.hypot(*(b - a))) / max(0.02, 0.25 * radius)))
+        pts.append(a + (b - a) * (np.arange(n + 1) / n)[:, None])
+    if not pts or side == "ON":
+        return 0, 0.0
+    xy = np.concatenate(pts)
+    count, deepest = 0, 0.0
+    for lp in loops:
+        c = clearance(xy, ensure_ccw(_clean_loop(lp)))
+        depth = radius - c if side == "OUTSIDE" else radius + c
+        bad = depth[depth > tol]
+        count += int(bad.size)
+        deepest = max(deepest, float(bad.max()) if bad.size else 0.0)
+    return count, deepest
