@@ -97,6 +97,7 @@ pnpm --dir frontend typecheck && pnpm --dir frontend lint && pnpm --dir frontend
 - **화면**: Vercel 프로젝트(루트 `frontend/`, `vercel.json`)가 `main`에 병합될 때마다 운영 배포한다. `/api/*`는 `AXCAD_API_ORIGIN`(Render API 주소)으로 넘긴다.
 - **API**: `render.yaml`(Render 무료, 싱가포르, `autoDeploy: false`). 백엔드가 바뀌면 Render에서 수동 배포하고, 시작할 때 `alembic upgrade head`를 실행한다. `deploy/api.Dockerfile`이 multi-stage 빌드로 Rust `.so` 가속기를 포함한다. DB는 Neon Postgres.
 - **파일 보존**: `AXCAD_VAR_IN_DB=1` 설정 시 임시 디스크 초기화에 대비해 데이터 파일을 Postgres에 함께 보존한다(마이그레이션 `0049`, PR #262).
+- **메모리**: 무료 플랜 한도는 512MB이고 3D 커널 워커 하나가 약 300MB를 쓴다. `AXCAD_WORKERS=1`로 워커를 하나만 두고, `AXCAD_WORKER_IDLE_S=120`으로 2분 동안 작업이 없으면 워커를 내려 메모리를 돌려준다(`core/idle_pool.py`). 다음 3D 작업은 새 워커를 띄우느라 1초 남짓 더 걸린다. 두 값을 비우면 워커 2개를 계속 둔다(PC 설치본·docker).
 - **잠듦**: 무료 플랜은 15분 동안 요청이 없으면 잠들고 깨어나는 데 1~2분 걸린다. 화면은 이 동안 기다렸다가 조회·로그인을 다시 시도하고, 저장은 다시 해 달라고 안내한다. `.github/workflows/keep-api-warm.yml`이 평일 09:00~18:50(KST) 10분마다 `/api/health`를 불러 깨워 둔다.
 
 ## 문서

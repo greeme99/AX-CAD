@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from core.geometry.errors import GeomError
+from core.idle_pool import IdleRelease, workers
 
 try:
     import resource
@@ -23,7 +24,7 @@ except ImportError:  # Windows (per-PC install, Track 7): no RLIMIT_AS; job time
 TIMEOUT_S = 30
 WORKER_MEMORY_BYTES = 4 * 1024**3  # imported STEP/IGES is untrusted input: cap each worker
 KERNEL_TMP_PREFIX = "axcad-kernel-"  # jobs' temp dirs, removed if their worker is killed
-MAX_WORKERS = 2
+MAX_WORKERS = workers(2)  # AXCAD_WORKERS=1 on a 512 MB host (core/idle_pool.py)
 _pool: ProcessPoolExecutor | None = None
 _lock = threading.Lock()
 # no more jobs in flight than workers: a job's timeout then measures its own run, never the wait
@@ -64,6 +65,18 @@ def _get() -> ProcessPoolExecutor:
         return _pool
 
 
+def _release() -> None:
+    """No job in flight (IdleRelease): let the workers exit and give their memory back."""
+    global _pool
+    with _lock:
+        pool, _pool = _pool, None
+    if pool is not None:
+        pool.shutdown(wait=False)
+
+
+_idle = IdleRelease(_release)
+
+
 def _reset(pool: ProcessPoolExecutor) -> None:
     global _pool
     with _lock:
@@ -87,6 +100,7 @@ def _reset(pool: ProcessPoolExecutor) -> None:
 def run_kernel(fn: Callable[..., Any], *args: Any, timeout_s: float = TIMEOUT_S) -> Any:
     if not _slots.acquire(timeout=timeout_s):  # busy: give up waiting, kill nobody
         raise GeomError("SERVER_BUSY", "Geometry kernel busy, retry later", 503)
+    _idle.begin()
     try:
         pool = _get()
         try:
@@ -98,4 +112,5 @@ def run_kernel(fn: Callable[..., Any], *args: Any, timeout_s: float = TIMEOUT_S)
             _reset(pool)
             raise GeomError("GEOM_KERNEL_TIMEOUT", "Geometry kernel timed out", 422) from None
     finally:
+        _idle.end()
         _slots.release()

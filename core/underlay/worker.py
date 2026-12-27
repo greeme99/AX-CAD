@@ -17,6 +17,8 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from concurrent.futures.process import BrokenProcessPool
 from typing import Any
 
+from core.idle_pool import IdleRelease, workers
+
 from . import UnderlayError
 
 try:  # POSIX only
@@ -24,7 +26,7 @@ try:  # POSIX only
 except ImportError:  # pragma: no cover - Windows has the Job Object limits of the installer
     resource = None  # type: ignore[assignment]
 
-WORKERS = 2
+WORKERS = workers(2)  # AXCAD_WORKERS (core/idle_pool.py)
 MEMORY_BYTES = 3 * 1024**3
 CPU_SECONDS = 120  # a runaway parse ends itself, whatever the caller's timeout does
 MAX_FILES = 64
@@ -80,7 +82,17 @@ def reset() -> None:
     pool.shutdown(wait=False, cancel_futures=True)
 
 
+def _release() -> None:
+    """No call in flight (IdleRelease): let the workers exit and give their memory back."""
+    global _pool
+    with _lock:
+        pool, _pool = _pool, None
+    if pool is not None:
+        pool.shutdown(wait=False)
+
+
 _slots = threading.BoundedSemaphore(WORKERS)
+_idle = IdleRelease(_release)
 
 
 def run(func: Callable[..., Any], *args: Any, timeout_s: float = 30) -> Any:
@@ -91,9 +103,11 @@ def run(func: Callable[..., Any], *args: Any, timeout_s: float = 30) -> Any:
         raise UnderlayError(
             "UNDERLAY_BUSY", "처리 대기열이 가득 찼습니다. 잠시 뒤 다시 시도하세요", 503
         )
+    _idle.begin()
     try:
         return _run(func, args, timeout_s)
     finally:
+        _idle.end()
         _slots.release()
 
 
