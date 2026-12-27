@@ -20,19 +20,28 @@ from sqlalchemy import select
 from backend.api.auth import CurrentUser, Db, get_document, need
 from backend.api.common import ApiError, body
 from backend.db.models import CaeStudy, Feature
-from core.cae.buckling import solve_buckling
-from core.cae.contact import ContactBodySpec, ContactPairSpec, solve_contact_assembly
-from core.cae.faces import attach_faces
-from core.cae.fea import solve_linear_static
-from core.cae.mesh import CaeError, generate_tet4_mesh
-from core.cae.modal import solve_modal
-from core.cae.nonlinear import solve_nonlinear_elastoplastic
-from core.cae.tet10 import solve_tet10_static, upgrade_tet4_to_tet10
-from core.cae.thermal import solve_thermal_and_stress, solve_transient_thermal
 from core.geometry.errors import GeomError
+from core.geometry.worker import Job, run_kernel
 
 router = APIRouter(tags=["cae"])
 DISCLAIMER_KO = "선형 정적 근사 해석 참고용 (Linear Static Approximation - Reference Only)"
+# meshing and solving run in a kernel worker: with OCCT, gmsh and a big mesh in the API process
+# the 512 MB host went past its limit (12/28, a 6 m balcony slab at 100 mm)
+SOLVE_JOB = Job("core.cae.study:solve_job")
+SOLVE_TIMEOUT_S = 300
+_NUMBERS = (
+    "youngs_modulus_mpa",
+    "poissons_ratio",
+    "yield_strength_mpa",
+    "density_kg_m3",
+    "thermal_conductivity_w_mk",
+    "thermal_expansion_1_k",
+    "ambient_temp_c",
+    "specific_heat_j_kgk",
+    "tangent_modulus_mpa",
+    "time_end_s",
+    "mesh_size_mm",
+)
 
 
 def _var() -> Path:
@@ -178,226 +187,51 @@ def solve_cae_study(
     get_document(db, user, row.document_id, True)
     need(user, "DESIGNER", "ESTIMATOR")
 
-    shape = None
-    box_dims: tuple[float, float, float] | None = None
+    brep: bytes | None = None
+    box_dims: list[float] | None = None
     if payload and payload.box_dims:
-        box_dims = (
-            float(payload.box_dims[0]),
-            float(payload.box_dims[1]),
-            float(payload.box_dims[2]),
-        )
+        box_dims = [float(v) for v in payload.box_dims]
     elif row.feature_id is not None:
         feat = db.get(Feature, row.feature_id)
         if feat is None or feat.document_id != row.document_id or feat.status != "OK":
             raise ApiError(422, "CAE_NO_BREP", "해석 대상 3D 피처 형상을 찾을 수 없습니다")
         try:
-            from core.geometry.serialize import from_brep
-
-            shape = from_brep(_feature_brep(db, feat, {}))
+            brep = _feature_brep(db, feat, {})
         except GeomError as e:
             raise ApiError(422, e.code, str(e)) from e
     else:
         raise ApiError(422, "CAE_NO_BREP", "feature_id 또는 box_dims가 필요합니다")
 
-    try:
-        mesh = generate_tet4_mesh(
-            shape,
-            float(row.mesh_size_mm),
-            box_dims=box_dims,
-        )
-        # 12/23: faces picked in the 3D view become the faces themselves for node selection
-        restraints = attach_faces(shape, row.restraints or [], float(row.mesh_size_mm))
-        loads = attach_faces(shape, row.loads or [], float(row.mesh_size_mm))
-        summary: dict[str, Any] = {}
-        result_payload: dict[str, Any]
-        if row.analysis_type == "MODAL":
-            m_res, t10 = solve_modal(
-                mesh,
-                youngs_modulus_mpa=float(row.youngs_modulus_mpa),
-                poissons_ratio=float(row.poissons_ratio),
-                density_kg_m3=float(row.density_kg_m3),
-                restraints=restraints,
-                mode_count=row.mode_count,
-            )
-            result_payload = m_res.to_dict(t10)
-            row.node_count = m_res.node_count
-            row.element_count = m_res.element_count
-            summary = {"frequencies_hz": result_payload["frequencies_hz"]}
-        elif row.analysis_type == "BUCKLING":
-            b_res, t10 = solve_buckling(
-                mesh,
-                youngs_modulus_mpa=float(row.youngs_modulus_mpa),
-                poissons_ratio=float(row.poissons_ratio),
-                restraints=restraints,
-                loads=loads,
-                mode_count=row.mode_count,
-            )
-            result_payload = b_res.to_dict(t10)
-            row.node_count = b_res.node_count
-            row.element_count = b_res.element_count
-            summary = {"buckling_factors": result_payload["buckling_factors"]}
-        elif row.analysis_type in ("THERMAL", "THERMAL_STRUCTURAL"):
-            th_res = solve_thermal_and_stress(
-                mesh,
-                thermal_conductivity_w_mk=float(row.thermal_conductivity_w_mk),
-                thermal_bcs=row.thermal_bcs,
-                ambient_temp_c=float(row.ambient_temp_c),
-                coupled_structural=(row.analysis_type == "THERMAL_STRUCTURAL"),
-                youngs_modulus_mpa=float(row.youngs_modulus_mpa),
-                poissons_ratio=float(row.poissons_ratio),
-                yield_strength_mpa=float(row.yield_strength_mpa),
-                thermal_expansion_1_k=float(row.thermal_expansion_1_k),
-                restraints=restraints,
-            )
-            result_payload = th_res.to_dict(mesh)
-            row.node_count = th_res.node_count
-            row.element_count = th_res.element_count
-            if th_res.max_disp_mm is not None:
-                row.max_disp_mm = Decimal(f"{th_res.max_disp_mm:.6f}")
-            if th_res.max_von_mises_mpa is not None:
-                row.max_von_mises_mpa = Decimal(f"{th_res.max_von_mises_mpa:.4f}")
-            if th_res.min_safety_factor is not None:
-                row.min_safety_factor = Decimal(f"{th_res.min_safety_factor:.4f}")
-            summary = {
-                "min_temp_c": round(th_res.min_temp_c, 4),
-                "max_temp_c": round(th_res.max_temp_c, 4),
-            }
-        elif row.analysis_type == "TRANSIENT_THERMAL":
-            tr_res = solve_transient_thermal(
-                mesh,
-                thermal_conductivity_w_mk=float(row.thermal_conductivity_w_mk),
-                density_kg_m3=float(row.density_kg_m3),
-                specific_heat_j_kgk=float(row.specific_heat_j_kgk),
-                ambient_temp_c=float(row.ambient_temp_c),
-                thermal_bcs=row.thermal_bcs,
-                time_end_s=float(row.time_end_s),
-                time_steps=row.time_steps,
-            )
-            result_payload = tr_res.to_dict(mesh)
-            row.node_count = tr_res.node_count
-            row.element_count = tr_res.element_count
-            summary = {
-                "min_temp_c": round(tr_res.min_temp_c, 4),
-                "max_temp_c": round(tr_res.max_temp_c, 4),
-                "time_steps": row.time_steps,
-            }
-        elif row.analysis_type == "NONLINEAR_STATIC":
-            nl_res = solve_nonlinear_elastoplastic(
-                mesh,
-                youngs_modulus_mpa=float(row.youngs_modulus_mpa),
-                poissons_ratio=float(row.poissons_ratio),
-                yield_strength_mpa=float(row.yield_strength_mpa),
-                tangent_modulus_mpa=float(row.tangent_modulus_mpa),
-                restraints=restraints,
-                loads=loads,
-            )
-            result_payload = nl_res.to_dict(mesh)
-            row.node_count = nl_res.node_count
-            row.element_count = nl_res.element_count
-            row.max_disp_mm = Decimal(f"{nl_res.max_disp_mm:.6f}")
-            row.max_von_mises_mpa = Decimal(f"{nl_res.max_von_mises_mpa:.4f}")
-            row.min_safety_factor = Decimal(
-                f"{(float(row.yield_strength_mpa) / nl_res.max_von_mises_mpa if nl_res.max_von_mises_mpa > 1e-9 else 999.0):.4f}"
-            )
-            summary = {
-                "max_plastic_strain": round(nl_res.max_plastic_strain, 6),
-                "converged": nl_res.converged,
-                "total_nr_iterations": nl_res.total_nr_iterations,
-            }
-        elif row.analysis_type == "CONTACT":
-            # Split single box into two touching halves along X when solved from box_dims
-            mesh_b = generate_tet4_mesh(
-                shape,
-                float(row.mesh_size_mm),
-                box_dims=box_dims,
-            )
-            dx = float(mesh.bbox_max[0] - mesh.bbox_min[0])
-            mesh_b.nodes = mesh_b.nodes.copy()
-            mesh_b.nodes[:, 0] += dx
-            mesh_b.bbox_min = (mesh_b.bbox_min[0] + dx, mesh_b.bbox_min[1], mesh_b.bbox_min[2])
-            mesh_b.bbox_max = (mesh_b.bbox_max[0] + dx, mesh_b.bbox_max[1], mesh_b.bbox_max[2])
-            ctype = (
-                str(row.contact_pairs[0].get("contact_type", "BONDED"))
-                if row.contact_pairs
-                else "BONDED"
-            )
-            c_res = solve_contact_assembly(
-                [
-                    ContactBodySpec(
-                        "BodyA",
-                        mesh,
-                        float(row.youngs_modulus_mpa),
-                        float(row.poissons_ratio),
-                        float(row.yield_strength_mpa),
-                    ),
-                    ContactBodySpec(
-                        "BodyB",
-                        mesh_b,
-                        float(row.youngs_modulus_mpa),
-                        float(row.poissons_ratio),
-                        float(row.yield_strength_mpa),
-                    ),
-                ],
-                [ContactPairSpec(0, 1, contact_type=ctype, normal=(1.0, 0.0, 0.0))],
-                restraints=restraints,
-                loads=loads,
-            )
-            result_payload = c_res.to_dict()
-            row.node_count = c_res.total_nodes
-            row.element_count = c_res.total_elements
-            row.max_disp_mm = Decimal(f"{c_res.max_disp_mm:.6f}")
-            row.max_von_mises_mpa = Decimal(f"{c_res.max_von_mises_mpa:.4f}")
-            summary = {
-                "active_contact_nodes": c_res.active_contact_nodes,
-                "iterations": c_res.iterations,
-                "converged": c_res.converged,
-            }
-        elif row.element_order == 2:
-            t10 = upgrade_tet4_to_tet10(mesh)
-            res = solve_tet10_static(
-                t10,
-                youngs_modulus_mpa=float(row.youngs_modulus_mpa),
-                poissons_ratio=float(row.poissons_ratio),
-                yield_strength_mpa=float(row.yield_strength_mpa),
-                restraints=restraints,
-                loads=loads,
-            )
-            result_payload = {
-                "node_count": res.node_count,
-                "element_count": res.element_count,
-                "max_disp_mm": round(res.max_disp_mm, 6),
-                "max_von_mises_mpa": round(res.max_von_mises_mpa, 4),
-                "min_safety_factor": round(res.min_safety_factor, 4),
-                "nodes": t10.nodes.round(5).tolist(),
-                "displacements_mm": res.displacements_mm.round(6).tolist(),
-                "von_mises_mpa": res.nodal_von_mises_mpa.round(4).tolist(),
-                "safety_factor": res.nodal_safety_factor.round(4).tolist(),
-            }
-            row.node_count = res.node_count
-            row.element_count = res.element_count
-            row.max_disp_mm = Decimal(f"{res.max_disp_mm:.6f}")
-            row.max_von_mises_mpa = Decimal(f"{res.max_von_mises_mpa:.4f}")
-            row.min_safety_factor = Decimal(f"{res.min_safety_factor:.4f}")
-        else:
-            res = solve_linear_static(
-                mesh,
-                youngs_modulus_mpa=float(row.youngs_modulus_mpa),
-                poissons_ratio=float(row.poissons_ratio),
-                yield_strength_mpa=float(row.yield_strength_mpa),
-                restraints=restraints,
-                loads=loads,
-            )
-            result_payload = res.to_dict(mesh)
-            row.node_count = res.node_count
-            row.element_count = res.element_count
-            row.max_disp_mm = Decimal(f"{res.max_disp_mm:.6f}")
-            row.max_von_mises_mpa = Decimal(f"{res.max_von_mises_mpa:.4f}")
-            row.min_safety_factor = Decimal(f"{res.min_safety_factor:.4f}")
-    except CaeError as e:
+    spec: dict[str, Any] = {
+        "brep": brep,
+        "box_dims": box_dims,
+        "analysis_type": row.analysis_type,
+        "element_order": row.element_order,
+        "mode_count": row.mode_count,
+        "time_steps": row.time_steps,
+        "restraints": row.restraints or [],
+        "loads": row.loads or [],
+        "thermal_bcs": row.thermal_bcs,
+        "contact_pairs": row.contact_pairs or [],
+        **{k: float(getattr(row, k)) for k in _NUMBERS},
+    }
+    out = run_kernel(SOLVE_JOB, spec, timeout_s=SOLVE_TIMEOUT_S)  # GeomError: main.py handler
+    if "error" in out:
         row.status = "ERROR"
-        row.error_code = e.code
+        row.error_code = out["error"]["code"]
         db.commit()
-        raise ApiError(422, e.code, e.message) from e
+        raise ApiError(422, out["error"]["code"], out["error"]["message"])
+    result_payload = out["result"]
+    summary: dict[str, Any] = out["summary"]
+    row.node_count = out["node_count"]
+    row.element_count = out["element_count"]
+    for key, fmt in (
+        ("max_disp_mm", ".6f"),
+        ("max_von_mises_mpa", ".4f"),
+        ("min_safety_factor", ".4f"),
+    ):
+        if out[key] is not None:
+            setattr(row, key, Decimal(f"{out[key]:{fmt}}"))
 
     out_dir = _var() / "cae" / str(row.study_id)
     out_dir.mkdir(parents=True, exist_ok=True)
