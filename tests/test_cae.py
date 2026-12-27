@@ -175,3 +175,94 @@ def test_cae_api_and_pdf_report_disclaimer(client, world) -> None:
     meta_title = str(reader.metadata.title or "") if reader.metadata else ""
     page_text = reader.pages[0].extract_text() or ""
     assert "선형 정적 근사 해석 참고용" in (page_text + meta_title)
+
+
+@pytest.mark.parametrize(
+    ("kind", "extra", "key"),
+    [
+        ("MODAL", {"mode_count": 3}, "frequencies_hz"),
+        ("BUCKLING", {"mode_count": 2}, "buckling_factors"),
+        (
+            "THERMAL_STRUCTURAL",
+            {
+                "thermal_bcs": [
+                    {
+                        "type": "FIXED_TEMP",
+                        "face_ref": {"axis": "x", "value": 200.0},
+                        "temperature_c": 80.0,
+                    }
+                ]
+            },
+            "max_temp_c",
+        ),
+        (
+            "TRANSIENT_THERMAL",
+            {
+                "time_steps": 3,
+                "time_end_s": 30.0,
+                "thermal_bcs": [
+                    {
+                        "type": "FIXED_TEMP",
+                        "face_ref": {"axis": "x", "value": 200.0},
+                        "temperature_c": 80.0,
+                    }
+                ],
+            },
+            "time_steps",
+        ),
+        ("NONLINEAR_STATIC", {}, "converged"),
+        ("CONTACT", {"contact_pairs": [{"contact_type": "BONDED"}]}, "converged"),
+        ("STATIC", {"element_order": 2}, None),
+    ],
+)
+def test_cae_every_kind_solves_in_the_kernel_worker(client, world, kind, extra, key) -> None:
+    """12/28: the solve moved out of the API process (core/cae/study.py); each analysis kind
+    still comes back SOLVED with its summary."""
+    h = world.h["designer"]
+    st = client.post(
+        f"/api/documents/{world.doc}/cae/studies",
+        headers=h,
+        json={
+            "analysis_type": kind,
+            "mesh_size_mm": 10.0,
+            "restraints": [{"axis": "x", "value": 0.0}],
+            "loads": [
+                {
+                    "type": "FORCE",
+                    "face_ref": {"axis": "x", "value": 200.0},
+                    "vector_n": [0.0, 0.0, -100.0],
+                }
+            ],
+            **extra,
+        },
+    )
+    assert st.status_code == 201, st.text
+    r = client.post(
+        f"/api/cae/studies/{st.json()['data']['study_id']}/solve",
+        headers=h,
+        json={"box_dims": [200.0, 20.0, 10.0]},
+    )
+    assert r.status_code == 200, r.text
+    data = r.json()["data"]
+    assert data["status"] == "SOLVED" and data["node_count"] > 0
+    if key:
+        assert key in data["summary_metrics"]
+    else:
+        assert data["max_disp_mm"] > 0
+
+
+def test_cae_mesh_error_from_the_worker_marks_the_study(client, world) -> None:
+    h = world.h["designer"]
+    st = client.post(
+        f"/api/documents/{world.doc}/cae/studies",
+        headers=h,
+        json={"mesh_size_mm": 1.0, "restraints": [{"axis": "x", "value": 0.0}]},
+    )
+    sid = st.json()["data"]["study_id"]
+    r = client.post(
+        f"/api/cae/studies/{sid}/solve", headers=h, json={"box_dims": [500.0, 500.0, 500.0]}
+    )
+    assert r.status_code == 422
+    assert r.json()["error"]["code"] == "CAE_MESH_LIMIT_EXCEEDED"
+    got = client.get(f"/api/cae/studies/{sid}", headers=h).json()["data"]
+    assert got["status"] == "ERROR"

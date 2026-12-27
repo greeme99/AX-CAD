@@ -80,16 +80,17 @@ def test_idle_kernel_pool_gives_its_worker_back(monkeypatch):
 
 def test_api_process_never_loads_occt():
     """12/27: importing the 3D routes pulled OCCT (~270 MB) into the API process for good; the
-    kernel runs only in workers, which give their memory back when idle."""
+    kernel runs only in workers, which give their memory back when idle. 12/28: so does CAE
+    meshing (gmsh), which took the 512 MB host past its limit."""
     import os
     import subprocess
     import sys
 
     code = (
-        "import sys, backend.api.main, backend.api.routes_model\n"
+        "import sys, backend.api.main, backend.api.routes_model, backend.api.routes_cae\n"
         "from backend.api.routes_model import pad_job\n"
         "import pickle; pickle.dumps(pad_job)\n"
-        "print(sorted(m for m in sys.modules if m.split('.')[0] == 'OCP')[:3])"
+        "print(sorted(m for m in sys.modules if m.split('.')[0] in ('OCP', 'gmsh'))[:3])"
     )
     env = {**os.environ, "PYTHONPATH": "."}
     out = subprocess.run(
