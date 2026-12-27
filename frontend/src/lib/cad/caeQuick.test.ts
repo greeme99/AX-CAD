@@ -19,12 +19,6 @@ describe("defaultMesh", () => {
     expect(defaultMesh({ min: [0, 0, 0], max: [5, 5, 5] })).toBe(1);
     expect(defaultMesh({ min: [0, 0, 0], max: [5000, 5, 5] })).toBe(50);
   });
-  it("is no coarser than a thin wall (2 × volume / area)", () => {
-    const caseBox = { min: [0, 0, 0] as [number, number, number], max: [120, 80, 30] as [number, number, number] };
-    expect(defaultMesh(caseBox, { volume_mm3: 43861, surface_area_mm2: 44246 })).toBe(2); // 2 mm walls: 1.98 mm
-    expect(defaultMesh(caseBox, { volume_mm3: 288000, surface_area_mm2: 31200 })).toBe(12); // solid: a tenth
-    expect(defaultMesh(caseBox, { volume_mm3: null, surface_area_mm2: null })).toBe(12);
-  });
 });
 
 describe("studyBody", () => {

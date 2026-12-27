@@ -201,6 +201,8 @@ def _solve(p: dict[str, Any]) -> dict[str, Any]:
         out["max_disp_mm"] = lin.max_disp_mm
         out["max_von_mises_mpa"] = lin.max_von_mises_mpa
         out["min_safety_factor"] = lin.min_safety_factor
+    if mesh.size_mm is not None and mesh.size_mm < size - 1e-9:  # refined to hold a thin wall
+        out["summary"]["mesh_size_used_mm"] = mesh.size_mm
     for k in ("max_disp_mm", "max_von_mises_mpa", "min_safety_factor"):
         if out[k] is not None:
             out[k] = float(out[k])

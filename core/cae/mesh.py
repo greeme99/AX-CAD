@@ -24,6 +24,8 @@ MAX_ELEMENTS = 400_000
 # face with the main piece are dropped when few, and a grid that misses the body is refused.
 STRAY_SHARE = 0.02  # at most this share of the tets may hang off the main piece by an edge or node
 VOLUME_TOL = 0.3  # the kept tets' volume within 30 % of the body's
+REFINE = 0.75  # such a grid is retried this much finer, up to REFINE_TRIES times within the limits
+REFINE_TRIES = 6
 
 
 class CaeError(Exception):
@@ -42,6 +44,7 @@ class TetMesh:
     bbox_min: tuple[float, float, float]
     bbox_max: tuple[float, float, float]
     is_box: bool = False
+    size_mm: float | None = None  # the grid size used, smaller than asked when refined
 
     @property
     def node_count(self) -> int:
@@ -242,36 +245,42 @@ def _solids(shape: TopoDS_Shape) -> int:
     return n
 
 
-def _too_coarse(size: float, vol: float, shape: TopoDS_Shape, why: str) -> CaeError:
+def _too_coarse(asked: float, last: float, vol: float, shape: TopoDS_Shape, why: str) -> CaeError:
     props = GProp_GProps()
     BRepGProp.SurfaceProperties_s(shape, props)
     area = float(props.Mass())
-    thin = 2.0 * vol / area if area > 0 else size  # a thin wall's thickness is about 2V/A
-    hint = max(0.5, round(thin * 2) / 2)
+    thin = 2.0 * vol / area if area > 0 else last  # a thin wall's thickness is about 2V/A
+    hint = max(0.5, round(min(thin, last * REFINE) * 2) / 2)
+    tried = f"{asked:g} mm" if last == asked else f"{asked:g} mm부터 {last:g} mm까지 줄여도"
     return CaeError(
         "CAE_MESH_TOO_COARSE",
-        f"요소 크기 {size:g} mm가 형상의 얇은 부분(약 {thin:.1f} mm)보다 커서 {why}. "
-        f"요소 크기를 {hint:g} mm 정도로 줄여 다시 해석하세요.",
+        f"요소 크기 {tried} {why}. 형상의 얇은 부분(벽·이)이 요소보다 작습니다. "
+        f"요소 크기를 {hint:g} mm 이하로 줄여 다시 해석하세요.",
     )
 
 
 def _main_piece(
-    elements: np.ndarray, nodes: np.ndarray, shape: TopoDS_Shape, vol: float, size: float
-) -> np.ndarray:
+    elements: np.ndarray, nodes: np.ndarray, shape: TopoDS_Shape, vol: float
+) -> tuple[np.ndarray | None, str]:
+    """The tets of the main piece, or None and why the grid misses the body."""
     if _solids(shape) == 1:
         labels = _face_pieces(elements)
         counts = np.bincount(labels)
         main = int(counts.argmax())
         if counts[main] < (1.0 - STRAY_SHARE) * elements.shape[0]:
-            pieces = int(counts.size)
-            raise _too_coarse(size, vol, shape, f"요소망이 {pieces}조각으로 끊어졌습니다")
+            return None, f"요소망이 {counts.size}조각으로 끊어졌습니다"
         elements = elements[labels == main]
     got = float(_tet_volumes(nodes, elements).sum())
     if vol > 0 and abs(got - vol) > VOLUME_TOL * vol:
-        raise _too_coarse(
-            size, vol, shape, f"요소망이 형상 부피의 {100 * got / vol:.0f}%만 담았습니다"
-        )
-    return elements
+        return None, f"요소망이 형상 부피의 {100 * got / vol:.0f}%만 담았습니다"
+    return elements, ""
+
+
+def _over_limit(lx: float, ly: float, lz: float, size: float) -> bool:
+    nx = max(2, math.ceil(lx / size))
+    ny = max(2, math.ceil(ly / size))
+    nz = max(2, math.ceil(lz / size))
+    return (nx + 1) * (ny + 1) * (nz + 1) > MAX_NODES or 6 * nx * ny * nz > MAX_ELEMENTS
 
 
 def generate_tet4_mesh(
@@ -307,10 +316,7 @@ def generate_tet4_mesh(
         raise CaeError("CAE_MESH_FAILED", "degenerate 3D bounding box")
 
     # Fast check before allocating
-    nx = max(2, math.ceil(lx / mesh_size_mm))
-    ny = max(2, math.ceil(ly / mesh_size_mm))
-    nz = max(2, math.ceil(lz / mesh_size_mm))
-    if (nx + 1) * (ny + 1) * (nz + 1) > MAX_NODES or 6 * nx * ny * nz > MAX_ELEMENTS:
+    if _over_limit(lx, ly, lz, float(mesh_size_mm)):
         raise CaeError(
             "CAE_MESH_LIMIT_EXCEEDED",
             f"mesh_size_mm ({mesh_size_mm}) exceeds MAX_NODES ({MAX_NODES}) / MAX_ELEMENTS ({MAX_ELEMENTS})",
@@ -322,29 +328,37 @@ def generate_tet4_mesh(
     vol = float(props.Mass())
     box_vol = lx * ly * lz
     if abs(vol - box_vol) <= 1e-3 * box_vol:
-        return _kuhn_box_mesh(xmin, ymin, zmin, xmax, ymax, zmax, float(mesh_size_mm))
+        box_mesh = _kuhn_box_mesh(xmin, ymin, zmin, xmax, ymax, zmax, float(mesh_size_mm))
+        box_mesh.size_mm = float(mesh_size_mm)
+        return box_mesh
 
-    # General B-Rep solid: start from Kuhn grid and keep tetrahedra whose centroid is inside the solid
-    full = _kuhn_box_mesh(xmin, ymin, zmin, xmax, ymax, zmax, float(mesh_size_mm))
-    centroids = full.nodes[full.elements].mean(axis=1)
+    # General B-Rep solid: start from Kuhn grid and keep tetrahedra whose centroid is inside the
+    # solid; a grid too coarse for a thin wall or a gear's teeth is retried finer (12/28)
     clf = BRepClass3d_SolidClassifier(shape)
-    keep = np.zeros(full.elements.shape[0], dtype=bool)
-    for i, (cx, cy, cz) in enumerate(centroids):
-        clf.Perform(gp_Pnt(float(cx), float(cy), float(cz)), 1e-4)
-        keep[i] = clf.State() in (TopAbs_IN, TopAbs_ON)
-
-    kept_elems = full.elements[keep]
-    if kept_elems.shape[0] == 0:
-        raise CaeError("CAE_MESH_FAILED", "no tetrahedral elements inside solid")
-    kept_elems = _main_piece(kept_elems, full.nodes, shape, vol, float(mesh_size_mm))
-
-    used_nodes, inv = np.unique(kept_elems, return_inverse=True)
-    compact_nodes = full.nodes[used_nodes]
-    compact_elems = inv.reshape(kept_elems.shape).astype(np.int32)
-    return TetMesh(
-        nodes=compact_nodes,
-        elements=compact_elems,
-        bbox_min=(xmin, ymin, zmin),
-        bbox_max=(xmax, ymax, zmax),
-        is_box=False,
-    )
+    asked = size = last = float(mesh_size_mm)
+    for _ in range(REFINE_TRIES + 1):
+        full = _kuhn_box_mesh(xmin, ymin, zmin, xmax, ymax, zmax, size)
+        centroids = full.nodes[full.elements].mean(axis=1)
+        keep = np.zeros(full.elements.shape[0], dtype=bool)
+        for i, (cx, cy, cz) in enumerate(centroids):
+            clf.Perform(gp_Pnt(float(cx), float(cy), float(cz)), 1e-4)
+            keep[i] = clf.State() in (TopAbs_IN, TopAbs_ON)
+        kept_elems: np.ndarray | None = full.elements[keep]
+        why = "요소망 안에 사면체가 하나도 없습니다"
+        if kept_elems is not None and kept_elems.shape[0]:
+            kept_elems, why = _main_piece(kept_elems, full.nodes, shape, vol)
+            if kept_elems is not None:
+                used_nodes, inv = np.unique(kept_elems, return_inverse=True)
+                return TetMesh(
+                    nodes=full.nodes[used_nodes],
+                    elements=inv.reshape(kept_elems.shape).astype(np.int32),
+                    bbox_min=(xmin, ymin, zmin),
+                    bbox_max=(xmax, ymax, zmax),
+                    is_box=False,
+                    size_mm=size,
+                )
+        last, size = size, round(size * REFINE, 2)
+        if _over_limit(lx, ly, lz, size):
+            why += " (더 작은 요소는 요소 수 한도를 넘습니다)"
+            break
+    raise _too_coarse(asked, last, vol, shape, why)

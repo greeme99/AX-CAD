@@ -154,6 +154,9 @@ def tet10_shape_and_dnat(
     return n, dn
 
 
+ASSEMBLY_CHUNK = 500
+
+
 def assemble_tet10_stiffness_and_mass(
     mesh: Tet10Mesh,
     *,
@@ -170,10 +173,35 @@ def assemble_tet10_stiffness_and_mass(
     # Convert kg/m^3 -> ton/mm^3 (1e-12) so K (N/mm) & M (ton = N*s^2/mm) yield rad^2/s^2
     rho = float(density_kg_m3) * 1e-12
 
-    el_coords = mesh.nodes[mesh.elements]  # (M, 10, 3)
+    # 12/28: assemble in chunks of elements: the (M, 30, 30) element matrices and their COO
+    # triplets took ~240 MB for a 5,600-tet gear, five times the finished K and M
+    k_global = sparse.csr_matrix((n_dof, n_dof))
+    m_global = sparse.csr_matrix((n_dof, n_dof)) if include_mass else None
+    for lo in range(0, n_elems, ASSEMBLY_CHUNK):
+        part = mesh.elements[lo : lo + ASSEMBLY_CHUNK]
+        ke, me = _element_matrices(mesh.nodes[part], d_mat, rho, include_mass)
+        el_dofs = (3 * part[:, :, None] + np.arange(3)[None, None, :]).reshape(len(part), 30)
+        rows = np.repeat(el_dofs, 30, axis=1).ravel()
+        cols = np.tile(el_dofs, (1, 30)).ravel()
+        k_global = (
+            k_global + sparse.coo_matrix((ke.ravel(), (rows, cols)), shape=(n_dof, n_dof)).tocsr()
+        )
+        if m_global is not None and me is not None:
+            m_global = (
+                m_global
+                + sparse.coo_matrix((me.ravel(), (rows, cols)), shape=(n_dof, n_dof)).tocsr()
+            )
+    return k_global.tocsr(), (m_global.tocsr() if m_global is not None else None)
+
+
+def _element_matrices(
+    el_coords: np.ndarray, d_mat: np.ndarray, rho: float, include_mass: bool
+) -> tuple[np.ndarray, np.ndarray | None]:
+    """Element stiffness (and consistent mass) matrices (M, 30, 30) of the elements whose node
+    coordinates are el_coords (M, 10, 3)."""
+    n_elems = el_coords.shape[0]
     ke_all = np.zeros((n_elems, 30, 30), dtype=np.float64)
     me_all = np.zeros((n_elems, 30, 30), dtype=np.float64) if include_mass else None
-
     for l0, l1, l2, l3 in _GAUSS_PTS:
         n_vec, dn_nat = tet10_shape_and_dnat(l0, l1, l2, l3)
         # Jacobian J_g = d(x,y,z)/d(l1,l2,l3): (M, 3, 3) where J[m, a, b] = sum_i dn_nat[i, a] * x[m, i, b]
@@ -210,21 +238,7 @@ def assemble_tet10_stiffness_and_mass(
             for c in range(3):
                 me_all[:, c::3, c::3] += w_m[:, None, None] * nn[None, :, :]
 
-    el_dofs = np.empty((n_elems, 30), dtype=np.int32)
-    for a in range(10):
-        el_dofs[:, 3 * a] = 3 * mesh.elements[:, a]
-        el_dofs[:, 3 * a + 1] = 3 * mesh.elements[:, a] + 1
-        el_dofs[:, 3 * a + 2] = 3 * mesh.elements[:, a] + 2
-
-    rows = np.repeat(el_dofs, 30, axis=1).ravel()
-    cols = np.tile(el_dofs, (1, 30)).ravel()
-    k_global = sparse.coo_matrix((ke_all.ravel(), (rows, cols)), shape=(n_dof, n_dof)).tocsr()
-    m_global = (
-        sparse.coo_matrix((me_all.ravel(), (rows, cols)), shape=(n_dof, n_dof)).tocsr()
-        if me_all is not None
-        else None
-    )
-    return k_global, m_global
+    return ke_all, me_all
 
 
 def solve_tet10_static(

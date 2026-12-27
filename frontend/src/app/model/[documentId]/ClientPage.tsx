@@ -2130,7 +2130,6 @@ function Workbench({
           featureId={sel.feature_id}
           name={`#${sel.seq} ${sel.feature_type}`}
           bbox={meshes[key(sel)].bbox}
-          body={sel.metrics ?? undefined}
           onClose={() => setCae(false)}
           onShow={(result) => {
             setCamPath(null);

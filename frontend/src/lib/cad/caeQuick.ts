@@ -21,16 +21,10 @@ export function sideRef(b: BBox, side: Side): { axis: Axis; value: number } {
 }
 
 /** A mesh size that keeps a small body detailed and a big one solvable: a tenth of the largest
- * side, 1 to 50 mm (the API allows up to 500). 12/28: never coarser than a thin wall (about
- * 2 × volume / area), which the grid mesh would otherwise miss: a 2 mm-walled case at 12 mm
- * solved to 0 Hz. */
-export function defaultMesh(b: BBox, body?: { volume_mm3?: number | null; surface_area_mm2?: number | null }): number {
+ * side, 1 to 50 mm (the API allows up to 500). */
+export function defaultMesh(b: BBox): number {
   const big = Math.max(...[0, 1, 2].map((i) => b.max[i] - b.min[i]));
-  let size = Math.min(50, Math.max(1, big / 10));
-  const v = body?.volume_mm3 ?? 0;
-  const a = body?.surface_area_mm2 ?? 0;
-  if (v > 0 && a > 0) size = Math.min(size, Math.max(0.5, Math.round((4 * v) / a) / 2)); // 2V/A to the nearest 0.5
-  return Math.round(size * 10) / 10;
+  return Math.round(Math.min(50, Math.max(1, big / 10)) * 10) / 10;
 }
 
 export type Steel = { material_code: string; youngs_modulus_mpa: number; poissons_ratio: number; yield_strength_mpa: number; density_kg_m3: number; note?: string };
