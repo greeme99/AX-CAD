@@ -348,7 +348,11 @@ def _store(
     db.add(rev)
     db.flush()
     doc.current_revision_id, doc.status = revision_id, "DRAFT"
+    up = VAR_DIR / "uploads"
+    files = [out] + [up / f"{revision_id}{x}" for x in (".dxf", ".dwg", ".conv.json")]
+    staged = var_store.stage(db, VAR_DIR, files)  # 12/28: the row never outlives its files
     db.commit()
+    var_store.mark(staged)
     return _result(rev, payload)
 
 

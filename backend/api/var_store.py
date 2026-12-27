@@ -18,6 +18,7 @@ import os
 import threading
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
@@ -125,6 +126,40 @@ def sync(root: Path, eng: Engine) -> None:
             _seen[rel] = mtime
         for rel in gone:
             _seen.pop(rel, None)
+
+
+def stage(session: Any, root: Path, paths: list[Path]) -> list[tuple[str, float]]:
+    """12/28: copy these files up through the caller's own DB session, so they commit (or roll
+    back) together with the rows that point at them. The middleware's sync runs only after the
+    response; a host replaced in between (deploy, out of memory) kept the revision row and lost
+    its file for good. Call mark() with the result once the session has committed."""
+    if not enabled():
+        return []
+    done: list[tuple[str, float]] = []
+    for f in paths:
+        if not f.is_file():
+            continue
+        st = f.stat()
+        if st.st_size > MAX_BYTES:
+            continue  # stays disk-only, as in sync()
+        rel = f.relative_to(root).as_posix()
+        session.execute(
+            text(
+                "INSERT INTO var_files (path, data, mtime) VALUES (:p, :d, :m) "
+                "ON CONFLICT (path) DO UPDATE SET data = EXCLUDED.data, "
+                "mtime = EXCLUDED.mtime, updated_at = now()"
+            ),
+            {"p": rel, "d": f.read_bytes(), "m": st.st_mtime},
+        )
+        done.append((rel, st.st_mtime))
+    return done
+
+
+def mark(done: list[tuple[str, float]]) -> None:
+    """After the commit: sync() need not send these again."""
+    with _lock:
+        for rel, mtime in done:
+            _seen[rel] = mtime
 
 
 def reset() -> None:
