@@ -29,6 +29,20 @@ DISCLAIMER_KO = "선형 정적 근사 해석 참고용 (Linear Static Approximat
 # the 512 MB host went past its limit (12/28, a 6 m balcony slab at 100 mm)
 SOLVE_JOB = Job("core.cae.study:solve_job")
 SOLVE_TIMEOUT_S = 300
+# a worker killed for memory (the host's limit) or stopped at the timeout: say what to change
+_STOPPED = {
+    "GEOM_KERNEL_CRASH": (
+        "CAE_OUT_OF_MEMORY",
+        (
+            "해석이 서버 메모리를 넘어 멈췄습니다. 요소 크기를 키우거나 해석 범위를 줄여 다시 해 보세요."
+            " 고유진동수 해석은 같은 요소 크기의 정적 해석보다 메모리를 몇 배 더 씁니다."
+        ),
+    ),
+    "GEOM_KERNEL_TIMEOUT": (
+        "CAE_TIMEOUT",
+        f"해석이 {SOLVE_TIMEOUT_S // 60}분 안에 끝나지 않아 멈췄습니다. 요소 크기를 키워 다시 해 보세요.",
+    ),
+}
 _NUMBERS = (
     "youngs_modulus_mpa",
     "poissons_ratio",
@@ -215,7 +229,15 @@ def solve_cae_study(
         "contact_pairs": row.contact_pairs or [],
         **{k: float(getattr(row, k)) for k in _NUMBERS},
     }
-    out = run_kernel(SOLVE_JOB, spec, timeout_s=SOLVE_TIMEOUT_S)  # GeomError: main.py handler
+    try:
+        out = run_kernel(SOLVE_JOB, spec, timeout_s=SOLVE_TIMEOUT_S)
+    except GeomError as e:  # SERVER_BUSY and the rest: main.py handler
+        if e.code not in _STOPPED:
+            raise
+        row.status = "ERROR"
+        row.error_code = _STOPPED[e.code][0]
+        db.commit()
+        raise ApiError(422, *_STOPPED[e.code]) from None
     if "error" in out:
         row.status = "ERROR"
         row.error_code = out["error"]["code"]

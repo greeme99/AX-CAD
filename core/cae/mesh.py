@@ -13,11 +13,17 @@ from OCP.BRepClass3d import BRepClass3d_SolidClassifier
 from OCP.BRepGProp import BRepGProp
 from OCP.gp import gp_Pnt
 from OCP.GProp import GProp_GProps
-from OCP.TopAbs import TopAbs_IN, TopAbs_ON
+from OCP.TopAbs import TopAbs_IN, TopAbs_ON, TopAbs_SOLID
+from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS_Shape
 
 MAX_NODES = 100_000
 MAX_ELEMENTS = 400_000
+# 12/28 Playbook-03 E-2: a 2 mm-walled case at the default 12 mm grid kept 12 loose tets (6 % of
+# the volume) and at 4 mm a few tets hanging by an edge; both solved to 0 Hz. Tets that share no
+# face with the main piece are dropped when few, and a grid that misses the body is refused.
+STRAY_SHARE = 0.02  # at most this share of the tets may hang off the main piece by an edge or node
+VOLUME_TOL = 0.3  # the kept tets' volume within 30 % of the body's
 
 
 class CaeError(Exception):
@@ -196,6 +202,78 @@ def _kuhn_box_mesh(
     )
 
 
+def _face_pieces(elements: np.ndarray) -> np.ndarray:
+    """Label each tet by the piece it belongs to, tets being joined only through a shared face
+    (an edge or a node alone is a hinge: the solvers see a mechanism and report 0 Hz)."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    n = elements.shape[0]
+    faces = np.concatenate(
+        [
+            np.sort(elements[:, list(c)], axis=1)
+            for c in ((0, 1, 2), (0, 1, 3), (0, 2, 3), (1, 2, 3))
+        ]
+    )
+    owner = np.tile(np.arange(n), 4)
+    _, inv = np.unique(faces, axis=0, return_inverse=True)
+    order = np.argsort(inv.ravel(), kind="stable")
+    same = np.nonzero(inv.ravel()[order][1:] == inv.ravel()[order][:-1])[0]
+    a, b = owner[order][same], owner[order][same + 1]
+    adj = coo_matrix((np.ones(a.size), (a, b)), shape=(n, n))
+    return connected_components(adj, directed=False)[1]
+
+
+def _tet_volumes(nodes: np.ndarray, elements: np.ndarray) -> np.ndarray:
+    p = nodes[elements]
+    return (
+        np.abs(
+            np.einsum("ij,ij->i", np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), p[:, 3] - p[:, 0])
+        )
+        / 6.0
+    )
+
+
+def _solids(shape: TopoDS_Shape) -> int:
+    ex, n = TopExp_Explorer(shape, TopAbs_SOLID), 0
+    while ex.More():
+        n += 1
+        ex.Next()
+    return n
+
+
+def _too_coarse(size: float, vol: float, shape: TopoDS_Shape, why: str) -> CaeError:
+    props = GProp_GProps()
+    BRepGProp.SurfaceProperties_s(shape, props)
+    area = float(props.Mass())
+    thin = 2.0 * vol / area if area > 0 else size  # a thin wall's thickness is about 2V/A
+    hint = max(0.5, round(thin * 2) / 2)
+    return CaeError(
+        "CAE_MESH_TOO_COARSE",
+        f"요소 크기 {size:g} mm가 형상의 얇은 부분(약 {thin:.1f} mm)보다 커서 {why}. "
+        f"요소 크기를 {hint:g} mm 정도로 줄여 다시 해석하세요.",
+    )
+
+
+def _main_piece(
+    elements: np.ndarray, nodes: np.ndarray, shape: TopoDS_Shape, vol: float, size: float
+) -> np.ndarray:
+    if _solids(shape) == 1:
+        labels = _face_pieces(elements)
+        counts = np.bincount(labels)
+        main = int(counts.argmax())
+        if counts[main] < (1.0 - STRAY_SHARE) * elements.shape[0]:
+            pieces = int(counts.size)
+            raise _too_coarse(size, vol, shape, f"요소망이 {pieces}조각으로 끊어졌습니다")
+        elements = elements[labels == main]
+    got = float(_tet_volumes(nodes, elements).sum())
+    if vol > 0 and abs(got - vol) > VOLUME_TOL * vol:
+        raise _too_coarse(
+            size, vol, shape, f"요소망이 형상 부피의 {100 * got / vol:.0f}%만 담았습니다"
+        )
+    return elements
+
+
 def generate_tet4_mesh(
     shape: TopoDS_Shape | None = None,
     mesh_size_mm: float = 5.0,
@@ -258,6 +336,7 @@ def generate_tet4_mesh(
     kept_elems = full.elements[keep]
     if kept_elems.shape[0] == 0:
         raise CaeError("CAE_MESH_FAILED", "no tetrahedral elements inside solid")
+    kept_elems = _main_piece(kept_elems, full.nodes, shape, vol, float(mesh_size_mm))
 
     used_nodes, inv = np.unique(kept_elems, return_inverse=True)
     compact_nodes = full.nodes[used_nodes]

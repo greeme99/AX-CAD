@@ -76,8 +76,12 @@ def solve_modal(
     m_ff = m_global[free_dofs, :][:, free_dofs]
     k_req = min(mode_count, max(1, free_dofs.size - 2))
 
-    # Shift-invert around sigma=0.0 finds the smallest positive eigenvalues omega^2 accurately
-    eigvals, eigvecs = spla.eigsh(k_ff, k=k_req, M=m_ff, sigma=0.0, which="LM")
+    # Shift-invert around sigma=0.0 finds the smallest positive eigenvalues omega^2 accurately.
+    # 12/28: factor K with a symmetric fill-reducing order: eigsh's own splu (COLAMD) took ~360 MB
+    # more on a 2 mm-walled case at 3 mm and twice the time, for the same frequencies
+    lu = spla.splu(k_ff.tocsc(), permc_spec="MMD_AT_PLUS_A", options={"SymmetricMode": True})
+    op_inv = spla.LinearOperator(k_ff.shape, matvec=lu.solve, dtype=np.float64)
+    eigvals, eigvecs = spla.eigsh(k_ff, k=k_req, M=m_ff, sigma=0.0, which="LM", OPinv=op_inv)
     order = np.argsort(eigvals)
     eigvals = eigvals[order]
     eigvecs = eigvecs[:, order]

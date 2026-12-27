@@ -266,3 +266,49 @@ def test_cae_mesh_error_from_the_worker_marks_the_study(client, world) -> None:
     assert r.json()["error"]["code"] == "CAE_MESH_LIMIT_EXCEEDED"
     got = client.get(f"/api/cae/studies/{sid}", headers=h).json()["data"]
     assert got["status"] == "ERROR"
+
+
+def _thin_case():
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+
+    from core.geometry.dressup import fillet, shell
+
+    return shell(fillet(BRepPrimAPI_MakeBox(120, 80, 30).Shape(), 8.0, "VERTICAL"), 2.0, "TOP")
+
+
+def test_thin_wall_mesh_is_refused_when_the_grid_misses_it() -> None:
+    """12/28 Playbook-03 E-2: a 2 mm-walled case at the default 12 mm kept 12 loose tets and
+    solved to 0 Hz; now the size that would hold the wall is suggested instead."""
+    with pytest.raises(CaeError) as exc:
+        generate_tet4_mesh(_thin_case(), 12.0)
+    assert exc.value.code == "CAE_MESH_TOO_COARSE"
+    assert "2 mm" in exc.value.message
+
+
+def test_thin_wall_mesh_drops_tets_hanging_by_an_edge() -> None:
+    from core.cae.mesh import _face_pieces
+
+    mesh = generate_tet4_mesh(_thin_case(), 4.0)  # had 8 pieces: 0 Hz modes
+    assert int(_face_pieces(mesh.elements).max()) == 0
+
+
+def test_cae_worker_killed_reads_as_out_of_memory(client, world, monkeypatch) -> None:
+    from backend.api import routes_cae
+    from core.geometry.errors import GeomError
+
+    def killed(*_a, **_k):
+        raise GeomError("GEOM_KERNEL_CRASH", "Geometry kernel crashed", 422)
+
+    monkeypatch.setattr(routes_cae, "run_kernel", killed)
+    h = world.h["designer"]
+    sid = client.post(
+        f"/api/documents/{world.doc}/cae/studies",
+        headers=h,
+        json={"restraints": [{"axis": "x", "value": 0.0}]},
+    ).json()["data"]["study_id"]
+    r = client.post(
+        f"/api/cae/studies/{sid}/solve", headers=h, json={"box_dims": [200.0, 20.0, 10.0]}
+    )
+    assert r.status_code == 422
+    assert r.json()["error"]["code"] == "CAE_OUT_OF_MEMORY"
+    assert client.get(f"/api/cae/studies/{sid}", headers=h).json()["data"]["status"] == "ERROR"

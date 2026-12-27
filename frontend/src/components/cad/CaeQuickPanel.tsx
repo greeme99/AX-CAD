@@ -16,7 +16,7 @@ const num = (v: number | null, d = 2) => (v === null ? "-" : v.toLocaleString("k
 // 12/23: the model page's face picker (the panel hides while the user clicks faces in 3D)
 export type PickFaces = (initial: Sig[], done: (faces: Sig[]) => void, cancel: () => void) => void;
 
-export default function CaeQuickPanel({ docId, featureId, name, bbox, onClose, onShow, onPickFaces }: { docId: string; featureId: number; name: string; bbox: BBox; onClose: () => void; onShow?: (r: CaeResultData) => void; onPickFaces?: PickFaces }) {
+export default function CaeQuickPanel({ docId, featureId, name, bbox, body, onClose, onShow, onPickFaces }: { docId: string; featureId: number; name: string; bbox: BBox; body?: { volume_mm3?: number | null; surface_area_mm2?: number | null }; onClose: () => void; onShow?: (r: CaeResultData) => void; onPickFaces?: PickFaces }) {
   const [kind, setKind] = useState<QuickKind>("STATIC");
   const [fixed, setFixed] = useState<Side>("X-");
   const [fixedFaces, setFixedFaces] = useState<Sig[]>([]);
@@ -27,7 +27,7 @@ export default function CaeQuickPanel({ docId, featureId, name, bbox, onClose, o
   const [dir, setDir] = useState<Axis>("z");
   const [sign, setSign] = useState<1 | -1>(-1);
   const [mat, setMat] = useState(MATERIALS[0].material_code);
-  const [meshMm, setMeshMm] = useState(String(defaultMesh(bbox)));
+  const [meshMm, setMeshMm] = useState(String(defaultMesh(bbox, body)));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [study, setStudy] = useState<Study | null>(null);
