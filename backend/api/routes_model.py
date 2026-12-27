@@ -2149,8 +2149,11 @@ def make_drawing(document_id: int, req: DrawingRequest, user: CurrentUser, db: D
                     409, "DRAWING_CONFIG_INVALID", "The drawing's stored settings are invalid"
                 ) from None
             stored = _given(kept)
-        if not fresh:  # a template's 1:1 frame does not fit views drawn at a scale: start clean
-            current = (main.VAR_DIR / "uploads" / f"{doc.current_revision_id}.dxf").read_bytes()
+        src = main.VAR_DIR / "uploads" / f"{doc.current_revision_id}.dxf"
+        if not fresh and src.is_file():
+            # a template's 1:1 frame does not fit views drawn at a scale: start clean;
+            # 12/27: a file the host lost (wiped disk before AXCAD_VAR_IN_DB) also starts clean
+            current = src.read_bytes()
     asked = _given(req)
     cfg = {k: asked.get(k, stored.get(k, d)) for k, d in DRAWING_DEFAULT.items()}
     if any(d["view"] not in cfg["views"] for d in cfg["details"]):
