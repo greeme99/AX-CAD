@@ -3,12 +3,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { btn2, btnPrimary, Err, field, Field, Modal } from "@/components/ui";
 import { api, download, errText } from "@/lib/api";
-import { AXES, defaultMesh, freqText, historyLine, materialLabel, MATERIALS, MODE_COUNT, quickProblem, SIDES, studyBody, verdict, type Axis, type PastStudy, type QuickKind, type Side } from "@/lib/cad/caeQuick";
+import { AXES, defaultMesh, freqText, historyLine, materialLabel, MATERIALS, MODE_COUNT, quickProblem, SIDES, studyBody, verdict, waitSolved, type Axis, type PastStudy, type QuickKind, type Side } from "@/lib/cad/caeQuick";
 import type { CaeResultData } from "@/lib/cad/cae";
 import type { BBox, Sig } from "@/lib/cad/mesh";
 
-type Study = { study_id: number; status: string; node_count: number | null; element_count: number | null; max_disp_mm: number | null; max_von_mises_mpa: number | null; min_safety_factor: number | null; analysis_type?: string; summary_metrics?: { frequencies_hz?: number[]; mesh_size_used_mm?: number } };
-const SOLVE_TIMEOUT_MS = 3 * 60 * 1000; // S11: past 3 minutes the page stops waiting
+type Study = { study_id: number; status: string; node_count: number | null; element_count: number | null; max_disp_mm: number | null; max_von_mises_mpa: number | null; min_safety_factor: number | null; analysis_type?: string; error_code?: string | null; summary_metrics?: { frequencies_hz?: number[]; mesh_size_used_mm?: number; error_message?: string } };
+const SOLVE_TIMEOUT_MS = 3 * 60 * 1000; // S11: past 3 minutes the page stops waiting (the result file)
 const num = (v: number | null, d = 2) => (v === null ? "-" : v.toLocaleString("ko-KR", { maximumFractionDigits: d }));
 // 12/28: the server retries a grid too coarse for a thin wall or a gear's teeth finer; say so
 const refined = (s: Study) => (s.summary_metrics?.mesh_size_used_mm ? ` · 얇은 부분을 담으려고 요소 크기를 ${num(s.summary_metrics.mesh_size_used_mm)} mm로 줄여 풀었습니다` : "");
@@ -31,6 +31,7 @@ export default function CaeQuickPanel({ docId, featureId, name, bbox, onClose, o
   const [mat, setMat] = useState(MATERIALS[0].material_code);
   const [meshMm, setMeshMm] = useState(String(defaultMesh(bbox)));
   const [busy, setBusy] = useState(false);
+  const [solving, setSolving] = useState<number | null>(null); // seconds since the solve started
   const [err, setErr] = useState<string | null>(null);
   const [study, setStudy] = useState<Study | null>(null);
   const [past, setPast] = useState<PastStudy[] | null>(null); // 12/23: this body's earlier studies, newest first
@@ -57,12 +58,19 @@ export default function CaeQuickPanel({ docId, featureId, name, bbox, onClose, o
     setBusy(true);
     setErr(null);
     setStudy(null);
+    const t0 = Date.now();
+    const tick = setInterval(() => setSolving(Math.round((Date.now() - t0) / 1000)), 1000);
+    setSolving(0);
     try {
       const s = await api<Study>(`/documents/${encodeURIComponent(docId)}/cae/studies`, { method: "POST", json: studyBody(input) });
-      setStudy(await api<Study>(`/cae/studies/${s.study_id}/solve`, { method: "POST", json: {}, timeoutMs: SOLVE_TIMEOUT_MS }));
+      const started = await api<Study>(`/cae/studies/${s.study_id}/solve`, { method: "POST", json: { background: true } });
+      void loadPast();
+      setStudy(started.status === "SOLVED" ? started : await waitSolved(() => api<Study>(`/cae/studies/${s.study_id}`)));
     } catch (e) {
       setErr(errText(e));
     } finally {
+      clearInterval(tick);
+      setSolving(null);
       setBusy(false);
       void loadPast();
     }
@@ -168,6 +176,11 @@ export default function CaeQuickPanel({ docId, featureId, name, bbox, onClose, o
           </Field>
         </div>
         {problem && <p className="text-amber-800">{problem}</p>}
+        {solving !== null && (
+          <p role="status" className="text-muted-foreground">
+            서버에서 해석하고 있습니다 ({solving}초). 얇은 벽이 있는 고유진동수 해석은 몇 분 걸릴 수 있으니 창을 닫지 말고 기다려 주세요.
+          </p>
+        )}
         <Err text={err} />
         {study && modal && (
           <section aria-label="해석 결과" className="space-y-1 rounded-md border border-line p-3">

@@ -372,3 +372,101 @@ def test_modal_iterative_path_matches_shift_invert(monkeypatch) -> None:
     fast, _ = modal.solve_modal(mesh, restraints=fixed, mode_count=3, **args)
     assert called
     assert fast.frequencies_hz == pytest.approx(exact.frequencies_hz, rel=1e-3)
+
+
+def _cantilever_study(client, world) -> int:
+    return client.post(
+        f"/api/documents/{world.doc}/cae/studies",
+        headers=world.h["designer"],
+        json={
+            "mesh_size_mm": 10.0,
+            "restraints": [{"axis": "x", "value": 0.0}],
+            "loads": [
+                {
+                    "type": "FORCE",
+                    "face_ref": {"axis": "x", "value": 200.0},
+                    "vector_n": [0, 0, -100.0],
+                }
+            ],
+        },
+    ).json()["data"]["study_id"]
+
+
+def _wait_done(client, h, sid: int) -> dict:
+    import time
+
+    for _ in range(300):
+        got = client.get(f"/api/cae/studies/{sid}", headers=h).json()["data"]
+        if got["status"] != "RUNNING":
+            return got
+        time.sleep(0.1)
+    raise AssertionError("study still RUNNING")
+
+
+def test_background_solve_answers_at_once_and_finishes(client, world, monkeypatch) -> None:
+    """12/28 production: requests past about two minutes are cut, and a modal study on the free
+    host takes longer, so the page asks for background=true and polls the study."""
+    import threading
+
+    from backend.api import routes_cae
+
+    gate = threading.Event()
+
+    def slow(job, spec, timeout_s):
+        assert gate.wait(10)
+        return job(spec)
+
+    monkeypatch.setattr(routes_cae, "run_kernel", slow)
+    h = world.h["designer"]
+    sid = _cantilever_study(client, world)
+    r = client.post(
+        f"/api/cae/studies/{sid}/solve",
+        headers=h,
+        json={"box_dims": [200.0, 20.0, 10.0], "background": True},
+    )
+    assert r.status_code == 202, r.text
+    assert r.json()["data"]["status"] == "RUNNING"
+    assert client.get(f"/api/cae/studies/{sid}", headers=h).json()["data"]["status"] == "RUNNING"
+    gate.set()
+    done = _wait_done(client, h, sid)
+    assert done["status"] == "SOLVED"
+    assert done["max_disp_mm"] > 0
+    assert client.get(f"/api/cae/studies/{sid}/result", headers=h).status_code == 200
+
+
+def test_background_solve_keeps_the_reason_it_stopped(client, world, monkeypatch) -> None:
+    from backend.api import routes_cae
+    from core.geometry.errors import GeomError
+
+    def late(*_a, **_k):
+        raise GeomError("GEOM_KERNEL_TIMEOUT", "Geometry kernel timed out", 422)
+
+    monkeypatch.setattr(routes_cae, "run_kernel", late)
+    h = world.h["designer"]
+    sid = _cantilever_study(client, world)
+    r = client.post(
+        f"/api/cae/studies/{sid}/solve",
+        headers=h,
+        json={"box_dims": [200.0, 20.0, 10.0], "background": True},
+    )
+    assert r.status_code == 202
+    done = _wait_done(client, h, sid)
+    assert done["status"] == "ERROR"
+    assert done["error_code"] == "CAE_TIMEOUT"
+    assert "10분" in done["summary_metrics"]["error_message"]
+
+
+def test_study_whose_solving_thread_is_gone_reads_as_unsolved(client, world) -> None:
+    """After a restart nothing finishes a background solve: it must not read RUNNING forever."""
+    from backend.api import routes_cae
+
+    h = world.h["designer"]
+    sid = _cantilever_study(client, world)
+    routes_cae._RUNNING.add(sid)
+    try:
+        assert (
+            client.get(f"/api/cae/studies/{sid}", headers=h).json()["data"]["status"] == "RUNNING"
+        )
+    finally:
+        routes_cae._RUNNING.discard(sid)
+    assert client.get(f"/api/cae/studies/{sid}", headers=h).json()["data"]["status"] == "PENDING"

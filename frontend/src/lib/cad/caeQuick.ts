@@ -125,16 +125,41 @@ export function sideLabel(ref: Ref | undefined, b: BBox): string {
   return hit ? hit.label : `${ref.axis.toUpperCase()}=${ref.value}`;
 }
 
+// the server's study status (routes_cae: PENDING / RUNNING while a thread solves it / SOLVED / ERROR)
+const unsolved = (status: string) => (status === "ERROR" ? "실패" : status === "RUNNING" ? "해석 중" : "풀지 않음");
+
 /** One line for a past study: when, what was fixed and pushed, how hard, and the result. */
 export function historyLine(s: PastStudy, b: BBox): string {
   const when = new Date(s.created_at).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
   if (s.analysis_type === "MODAL") {
     const head = `${when} · ${s.material_code} · 고정 ${sideLabel(s.restraints[0], b)} · 고유진동수`;
-    return s.status === "SOLVED" ? `${head} ${freqText(s.summary_metrics?.frequencies_hz)}` : `${head} · ${s.status === "FAILED" ? "실패" : "풀지 않음"}`;
+    return s.status === "SOLVED" ? `${head} ${freqText(s.summary_metrics?.frequencies_hz)}` : `${head} · ${unsolved(s.status)}`;
   }
   const load = s.loads[0];
   const n = Math.hypot(...(load?.vector_n ?? [0]));
   const base = `${when} · ${s.material_code} · 고정 ${sideLabel(s.restraints[0], b)} · 하중 ${sideLabel(load?.face_ref, b)} ${Math.round(n).toLocaleString("ko-KR")} N`;
-  if (s.status !== "SOLVED") return `${base} · ${s.status === "FAILED" ? "실패" : "풀지 않음"}`;
+  if (s.status !== "SOLVED") return `${base} · ${unsolved(s.status)}`;
   return `${base} · 안전율 ${s.min_safety_factor === null ? "-" : s.min_safety_factor.toLocaleString("ko-KR", { maximumFractionDigits: 2 })}`;
+}
+
+// 12/28 운영: the free host solves a thin-walled modal study in minutes, and requests past about
+// two minutes are cut on the way, so the panel starts the solve in the background and polls it
+export const POLL_MS = 3000;
+export const WAIT_MS = 12 * 60 * 1000;
+type Polled = { status: string; error_code?: string | null; summary_metrics?: { error_message?: string } };
+
+/** Ask for the study until it is SOLVED; throw the server's reason when it stopped. */
+export async function waitSolved<T extends Polled>(
+  get: () => Promise<T>,
+  { everyMs = POLL_MS, limitMs = WAIT_MS, sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)), now = () => Date.now() } = {},
+): Promise<T> {
+  const until = now() + limitMs;
+  for (;;) {
+    const s = await get();
+    if (s.status === "SOLVED") return s;
+    if (s.status === "ERROR") throw new Error(s.summary_metrics?.error_message ?? `해석이 멈췄습니다 (${s.error_code ?? "오류"}).`);
+    if (s.status !== "RUNNING") throw new Error("서버가 다시 시작되면서 해석이 멈췄습니다. 다시 해석해 주세요.");
+    if (now() >= until) throw new Error(`${Math.round(limitMs / 60000)}분이 지나도 끝나지 않아 기다림을 멈췄습니다. 서버에서는 계속 풀고 있으니 나중에 '지난 해석'에서 확인하세요.`);
+    await sleep(everyMs);
+  }
 }
