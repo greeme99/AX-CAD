@@ -4,22 +4,25 @@ from __future__ import annotations
 
 import io
 import json
+import threading
 from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from backend.api.auth import CurrentUser, Db, get_document, need
 from backend.api.common import ApiError, body
 from backend.db.models import CaeStudy, Feature
+from backend.db.session import engine
 from core.geometry.errors import GeomError
 from core.geometry.worker import Job, run_kernel
 
@@ -28,7 +31,12 @@ DISCLAIMER_KO = "선형 정적 근사 해석 참고용 (Linear Static Approximat
 # meshing and solving run in a kernel worker: with OCCT, gmsh and a big mesh in the API process
 # the 512 MB host went past its limit (12/28, a 6 m balcony slab at 100 mm)
 SOLVE_JOB = Job("core.cae.study:solve_job")
-SOLVE_TIMEOUT_S = 300
+# 12/28: the free host gives the worker about 0.15 CPU, so a thin-walled modal study takes minutes;
+# the page asks for background=true and polls, since requests past about two minutes are cut
+SOLVE_TIMEOUT_S = 600
+# studies solving in a thread of this process (one uvicorn worker); after a restart they read PENDING
+_RUNNING: set[int] = set()
+_RUNNING_LOCK = threading.Lock()
 # a worker killed for memory (the host's limit) or stopped at the timeout: say what to change
 _STOPPED = {
     "GEOM_KERNEL_CRASH": (
@@ -101,6 +109,8 @@ class CaeStudyCreateIn(BaseModel):
 class CaeSolveIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     box_dims: list[float] | None = Field(default=None, min_length=3, max_length=3)
+    # 12/28: answer 202 at once with status RUNNING and solve in a thread; poll GET /cae/studies/{id}
+    background: bool = False
 
 
 def _study_row(db: Db, study_id: int) -> CaeStudy:
@@ -111,6 +121,10 @@ def _study_row(db: Db, study_id: int) -> CaeStudy:
 
 
 def _study_dict(row: CaeStudy) -> dict[str, Any]:
+    status = row.status
+    with _RUNNING_LOCK:  # the table keeps PENDING while a thread of this process solves it
+        if status == "PENDING" and row.study_id in _RUNNING:
+            status = "RUNNING"
     return {
         "study_id": row.study_id,
         "document_id": row.document_id,
@@ -135,7 +149,7 @@ def _study_dict(row: CaeStudy) -> dict[str, Any]:
         "loads": row.loads,
         "thermal_bcs": row.thermal_bcs,
         "contact_pairs": row.contact_pairs,
-        "status": row.status,
+        "status": status,
         "error_code": row.error_code,
         "node_count": row.node_count,
         "element_count": row.element_count,
@@ -188,13 +202,13 @@ def create_cae_study(
     return body(_study_dict(row))
 
 
-@router.post("/api/cae/studies/{study_id}/solve")
+@router.post("/api/cae/studies/{study_id}/solve", response_model=None)
 def solve_cae_study(
     study_id: int,
     db: Db,
     user: CurrentUser,
     payload: CaeSolveIn | None = None,
-) -> dict[str, Any]:
+) -> dict[str, Any] | JSONResponse:
     from backend.api.routes_model import _feature_brep  # late: avoid import cycle
 
     row = _study_row(db, study_id)
@@ -229,22 +243,45 @@ def solve_cae_study(
         "contact_pairs": row.contact_pairs or [],
         **{k: float(getattr(row, k)) for k in _NUMBERS},
     }
+    if payload and payload.background:
+        with _RUNNING_LOCK:
+            _RUNNING.add(study_id)
+        row.status = "PENDING"  # reads as RUNNING while _RUNNING holds it (_study_dict)
+        row.error_code = None
+        db.commit()  # no transaction stays open while it solves
+        threading.Thread(target=_solve_in_background, args=(study_id, spec), daemon=True).start()
+        db.refresh(row)
+        return JSONResponse(body(_study_dict(row)), status_code=202)
+
+    db.commit()  # 12/28: an open transaction past the database's idle limit broke a long solve
+    out, error = _run(spec)
+    _store(row, out, error)
+    db.commit()
+    if error:
+        raise ApiError(422, *error)
+    db.refresh(row)
+    return body(_study_dict(row))
+
+
+def _run(spec: dict[str, Any]) -> tuple[dict[str, Any], tuple[str, str] | None]:
+    """The solver's output, or the (code, message) it stopped with."""
     try:
-        out = run_kernel(SOLVE_JOB, spec, timeout_s=SOLVE_TIMEOUT_S)
-    except GeomError as e:  # SERVER_BUSY and the rest: main.py handler
+        out: dict[str, Any] = run_kernel(SOLVE_JOB, spec, timeout_s=SOLVE_TIMEOUT_S)
+    except GeomError as e:  # SERVER_BUSY and the rest: main.py handler (in the request)
         if e.code not in _STOPPED:
             raise
-        row.status = "ERROR"
-        row.error_code = _STOPPED[e.code][0]
-        db.commit()
-        raise ApiError(422, *_STOPPED[e.code]) from None
+        return {}, _STOPPED[e.code]
     if "error" in out:
+        return out, (out["error"]["code"], out["error"]["message"])
+    return out, None
+
+
+def _store(row: CaeStudy, out: dict[str, Any], error: tuple[str, str] | None) -> None:
+    if error:
         row.status = "ERROR"
-        row.error_code = out["error"]["code"]
-        db.commit()
-        raise ApiError(422, out["error"]["code"], out["error"]["message"])
-    result_payload = out["result"]
-    summary: dict[str, Any] = out["summary"]
+        row.error_code = error[0]
+        row.summary_metrics = {"error_message": error[1]}
+        return
     row.node_count = out["node_count"]
     row.element_count = out["element_count"]
     for key, fmt in (
@@ -258,15 +295,30 @@ def solve_cae_study(
     out_dir = _var() / "cae" / str(row.study_id)
     out_dir.mkdir(parents=True, exist_ok=True)
     res_path = out_dir / "result.json"
-    res_path.write_text(json.dumps(result_payload, allow_nan=False), encoding="utf-8")
+    res_path.write_text(json.dumps(out["result"], allow_nan=False), encoding="utf-8")
 
     row.status = "SOLVED"
     row.error_code = None
-    row.summary_metrics = summary
+    row.summary_metrics = out["summary"]
     row.result_path = str(res_path.relative_to(_var()))
-    db.commit()
-    db.refresh(row)
-    return body(_study_dict(row))
+
+
+def _solve_in_background(study_id: int, spec: dict[str, Any]) -> None:
+    try:
+        try:
+            out, error = _run(spec)
+        except GeomError as e:  # busy: another solve holds the kernel
+            out, error = {}, (e.code, "다른 작업이 서버를 쓰고 있습니다. 잠시 뒤 다시 해 보세요.")
+        except Exception:  # noqa: BLE001 - the study must not stay RUNNING
+            out, error = {}, ("CAE_FAILED", "해석 중 서버 오류가 났습니다. 다시 해 보세요.")
+        with Session(engine()) as db:
+            row = db.get(CaeStudy, study_id)
+            if row is not None:
+                _store(row, out, error)
+                db.commit()
+    finally:
+        with _RUNNING_LOCK:
+            _RUNNING.discard(study_id)
 
 
 @router.get("/api/documents/{doc_id}/cae/studies")

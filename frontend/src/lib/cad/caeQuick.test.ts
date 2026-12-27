@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultMesh, freqText, historyLine, materialLabel, MATERIALS, quickProblem, sideLabel, sideRef, studyBody, verdict, type PastStudy, type QuickInput } from "./caeQuick";
+import { defaultMesh, freqText, historyLine, materialLabel, MATERIALS, quickProblem, sideLabel, sideRef, studyBody, verdict, waitSolved, type PastStudy, type QuickInput } from "./caeQuick";
 import type { BBox } from "./mesh";
 
 const bbox = { min: [0, 0, 0] as [number, number, number], max: [200, 20, 10] as [number, number, number] };
@@ -113,9 +113,33 @@ describe("history", () => {
     const line = historyLine(past(), B);
     expect(line.includes("SS400 · 고정 왼쪽 (X−) · 하중 오른쪽 (X+) 1,000 N · 안전율 4.08")).toBe(true);
     expect(historyLine(past({ status: "PENDING" }), B).endsWith("풀지 않음")).toBe(true);
-    expect(historyLine(past({ status: "FAILED" }), B).endsWith("실패")).toBe(true);
+    expect(historyLine(past({ status: "ERROR" }), B).endsWith("실패")).toBe(true); // the server's word (routes_cae)
+    expect(historyLine(past({ status: "RUNNING" }), B).endsWith("해석 중")).toBe(true);
     const modal = past({ analysis_type: "MODAL", loads: [], summary_metrics: { frequencies_hz: [812.34, 2051] } });
     expect(historyLine(modal, B).endsWith("SS400 · 고정 왼쪽 (X−) · 고유진동수 1차 812.3 Hz · 2차 2,051 Hz")).toBe(true);
     expect(freqText([])).toBe("-");
+  });
+});
+
+describe("waitSolved (12/28: background solve on the free host)", () => {
+  const seq = (...xs: { status: string; error_code?: string; summary_metrics?: { error_message?: string } }[]) => {
+    let i = 0;
+    return async () => xs[Math.min(i++, xs.length - 1)];
+  };
+  const fast = { sleep: async () => {} };
+
+  it("asks again while the server solves and returns the solved study", async () => {
+    const got = await waitSolved(seq({ status: "RUNNING" }, { status: "RUNNING" }, { status: "SOLVED" }), fast);
+    expect(got.status).toBe("SOLVED");
+  });
+  it("throws the server's own reason when the solve stopped", async () => {
+    await expect(waitSolved(seq({ status: "ERROR", error_code: "CAE_TIMEOUT", summary_metrics: { error_message: "10분 안에 끝나지 않아" } }), fast)).rejects.toThrow("10분 안에");
+  });
+  it("says the server restarted when the study went back to unsolved", async () => {
+    await expect(waitSolved(seq({ status: "PENDING" }), fast)).rejects.toThrow("다시 시작");
+  });
+  it("stops waiting at the limit", async () => {
+    let t = 0;
+    await expect(waitSolved(seq({ status: "RUNNING" }), { sleep: async () => void (t += 60_000), now: () => t, limitMs: 3 * 60_000 })).rejects.toThrow("3분이 지나도");
   });
 });
