@@ -37,35 +37,48 @@ class ModalResult:
 # LU of K: the full LU of shift-invert took ~420 MB more for a 5,600-tet gear (512 MB host), for
 # the same frequencies to 5 digits. Smaller problems keep the exact shift-invert.
 ITERATIVE_DOFS = 10_000
+# 12/28 운영: with drop_tol 1e-3 LOBPCG crawled to its 200-iteration cap (2 % off at 150) and the
+# trial host's 0.15 CPU ran out of time; at 1e-4 it settles in about 5 to 10 iterations for some
+# 70 MB more. Its tol is absolute, so iterate in rounds and stop on the residual relative to lambda.
+ILU_DROP_TOL = 1e-4
+ILU_FILL = 5
+ESTIMATE_ITERS = 5  # a first short run gives lambda's size (Rayleigh-Ritz: from above)
+MAX_ITERS = 150  # the gear needs about 60
+REL_RESIDUAL = 1e-6  # LOBPCG's residual over lambda: frequencies to about 6 digits
 
 
 def _lowest_modes(k_ff: Any, m_ff: Any, k_req: int) -> tuple[np.ndarray, np.ndarray]:
     if k_ff.shape[0] > ITERATIVE_DOFS:
         ilu = spla.spilu(
             k_ff.tocsc(),
-            drop_tol=1e-3,
-            fill_factor=3,
+            drop_tol=ILU_DROP_TOL,
+            fill_factor=ILU_FILL,
             permc_spec="MMD_AT_PLUS_A",
             options={"SymmetricMode": True},
         )
         pre = spla.LinearOperator(k_ff.shape, matvec=ilu.solve, dtype=np.float64)
-        x0 = np.random.default_rng(0).standard_normal((k_ff.shape[0], k_req + 3))
+        k_csr, m_csr = k_ff.tocsr(), m_ff.tocsr()
+        x = np.random.default_rng(0).standard_normal((k_ff.shape[0], k_req + 3))
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")  # "not reaching the requested tolerance": checked below
-            vals, vecs, res = spla.lobpcg(
-                k_ff.tocsr(),
-                x0,
-                B=m_ff.tocsr(),
+            vals, x = spla.lobpcg(
+                k_csr, x, B=m_csr, M=pre, largest=False, tol=1e-30, maxiter=ESTIMATE_ITERS
+            )
+            tol = REL_RESIDUAL * float(np.min(np.abs(vals)))
+            vals, x, res = spla.lobpcg(
+                k_csr,
+                x,
+                B=m_csr,
                 M=pre,
                 largest=False,
-                tol=1e-4,
-                maxiter=200,
+                tol=tol,
+                maxiter=MAX_ITERS,
                 retResidualNormsHistory=True,
             )
         order = np.argsort(vals)[:k_req]
         last = np.asarray(res[-1])[order] if res else np.full(k_req, np.inf)
-        if np.all(last <= 1e-2 * np.maximum(1.0, np.abs(vals[order]))):
-            return vals[order], vecs[:, order]
+        if np.all(last <= 10 * REL_RESIDUAL * np.abs(vals[order])):
+            return vals[order], x[:, order]
     # Shift-invert around sigma=0.0 finds the smallest positive eigenvalues omega^2 accurately;
     # factor K with a symmetric fill-reducing order (eigsh's own COLAMD took ~360 MB more)
     lu = spla.splu(k_ff.tocsc(), permc_spec="MMD_AT_PLUS_A", options={"SymmetricMode": True})
