@@ -450,6 +450,23 @@ def test_drawing_keeps_a_drafted_sheet(client, world):
     assert r.status_code == 409 and r.json()["error"]["code"] == "DRAWING_NOT_GENERATED"
 
 
+def test_drawing_again_when_the_host_lost_the_file(client, world):
+    """12/27: a drawing whose DXF the host lost (a wiped disk) is drawn again on a fresh sheet,
+    not a 500."""
+    dz = world.h["designer"]
+    box = {"kind": "BOX", "length": 40, "width": 30, "height": 10}
+    post(client, world, world.doc, "PRIMITIVE", box)
+    url = f"/api/documents/{world.doc}/drawing"
+    first = client.post(url, json={}, headers=dz)
+    assert first.status_code == 200, first.text
+    (main_var(client) / "uploads" / f"{first.json()['data']['revision_id']}.dxf").unlink()
+    again = client.post(url, json={}, headers=dz)
+    assert again.status_code == 200, again.text
+    rid = again.json()["data"]["revision_id"]
+    doc = ezdxf.read(io.StringIO((main_var(client) / "uploads" / f"{rid}.dxf").read_text()))
+    assert len(doc.modelspace().query("LWPOLYLINE[layer=='AXGEN_FRAME']")) == 2
+
+
 def test_gear_drawing_carries_the_gear_data(client, world):
     """12/23 Playbook-03: a drawn spur gear gets its data (module, teeth, diameters) in the notes,
     also when a later feature (here a pattern of two) took it as input - once per gear feature."""
