@@ -76,3 +76,34 @@ def test_idle_kernel_pool_gives_its_worker_back(monkeypatch):
     # the next job starts a fresh worker
     assert worker.run_kernel(mesh_job, brep)
     monkeypatch.setattr(worker._idle, "idle_s", 0)
+
+
+def test_api_process_never_loads_occt():
+    """12/27: importing the 3D routes pulled OCCT (~270 MB) into the API process for good; the
+    kernel runs only in workers, which give their memory back when idle."""
+    import os
+    import subprocess
+    import sys
+
+    code = (
+        "import sys, backend.api.main, backend.api.routes_model\n"
+        "from backend.api.routes_model import pad_job\n"
+        "import pickle; pickle.dumps(pad_job)\n"
+        "print(sorted(m for m in sys.modules if m.split('.')[0] == 'OCP')[:3])"
+    )
+    env = {**os.environ, "PYTHONPATH": "."}
+    out = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, env=env, check=True
+    )
+    assert out.stdout.strip() == "[]", out.stdout + out.stderr
+
+
+def test_job_reference_runs_in_the_worker():
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+
+    from core.geometry.mesh import mesh_job
+    from core.geometry.serialize import to_brep
+    from core.geometry.worker import Job, run_kernel
+
+    brep = to_brep(BRepPrimAPI_MakeBox(40, 30, 10).Shape())
+    assert run_kernel(Job("core.geometry.mesh:mesh_job"), brep) == run_kernel(mesh_job, brep)

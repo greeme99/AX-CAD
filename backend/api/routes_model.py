@@ -21,44 +21,64 @@ from sqlalchemy import func, select, update
 from backend.api.auth import CurrentUser, Db, get_document, need
 from backend.api.common import ApiError, body, pick
 from backend.db.models import Document, Feature, Material, Revision, SheetBend, User
-from core.geometry import gear, holes_std, sheetmetal, solver
-from core.geometry.dressup import MAX_COPIES, MAX_DRAFT_DEG, MAX_HOLES, dressup_job
+from core.geometry import gear, holes_std, sheet_outline, solver
 from core.geometry.errors import GeomError
-from core.geometry.exchange import check_file, export_job, import_job
-from core.geometry.features import MAX_DISTANCE_MM, boolean_job, revolve_job
-from core.geometry.measure3d import MAX_PICKS, measure_job
-from core.geometry.mesh import mesh_job
-from core.geometry.pad import MAX_TAPER_DEG, pad_job, pocket_job, primitive_job
-from core.geometry.reverse import analyze_points_job, analyze_stl_job
-from core.geometry.reverse_fit import fit_mesh_job
-from core.geometry.sheetmetal import sheet_job
-from core.geometry.surface import (
-    surface_boundary_job,
-    surface_extrude_job,
-    surface_fill_job,
-    surface_loft_job,
-    surface_offset_job,
-    surface_revolve_job,
-    surface_sweep_job,
+from core.geometry.limits import (
+    MAX_COPIES,
+    MAX_DISTANCE_MM,
+    MAX_DRAFT_DEG,
+    MAX_HOLES,
+    MAX_PICKS,
+    MAX_SECTIONS,
+    MAX_TAPER_DEG,
+    check_file,
 )
-from core.geometry.surface_analysis import (
-    continuity_check_job,
-    curvature_map_job,
-    draft_analysis_job,
-    zebra_stripes_job,
-)
-from core.geometry.surface_edit import (
-    delete_faces_job,
-    fill_hole_job,
-    surface_cut_job,
-    surface_extend_job,
-    surface_knit_job,
-    surface_replace_job,
-    surface_thicken_job,
-)
-from core.geometry.surface_poles import edit_poles_job, face_poles_job
-from core.geometry.sweep import MAX_SECTIONS, loft_job, sweep_job
-from core.geometry.worker import run_kernel
+from core.geometry.worker import Job, run_kernel
+
+# kernel jobs by name: the API process never imports OCCT (~270 MB it would keep for good);
+# a worker imports it and gives its memory back when idle (core/idle_pool.py)
+analyze_points_job = Job("core.geometry.reverse:analyze_points_job")
+analyze_stl_job = Job("core.geometry.reverse:analyze_stl_job")
+boolean_job = Job("core.geometry.features:boolean_job")
+continuity_check_job = Job("core.geometry.surface_analysis:continuity_check_job")
+curvature_map_job = Job("core.geometry.surface_analysis:curvature_map_job")
+delete_faces_job = Job("core.geometry.surface_edit:delete_faces_job")
+draft_analysis_job = Job("core.geometry.surface_analysis:draft_analysis_job")
+dressup_job = Job("core.geometry.dressup:dressup_job")
+edit_poles_job = Job("core.geometry.surface_poles:edit_poles_job")
+export_job = Job("core.geometry.exchange:export_job")
+face_poles_job = Job("core.geometry.surface_poles:face_poles_job")
+fill_hole_job = Job("core.geometry.surface_edit:fill_hole_job")
+fit_mesh_job = Job("core.geometry.reverse_fit:fit_mesh_job")
+import_job = Job("core.geometry.exchange:import_job")
+loft_job = Job("core.geometry.sweep:loft_job")
+measure_job = Job("core.geometry.measure3d:measure_job")
+mesh_job = Job("core.geometry.mesh:mesh_job")
+pad_job = Job("core.geometry.pad:pad_job")
+pocket_job = Job("core.geometry.pad:pocket_job")
+primitive_job = Job("core.geometry.pad:primitive_job")
+revolve_job = Job("core.geometry.features:revolve_job")
+sheet_job = Job("core.geometry.sheetmetal:sheet_job")
+surface_boundary_job = Job("core.geometry.surface:surface_boundary_job")
+surface_cut_job = Job("core.geometry.surface_edit:surface_cut_job")
+surface_extend_job = Job("core.geometry.surface_edit:surface_extend_job")
+surface_extrude_job = Job("core.geometry.surface:surface_extrude_job")
+surface_fill_job = Job("core.geometry.surface:surface_fill_job")
+surface_knit_job = Job("core.geometry.surface_edit:surface_knit_job")
+surface_loft_job = Job("core.geometry.surface:surface_loft_job")
+surface_offset_job = Job("core.geometry.surface:surface_offset_job")
+surface_replace_job = Job("core.geometry.surface_edit:surface_replace_job")
+surface_revolve_job = Job("core.geometry.surface:surface_revolve_job")
+surface_sweep_job = Job("core.geometry.surface:surface_sweep_job")
+surface_thicken_job = Job("core.geometry.surface_edit:surface_thicken_job")
+sweep_job = Job("core.geometry.sweep:sweep_job")
+zebra_stripes_job = Job("core.geometry.surface_analysis:zebra_stripes_job")
+sheet_convert_job = Job("core.geometry.sheetmetal:convert_spec")
+sheet_convert_sharp_job = Job("core.geometry.sheetmetal:convert_sharp_spec")
+sheet_flat_dxf_job = Job("core.geometry.sheetmetal:flat_dxf")
+sheet_info_job = Job("core.geometry.sheetmetal:sheet_info")
+solve_job = Job("core.geometry.solver:solve_job")
+drawing_job = Job("core.dxf.drawing:drawing_job")
 
 router = APIRouter()
 Handle = Annotated[str, Field(pattern=r"^[0-9A-Fa-f]{1,16}$")]
@@ -1357,13 +1377,13 @@ def _sheet_spec(
             for fl in flanges:  # a drawn cross-section becomes the bends it stands for
                 prof = fl.pop("profile", None)
                 if prof is not None:
-                    first, *rest = sheetmetal.profile_steps(
+                    first, *rest = sheet_outline.profile_steps(
                         prof, cur.thickness, fl["radius"] or bend["bend_radius"]
                     )
                     fl.update(first, steps=rest)
             return {
                 "flange_ids": ids,
-                "outline": sheetmetal.outline(geoms),
+                "outline": sheet_outline.outline(geoms),
                 "thickness": cur.thickness,
                 **bend,
                 "flanges": flanges,
@@ -1381,7 +1401,7 @@ def _sheet_spec(
                 raise GeomError("GEOM_INVALID_PARAM", "Input feature not found in this document")
             brep = _feature_brep(db, src, {} if mem is None else mem, depth)
             k = DEFAULT_K if cur.k_factor is None else cur.k_factor
-            spec = run_kernel(sheetmetal.convert_spec, brep, cur.thickness, k)
+            spec = run_kernel(sheet_convert_job, brep, cur.thickness, k)
             return {
                 **spec,
                 "flange_ids": [],
@@ -1398,7 +1418,7 @@ def _sheet_spec(
             brep = _feature_brep(db, src, {} if mem is None else mem, depth)
             k = DEFAULT_K if cur.k_factor is None else cur.k_factor
             spec = run_kernel(
-                sheetmetal.convert_sharp_spec,
+                sheet_convert_sharp_job,
                 brep,
                 cur.bend_radius,
                 k,
@@ -1593,7 +1613,7 @@ def _solved(p: Params) -> Params:
     if not isinstance(p, SketchParams):
         return p
     raw = p.model_dump()
-    res = run_kernel(solver.solve_job, raw["entities"], raw["constraints"])
+    res = run_kernel(solve_job, raw["entities"], raw["constraints"])
     if res["status"] == "CONFLICT":
         raise GeomError(
             "SKETCH_CONFLICT",
@@ -1611,7 +1631,7 @@ def solve_sketch(req: SketchBody, user: CurrentUser) -> Any:
     """Interactive solve while sketching (nothing stored): geometry, degrees of freedom, status."""
     need(user, "DESIGNER")
     raw = req.model_dump()
-    return body(run_kernel(solver.solve_job, raw["entities"], raw["constraints"]))
+    return body(run_kernel(solve_job, raw["entities"], raw["constraints"]))
 
 
 def _consumed(db: Db, document_id: int, exclude: int | None = None) -> dict[int, int]:
@@ -1888,7 +1908,7 @@ def feature_sheet(
     if format == "dxf":
         name = f"{doc.doc_no}-F{f.feature_id}"
         return Response(
-            run_kernel(sheetmetal.flat_dxf, spec, name),  # S1: unfolding builds the body
+            run_kernel(sheet_flat_dxf_job, spec, name),  # S1: unfolding builds the body
             media_type="image/vnd.dxf",
             headers={"Content-Disposition": f'attachment; filename="{name}-flat.dxf"'},
         )
@@ -1903,8 +1923,8 @@ def feature_sheet(
                 {**fl, "feature_id": i} for fl, i in zip(spec["flanges"], ids, strict=True)
             ],
             # a body turned into a sheet has no outline to put flanges on
-            "edges": sheetmetal.edges(spec["outline"]) if spec["outline"] else [],
-            "flat": run_kernel(sheetmetal.sheet_info, spec),
+            "edges": sheet_outline.edges(spec["outline"]) if spec["outline"] else [],
+            "flat": run_kernel(sheet_info_job, spec),
         }
     )
 
@@ -2112,7 +2132,6 @@ def make_drawing(document_id: int, req: DrawingRequest, user: CurrentUser, db: D
     (null = back to the default) replaces the stored setting; one left out keeps it."""
     from backend.api import main
     from backend.api.routes_master import KST
-    from core.dxf.drawing import drawing_job
 
     need(user, "DESIGNER")
     doc = get_document(db, user, document_id, lock=True)

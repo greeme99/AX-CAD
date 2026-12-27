@@ -13,10 +13,9 @@ from OCP.BRepGProp import BRepGProp
 from OCP.GProp import GProp_GProps
 
 from core.geometry.errors import GeomError
+from core.geometry.limits import MAX_PICKS
 from core.geometry.refs import edge_sig, face_sig, resolve
 from core.geometry.serialize import from_brep
-
-MAX_PICKS = 10
 
 
 def _angle(a: list[float], b: list[float]) -> float:

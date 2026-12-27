@@ -29,6 +29,7 @@ from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Shape
 from core.geometry import holes_std
 from core.geometry.errors import GeomError
 from core.geometry.features import _fix, _valid
+from core.geometry.limits import MAX_COPIES, MAX_DRAFT_DEG, MAX_HOLES
 from core.geometry.metrics import count, measure
 from core.geometry.refs import _items, face_edges, resolve
 from core.geometry.serialize import from_brep, to_brep
@@ -36,12 +37,9 @@ from core.geometry.serialize import from_brep, to_brep
 EDGE_SETS = ("ALL", "VERTICAL", "TOP", "BOTTOM")
 FACE_SETS = ("TOP", "BOTTOM", "BOTH", "NONE")  # faces a shell leaves open
 JOINS = {"ARC": GeomAbs_Arc, "INTERSECTION": GeomAbs_Intersection}
-MAX_DRAFT_DEG = 45
 PLANES = {"YZ": (1.0, 0.0, 0.0), "ZX": (0.0, 1.0, 0.0), "XY": (0.0, 0.0, 1.0)}
 SAMPLES = 8
 TOL = 1e-6
-MAX_HOLES = 500
-MAX_COPIES = 100
 MAX_PATTERN_FACES = 200_000  # faces of the body x copies: bounds kernel time, memory and the mesh
 MAX_REACH_MM = 1e6  # how far a pattern may spread
 MIN_STEP_MM = 1e-3  # nearly coincident copies make booleans crawl
