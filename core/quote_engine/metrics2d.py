@@ -32,7 +32,15 @@ class Rules:
     bend_layers: list[str] = field(default_factory=lambda: ["BEND*"])
     bend_linetypes: list[str] = field(default_factory=list)
     ignore_layers: list[str] = field(
-        default_factory=lambda: ["DIM*", "TEXT*", "CENTER*", "HIDDEN*", "TITLE*", "FORMAT*"]
+        default_factory=lambda: [
+            "DIM*",
+            "TEXT*",
+            "CENTER*",
+            "HIDDEN*",
+            "TITLE*",
+            "FORMAT*",
+            "AXGEN_FRAME",  # the sheet frame of a drawing made from 3D
+        ]
     )
     ignore_linetypes: list[str] = field(default_factory=lambda: ["CENTER*", "HIDDEN*"])
     cut_layers: list[str] | None = None  # None = every other layer is cut geometry

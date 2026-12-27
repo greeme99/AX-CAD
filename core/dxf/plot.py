@@ -83,6 +83,8 @@ def plot_pdf(
         # the settings come from the file: only checked values reach the title block (BUG-50)
         s = float(used)
         cx, cy, ax, ay = 0.0, 0.0, 0.0, 0.0
+        # the sheet carries its own frame (AXGEN_FRAME): the PDF draws it below, not twice
+        ents = [e for e in ents if str(e["layer"]).upper() != "AXGEN_FRAME"]
         material, projection = drawing.get("material"), drawing.get("projection")
         title = {
             **title,

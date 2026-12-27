@@ -2111,6 +2111,7 @@ def make_drawing(document_id: int, req: DrawingRequest, user: CurrentUser, db: D
     nobody drafted on is replaced (it stays in the history as revision A). A field sent
     (null = back to the default) replaces the stored setting; one left out keeps it."""
     from backend.api import main
+    from backend.api.routes_master import KST
     from core.dxf.drawing import drawing_job
 
     need(user, "DESIGNER")
@@ -2157,7 +2158,18 @@ def make_drawing(document_id: int, req: DrawingRequest, user: CurrentUser, db: D
     breps = [_feature_brep(db, f, {}) for f in shown]
     holes = _holes_of(db, shown) if cfg["dimensions"] else []
     gears = _gears_of(db, shown)
-    data = run_kernel(drawing_job, breps, cfg, current, holes, gears, timeout_s=DRAWING_TIMEOUT_S)
+    # the title block of the revision this call saves (the document row is locked)
+    count = db.scalar(select(func.count()).where(Revision.document_id == document_id)) or 0
+    info = {
+        "doc_no": doc.doc_no,
+        "title": doc.title,
+        "revision": main._revision_no(count),
+        "date": datetime.now(KST).strftime("%Y-%m-%d"),
+        "author": user.user_name,
+    }
+    data = run_kernel(
+        drawing_job, breps, cfg, current, holes, gears, info, timeout_s=DRAWING_TIMEOUT_S
+    )
     note = "3D에서 도면 다시 생성" if found is not None else "3D에서 도면 생성"
     return main._save_dxf(db, user, doc, data, note, [])
 

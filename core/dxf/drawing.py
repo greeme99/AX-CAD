@@ -19,7 +19,16 @@ from ezdxf.enums import TextEntityAlignment
 from ezdxf.math import Vec2
 from ezdxf.render import mleader
 
-from core.dxf.plot import BINDING, MARGIN, PAPER, TITLE_H, fit_scale
+from core.dxf.plot import (
+    BINDING,
+    MARGIN,
+    PAPER,
+    PROJECTION_TEXT,
+    TITLE_H,
+    TITLE_W,
+    fit_scale,
+    scale_text,
+)
 from core.dxf.template import CONFIG_KEY, LTSCALE, blank_dxf
 from core.geometry.drawing import SECTIONS, frame, views_job
 
@@ -32,6 +41,7 @@ LAYERS = {  # generated layer -> (ACI colour, linetype, lineweight 1/100 mm)
     "AXGEN_HATCH": (8, "Continuous", 18),
     "AXGEN_TEXT": (7, "Continuous", 25),
     "AXGEN_DIM": (3, "Continuous", 18),
+    "AXGEN_FRAME": (7, "Continuous", 35),  # sheet frame and title block (KS B ISO 5457)
 }
 KIND_LAYER = {
     "visible": "AXGEN_OUTLINE",
@@ -43,6 +53,7 @@ TEXT_MM = 5.0  # paper height of view labels (KS B ISO 3098: 5 mm)
 HATCH_MM = 3.0  # paper spacing of the 45 degree section hatch
 ANSI31_STEP = 3.175  # ANSI31 line spacing at pattern scale 1
 DETAIL_SAMPLES = 64  # segments of a circle or arc clipped into a detail view
+DIM_ROOM_MM = 14.0  # paper room for a dimension line and its text beside a view
 DIM_MM = 8.0  # paper distance from the outline to the first dimension line (KS B 0001: 8-10)
 TOLERANCE = {"f": "정밀", "m": "보통", "c": "거침", "v": "매우 거침"}  # KS B ISO 2768-1 classes
 
@@ -195,6 +206,91 @@ def _notes(
     )
 
 
+def _fit(text: str, width_mm: float, height_mm: float) -> str:
+    """Cut a value to its cell; a wide (Hangul, CJK) letter is about one text height wide."""
+    out, used = "", 0.0
+    for ch in text:
+        used += height_mm * (1.0 if ord(ch) > 0x2E7F else 0.62)
+        if used > width_mm:
+            return out[:-1] + "…" if out else ""
+        out += ch
+    return out
+
+
+def _sheet_frame(msp: Any, cfg: dict[str, Any], scale: float, info: dict[str, str] | None) -> None:
+    """12/27: the sheet's frame, centring marks and title block, as the PDF plot draws them
+    (core.dxf.plot._frame), in model units so they sit on the sheet at the drawing's scale."""
+    k = 1 / scale
+    pw, ph = sheet_size(cfg)
+    fx0, fy0, fx1, fy1 = BINDING, MARGIN, pw - MARGIN, ph - MARGIN
+    at = {"layer": "AXGEN_FRAME"}
+
+    def rect(x0: float, y0: float, x1: float, y1: float) -> None:
+        msp.add_lwpolyline(
+            [(x0 * k, y0 * k), (x1 * k, y0 * k), (x1 * k, y1 * k), (x0 * k, y1 * k)],
+            close=True,
+            dxfattribs=at,
+        )
+
+    def line(x0: float, y0: float, x1: float, y1: float) -> None:
+        msp.add_line((x0 * k, y0 * k), (x1 * k, y1 * k), dxfattribs=at)
+
+    def text(value: str, x: float, y: float, h: float) -> None:
+        if value:
+            msp.add_text(value, height=h * k, dxfattribs=at).set_placement(
+                (x * k, y * k), align=TextEntityAlignment.LEFT
+            )
+
+    rect(fx0, fy0, fx1, fy1)
+    for x0, y0, x1, y1 in (
+        (pw / 2, 0, pw / 2, fy0),
+        (pw / 2, fy1, pw / 2, ph),
+        (0, ph / 2, fx0, ph / 2),
+        (fx1, ph / 2, pw, ph / 2),
+    ):
+        line(x0, y0, x1, y1)
+    i = info or {}
+    material = cfg.get("material")
+    x0, y0 = fx1 - TITLE_W, fy0
+    rect(x0, y0, fx1, y0 + TITLE_H)
+    for y in (y0 + 9, y0 + 19):
+        line(x0, y, fx1, y)
+    cells = [  # same cells as the PDF title block
+        (
+            y0 + 19,
+            9,
+            [(0, 120, "도면번호", i.get("doc_no", "")), (120, 60, "리비전", i.get("revision", ""))],
+        ),
+        (
+            y0 + 9,
+            10,
+            [
+                (0, 115, "도면명", i.get("title", "")),
+                (115, 40, "재질", material if isinstance(material, str) else ""),
+                (155, 25, "투상법", PROJECTION_TEXT.get(cfg.get("projection", "THIRD"), "")),
+            ],
+        ),
+        (
+            y0,
+            9,
+            [
+                (0, 30, "축척", scale_text(scale)),
+                (30, 25, "용지", cfg["sheet"]),
+                (55, 20, "단위", "mm"),
+                (75, 40, "일자", i.get("date", "")),
+                (115, 65, "작성", i.get("author", "")),
+            ],
+        ),
+    ]
+    for yb, h, row in cells:
+        for xo, w, label, value in row:
+            if xo:
+                line(x0 + xo, yb, x0 + xo, yb + h)
+            text(label, x0 + xo + 1.5, yb + h - 3, 2.2)
+            big = 4.5 if label == "도면명" else 3.2
+            text(_fit(str(value), w - 3, big), x0 + xo + 1.5, yb + 1.6, big)
+
+
 MAX_GEAR_NOTES = 4
 GAP_MM = 20.0  # paper mm between views
 
@@ -230,7 +326,9 @@ def layout(
     boxes = {v["view"]: _bbox(v) for v in views}
     size = {k: (b[2] - b[0], b[3] - b[1]) for k, b in boxes.items()}
     pw, ph = sheet_size(cfg)
-    area = (pw - BINDING - MARGIN - 4, ph - 2 * MARGIN - TITLE_H - 6)
+    # 12/27: with dimensions, keep room for them on each side so they stay inside the frame
+    room = 2 * DIM_ROOM_MM if cfg.get("dimensions", True) else 0.0
+    area = (pw - BINDING - MARGIN - 4 - room, ph - 2 * MARGIN - TITLE_H - 6 - room)
     third = cfg.get("projection", "THIRD") == "THIRD"
 
     extras = [k for k in size if k.startswith(("SECTION", "DETAIL"))]
@@ -398,8 +496,10 @@ def drawing_dxf(
     current: bytes | None,
     holes: list[dict[str, Any]] | None = None,
     gears: list[dict[str, Any]] | None = None,
+    info: dict[str, str] | None = None,
 ) -> bytes:
-    """A new drawing, or the current one with its generated layers redrawn (user entities kept)."""
+    """A new drawing, or the current one with its generated layers redrawn (user entities kept).
+    info: the title block's doc_no, title, revision, date and author."""
     if current is None:
         doc = ezdxf.read(
             io.StringIO(blank_dxf(cfg["sheet"], cfg.get("portrait", False)).decode(), newline=None)
@@ -473,6 +573,7 @@ def drawing_dxf(
         _annotate(msp, views, offsets, scale, holes or []) if cfg.get("dimensions", True) else {}
     )
     _notes(msp, cfg, scale, gears)
+    _sheet_frame(msp, cfg, scale, info)
     pw, ph = sheet_size(cfg)
     lay = msp.dxf_layout.dxf
     lay.limmin, lay.limmax = (0, 0), (pw / scale, ph / scale)
@@ -493,7 +594,8 @@ def drawing_job(
     current: bytes | None,
     holes: list[dict[str, Any]] | None = None,
     gears: list[dict[str, Any]] | None = None,
+    info: dict[str, str] | None = None,
 ) -> bytes:
     """Worker entry point: project the bodies and write (or redraw) the drawing."""
     views = views_job(breps, cfg["views"], cfg.get("sections"))
-    return drawing_dxf(views, cfg, current, holes, gears)
+    return drawing_dxf(views, cfg, current, holes, gears, info)

@@ -78,7 +78,7 @@ def test_regenerate_keeps_user_entities_and_settings():
     auditor = doc.audit()
     assert not auditor.has_errors
     layers = {e.dxf.layer for e in doc.modelspace()}
-    assert layers == {"AXGEN_OUTLINE", "AXGEN_HIDDEN", "AXGEN_CENTER", "AXGEN_DIM"}
+    assert layers == {"AXGEN_OUTLINE", "AXGEN_HIDDEN", "AXGEN_CENTER", "AXGEN_DIM", "AXGEN_FRAME"}
     dim_blocks = sorted(b.name for b in doc.blocks if b.name.startswith("*D"))
     assert read_config(first)["used_scale"] == 2
     # the user adds a note; the part changes; regenerate redraws only the generated layers
@@ -88,7 +88,9 @@ def test_regenerate_keeps_user_entities_and_settings():
     longer = d.holes(BRepPrimAPI_MakeBox(60, 30, 10).Shape(), [(20, 15)], 10, None)[0]
     again = drawing_dxf([project(longer, v) for v in ALL], cfg, buf.getvalue().encode())
     doc2 = ezdxf.read(io.StringIO(again.decode()))
-    assert [e.dxf.text for e in doc2.modelspace().query("TEXT")] == ["NOTE"]
+    assert [e.dxf.text for e in doc2.modelspace().query("TEXT[layer=='TEXT']")] == ["NOTE"]
+    frame = "*[layer=='AXGEN_FRAME']"
+    assert len(doc2.modelspace().query(frame)) == len(doc.modelspace().query(frame))  # redrawn once
     xs = [
         p
         for e in doc2.modelspace().query("LINE[layer=='AXGEN_OUTLINE']")
@@ -214,7 +216,7 @@ def test_section_and_detail_on_the_sheet():
     msp = doc.modelspace()
     (hatch,) = msp.query("HATCH")
     assert len(hatch.paths) == 2 and hatch.dxf.pattern_name == "ANSI31"
-    texts = sorted(t.dxf.text for t in msp.query("TEXT"))
+    texts = sorted(t.dxf.text for t in msp.query("TEXT[layer=='AXGEN_TEXT']"))
     assert texts == ["A", "A", "A-A", "B", "B (2:1)"]
 
 
@@ -296,12 +298,26 @@ def test_dimensions_callouts_notes_and_title_block(client, world):
     assert ml.context.mtext.default_content == "2×M6 깊이 6"
     (note,) = doc.modelspace().query("MTEXT")
     assert "KS B ISO 2768-m" in note.text and "Ra 3.2" in note.text
+    # 12/27: the sheet frame and title block are in the DXF, at the drawing's 2:1 scale
+    frame = doc.modelspace().query("*[layer=='AXGEN_FRAME']")
+    cells = [e.dxf.text for e in frame.query("TEXT")]
+    for want in ("도면명", "SS400", "제3각법", "2:1", "A3", "mm", "A"):  # its first revision
+        assert want in cells, want
+    assert world_title(client, world) in cells
+    right = max(p[0] for e in frame.query("LWPOLYLINE") for p in e.get_points("xy"))
+    assert right == pytest.approx((420 - 10) / 2)  # A3 landscape frame, right edge at 2:1
     pdf = client.post(f"/api/revisions/{rid}/pdf", json={"paper": "A3"}, headers=dz)
     assert pdf.status_code == 200, pdf.text
     text = "".join(p.extract_text() for p in PdfReader(io.BytesIO(pdf.content)).pages)
+    assert text.count("투상법") == 1  # the PDF draws its own title block, not a second one
     assert (
-        "SS400" in text and "제3각법" in text and pdf.headers["x-plot-scale"] == "5:1"
-    )  # 3 views of a 40 mm part fit A3 at 5:1
+        "SS400" in text and "제3각법" in text and pdf.headers["x-plot-scale"] == "2:1"
+    )  # 3 views of a 40 mm part and their dimensions fit A3 at 2:1 (5:1 put them past the frame)
+
+
+def world_title(client, world):
+    r = client.get(f"/api/documents/{world.doc}", headers=world.h["designer"])
+    return r.json()["data"]["title"]
 
 
 def main_var(client):
