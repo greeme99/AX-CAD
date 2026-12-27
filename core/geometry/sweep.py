@@ -11,9 +11,8 @@ from OCP.TopoDS import TopoDS, TopoDS_Shape
 
 from core.geometry.errors import GeomError
 from core.geometry.features import Plane, _job, _valid, place
+from core.geometry.limits import MAX_SECTIONS
 from core.geometry.sketch import path_wire, profile_face, profile_wire
-
-MAX_SECTIONS = 20
 
 
 def _checked(shape: TopoDS_Shape | None, what: str) -> TopoDS_Shape:

@@ -15,11 +15,11 @@ from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS, TopoDS_Shape
 
 from core.geometry.errors import GeomError
+from core.geometry.limits import MAX_DISTANCE_MM
 from core.geometry.metrics import count, measure
 from core.geometry.serialize import from_brep, to_brep
 from core.geometry.sketch import profile_face
 
-MAX_DISTANCE_MM = 1e6
 DIRECTIONS = {"+Z": 1.0, "-Z": -1.0}
 CROSS_TOL = 1e-6  # mm, signed distance to the revolve axis
 EDGE_SAMPLES = 32

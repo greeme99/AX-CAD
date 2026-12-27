@@ -3,7 +3,6 @@ metrics; STL and BREP export (FreeCAD Import module: colours kept per part, mesh
 
 import io
 import math
-import re
 import struct
 import tempfile
 from pathlib import Path
@@ -41,6 +40,7 @@ from OCP.XCAFDoc import (
 )
 
 from core.geometry.errors import GeomError
+from core.geometry.limits import STEP_EXTERNAL, check_file  # noqa: F401 - re-exported
 from core.geometry.metrics import count, measure
 from core.geometry.serialize import from_brep, to_brep
 from core.geometry.worker import KERNEL_TMP_PREFIX
@@ -54,32 +54,9 @@ MAX_STL_TRIANGLES = 5_000_000
 STEP_AP242 = 5  # write.step.schema: 5 = AP242DIS
 SEW_TOL_MM = 1e-3
 MAX_TREE_NODES = 2000  # assembly tree JSON cap; parts list is always complete
-# entities through which a STEP file can pull in other files from disk (path traversal).
-# Any occurrence of the token rejects, comments and quoted strings included: requiring "(" next
-# could be dodged with "/*x*/" between name and "(", and stripping comments with a quoted "/*".
-STEP_EXTERNAL = re.compile(rb"DOCUMENT_FILE|EXTERNAL_SOURCE|EXTERNALLY_DEFINED", re.IGNORECASE)
 # relative references resolve against the directory of this name, which cannot exist
 STEP_STREAM_NAME = "/dev/null/model.step"
-IGES_EXTERNAL_TYPES = {416}  # External Reference Entity
 EXPORT_REL_TOL = 1e-4  # read-back volume vs. source: catches lost bodies, not tessellation noise
-
-
-def check_file(data: bytes, fmt: str) -> None:
-    """Magic bytes + no external references. Raises GeomError STEP_INVALID_FILE."""
-    bad = GeomError("STEP_INVALID_FILE", f"Not a valid {fmt} file")
-    if fmt == "STEP":
-        if not data.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"ISO-10303-21;"):
-            raise bad
-        if STEP_EXTERNAL.search(data):
-            raise GeomError("STEP_INVALID_FILE", "External file references are not allowed")
-        return
-    lines = data.splitlines()
-    if not lines or len(lines[0]) < 73 or lines[0][72:73] != b"S":  # Start section, column 73
-        raise bad
-    for line in lines:  # directory entry (column 73 = D), field 1 = entity type
-        head = line[:8].strip()
-        if line[72:73] == b"D" and head.isdigit() and int(head) in IGES_EXTERNAL_TYPES:
-            raise GeomError("STEP_INVALID_FILE", "External file references are not allowed")
 
 
 def _doc() -> TDocStd_Document:

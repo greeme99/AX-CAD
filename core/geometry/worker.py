@@ -1,5 +1,6 @@
 """Persistent spawn pool for kernel jobs. Only picklable args/results (BREP bytes, dicts) cross."""
 
+import importlib
 import os
 import shutil
 import sys
@@ -30,6 +31,20 @@ _lock = threading.Lock()
 # no more jobs in flight than workers: a job's timeout then measures its own run, never the wait
 # behind other users' jobs (the executor would pre-queue one more, which could not be cancelled)
 _slots = threading.BoundedSemaphore(MAX_WORKERS)
+
+
+class Job:
+    """A kernel job named by its module, "core.geometry.pad:pad_job": the API process hands it
+    to a worker without importing OCCT itself, which would keep ~270 MB there for good."""
+
+    def __init__(self, ref: str) -> None:
+        self.module, self.name = ref.split(":")
+
+    def __call__(self, *args: Any) -> Any:
+        return getattr(importlib.import_module(self.module), self.name)(*args)
+
+    def __repr__(self) -> str:
+        return f"Job({self.module}:{self.name})"
 
 
 def _quiet(fn: Callable[..., Any], args: tuple[Any, ...]) -> Any:

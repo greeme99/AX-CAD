@@ -33,12 +33,12 @@ from OCP.TopoDS import TopoDS, TopoDS_Shape
 from core.geometry.errors import GeomError
 from core.geometry.features import DIRECTIONS, MAX_DISTANCE_MM, Plane, _job, _valid, boolean, place
 from core.geometry.gear import GearError, gear_dims, gear_solid, span_measurement
+from core.geometry.limits import MAX_TAPER_DEG
 from core.geometry.metrics import measure
 from core.geometry.serialize import from_brep
 from core.geometry.sketch import profile_face
 
 MODES = ("LENGTH", "SYMMETRIC", "TWO_SIDED", "THROUGH_ALL", "UP_TO_FACE")
-MAX_TAPER_DEG = 60
 MIN_FACE_COS = 1e-3  # an up-to face almost parallel to the extrusion never stops it
 XY: Plane = {"origin": [0.0, 0.0, 0.0], "normal": [0.0, 0.0, 1.0], "xdir": [1.0, 0.0, 0.0]}
 # axis of a round primitive -> (axis, x direction) of its frame
