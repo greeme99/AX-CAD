@@ -22,7 +22,14 @@ from core.cam.indexed5ax import tilted_workplane
 from core.cam.laser import laser_toolpath
 from core.cam.mill3d import finish_scallop, finish_waterline, rough_3d, sample_height_map
 from core.cam.mill5ax import multiaxis_surface_5ax, post_5ax_rtcp, swarf_5ax
-from core.cam.mill25d import ToolpathResult, ToolpathSegment, contour, drill, pocket
+from core.cam.mill25d import (
+    ToolpathResult,
+    ToolpathSegment,
+    contour,
+    contour_gouges,
+    drill,
+    pocket,
+)
 from core.cam.optimize import chip_load_analysis, optimize_feed
 from core.cam.post import (
     post_fanuc_lathe,
@@ -688,6 +695,19 @@ def simulate_cam_stock(
     except CamError as e:
         raise ApiError(422, e.code, e.message) from e
     out: dict[str, Any] = {"setup_id": setup.setup_id, **sim.to_dict()}
+    # 12/28 운영: with no target height map the grid checks no gouge at all, yet the panel read
+    # "과절삭이 없습니다"; check each outside or inside profile against its own outline
+    for op in ops:
+        p = op.params or {}
+        if op.op_type != "CONTOUR" or not p.get("loops"):
+            continue
+        loops = [[(float(pt[0]), float(pt[1])) for pt in lp] for lp in p["loops"]]
+        tool = _resolve_tool(db, op.tool_code)
+        n, deepest = contour_gouges(
+            loops, _load_toolpath(op).segments, tool.radius_mm, side=p.get("side", "OUTSIDE")
+        )
+        out["gouge_count"] += n
+        out["max_gouge_mm"] = round(max(out["max_gouge_mm"], deepest), 4)
     if payload.include_heights and sim.heights is not None:
         if sim.heights.size > MAX_HEIGHT_MAP_PTS:
             raise ApiError(
