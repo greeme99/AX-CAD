@@ -13,7 +13,7 @@ SAMPLES = ROOT / "docs" / "samples"
 IMAGE = SAMPLES / "AXCAD_Sample_House_Plan_Image.jpg"
 TRACED = SAMPLES / "AXCAD_Sample_House_Plan_Traced.dxf"
 PB04 = (ROOT / "frontend" / "src" / "lib" / "guides" / "playbook04.ts").read_text(encoding="utf-8")
-MM_PER_PX = 25.0  # inferred: a 900 mm room door spans 36 px
+MM_PER_PX = 25.0  # inferred: a room door's clear opening (750 mm inside a 900 frame) spans 30 px
 
 ROOMS = {  # inner-face areas in m² (make_playbook04_samples.py prints them)
     "방1": 9.5594,
@@ -30,13 +30,12 @@ ROOMS = {  # inner-face areas in m² (make_playbook04_samples.py prints them)
 }
 
 
-def _thick():  # type: ignore[no-untyped-def]
-    """Pixels of the thick (wall) strokes: a 5 x 5 max filter keeps only strokes at least 5 px wide."""
+def _plain():  # type: ignore[no-untyped-def]
+    """Dark pixels as a user sees them: a door opening is measured between the visible wall ends."""
     np = pytest.importorskip("numpy")
-    from PIL import Image, ImageFilter
+    from PIL import Image
 
-    img = Image.open(IMAGE).convert("L")
-    return np.array(img.filter(ImageFilter.MaxFilter(5))) < 110
+    return np.array(Image.open(IMAGE).convert("L")) < 110
 
 
 def _gap(line, lo: int, hi: int) -> int:  # type: ignore[no-untyped-def]
@@ -54,22 +53,22 @@ def test_door_openings_set_the_scale() -> None:
     with Image.open(IMAGE) as im:
         assert im.size == (720, 509)
         assert round(im.info["dpi"][0]) == 150
-    th = _thick()
-    row = lambda y: th[y - 1 : y + 2].any(0)
-    col = lambda x: th[:, x - 1 : x + 2].any(1)
+    th = _plain()  # 12/28: the eroded strokes read 34-37 px; a user picks the visible ends (30)
+    row = lambda y: th[y]
+    col = lambda x: th[:, x]
     rooms = [
         _gap(row(243), 200, 262),
         _gap(row(180), 400, 452),
         _gap(row(243), 478, 530),
     ]  # 방1, 방2, 안방
-    assert all(34 <= g <= 37 for g in rooms), rooms
+    assert all(29 <= g <= 31 for g in rooms), rooms
     bath = _gap(col(206), 200, 245)  # 욕실1
     entrance = _gap(row(312), 415, 470)  # 현관
-    assert 30 <= bath <= 32 and 38 <= entrance <= 40, (bath, entrance)
-    # 900 mm / 36 px = 25 mm per px; the other doors check it
-    assert 900 / 36 == MM_PER_PX
-    assert round(31 * MM_PER_PX, -1) == 780 and round(39 * MM_PER_PX, -1) == 980
-    assert "약 780 mm" in PB04 and "약 980 mm" in PB04 and "약 6.1 mm(36픽셀)" in PB04
+    assert 25 <= bath <= 27 and 33 <= entrance <= 35, (bath, entrance)
+    # 750 mm / 30 px = 25 mm per px; the other doors check it (each frame less 150 mm)
+    assert 750 / 30 == MM_PER_PX
+    assert 26 * MM_PER_PX == 650 and 34 * MM_PER_PX == 850
+    assert "약 650 mm" in PB04 and "약 850 mm" in PB04 and "약 5.1 mm(30픽셀)" in PB04
     # wall centre lines: x 116.5 .. 608.5 px, y 68 .. 365 px
     assert (608.5 - 116.5) * MM_PER_PX == pytest.approx(12300)
     assert (365 - 68) * MM_PER_PX == pytest.approx(7425, abs=1)  # 7,400 after rounding to 50 mm
@@ -87,7 +86,7 @@ def test_image_upload_becomes_one_pdf_page(tmp_path: Path) -> None:
     assert page["height"] == pytest.approx(509 / 150 * 25.4, abs=0.01)  # 86.19
     assert "121.92 × 86.19 mm" in PB04
     page_mm_per_px = 25.4 / 150
-    assert round(page_mm_per_px, 4) == 0.1693 and round(36 * page_mm_per_px, 1) == 6.1
+    assert round(page_mm_per_px, 4) == 0.1693 and round(30 * page_mm_per_px, 1) == 5.1
     assert round(MM_PER_PX / page_mm_per_px, 1) == 147.6
     assert "축척은 약 147.6" in PB04 and "0.1693 mm" in PB04
 

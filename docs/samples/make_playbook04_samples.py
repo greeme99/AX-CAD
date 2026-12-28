@@ -5,8 +5,10 @@ Input: AXCAD_Sample_House_Plan_Image.jpg (720 x 509 px, 150 dpi, no dimensions o
 Output: AXCAD_Sample_House_Plan_Traced.dxf, DXF R12 in Korean code page ANSI_949 (cp949), mm.
 
 What is read from the image and what is inferred (Playbook-04 T-2 explains each step):
-- scale: every room door opening measures 35-36 px and the bathroom door 31 px; with a 900 mm room
-  door that is 25 mm per pixel (bathroom 800, entrance 1,000 fit the same scale);
+- scale: every room door's visible opening measures 30-31 px, the bathroom door 26 px and the
+  entrance 34 px; read as the clear width inside the frame (frame less 75 mm a side), a 750 mm room
+  opening in a 900 frame gives 25 mm per pixel, and 650 (800 frame) and 850 (1,000 frame) check it;
+  the openings in this drawing are the frame widths;
 - positions: wall centre lines measured in pixels x 25 mm, rounded to 50 mm, origin at the south
   bedroom wall centre line (bottom left);
 - wall thickness: outer walls 200, inner walls 150 (the image shows only "thick"); the two walls on
