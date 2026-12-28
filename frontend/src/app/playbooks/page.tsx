@@ -6,7 +6,7 @@ import AppShell from "@/components/shell/AppShell";
 import PlaybookNav from "@/components/guides/PlaybookNav";
 import { DatasetList, Fact, MenuPath } from "@/components/guides/GuideParts";
 import { CaseChecklist, ChapterFlow, ProgressBar, ProgressBoard, StatusBadge } from "@/components/guides/PlaybookProgress";
-import { usePlaybookProgress } from "@/components/guides/usePlaybookProgress";
+import { usePlaybookProgress, type ProgressSync } from "@/components/guides/usePlaybookProgress";
 import { card, link } from "@/components/ui";
 import { activeSection, navItems, playbookIdForHash } from "@/lib/guides/playbookNav";
 import { caseStatus, chapterTally, ticked, tally, type Progress } from "@/lib/guides/playbookProgress";
@@ -20,7 +20,7 @@ import type { Playbook } from "@/lib/guides/types";
 export default function PlaybooksPage() {
   const [selected, setSelected] = useState(playbooks[0].id);
   const [active, setActive] = useState<string | null>(null);
-  const [progress, update] = usePlaybookProgress();
+  const [progress, update, sync] = usePlaybookProgress();
   return (
     <AppShell title="플레이북" sidebar={<PlaybookNav playbooks={playbooks} selected={selected} active={active} progress={progress} />}>
       <p className="text-sm text-body">
@@ -30,7 +30,7 @@ export default function PlaybooksPage() {
         </Link>
         에 있습니다.
       </p>
-      <PlaybookBody selected={selected} onSelect={setSelected} onActive={setActive} progress={progress} update={update} />
+      <PlaybookBody selected={selected} onSelect={setSelected} onActive={setActive} progress={progress} update={update} sync={sync} />
     </AppShell>
   );
 }
@@ -44,12 +44,14 @@ function PlaybookBody({
   onActive,
   progress,
   update,
+  sync,
 }: {
   selected: string;
   onSelect: (id: string) => void;
   onActive: (id: string | null) => void;
   progress: Progress;
   update: Update;
+  sync: ProgressSync;
 }) {
   const pb = playbooks.find((p) => p.id === selected) ?? playbooks[0];
   const [target, setTarget] = useState<{ id: string; n: number } | null>(null);
@@ -57,16 +59,16 @@ function PlaybookBody({
   // the hash picks the playbook; the anchor is scrolled to once that playbook is drawn
   useEffect(() => {
     let n = 0;
-    const sync = () => {
+    const fromHash = () => {
       const h = window.location.hash.slice(1);
       const id = playbookIdForHash(playbooks, h);
       if (!id) return;
       onSelect(id);
       setTarget({ id: decodeURIComponent(h), n: ++n });
     };
-    sync();
-    window.addEventListener("hashchange", sync);
-    return () => window.removeEventListener("hashchange", sync);
+    fromHash();
+    window.addEventListener("hashchange", fromHash);
+    return () => window.removeEventListener("hashchange", fromHash);
   }, [onSelect]);
   useEffect(() => {
     if (target && pb.id === playbookIdForHash(playbooks, target.id)) document.getElementById(target.id)?.scrollIntoView();
@@ -92,10 +94,10 @@ function PlaybookBody({
     };
   }, [pb, onActive]);
 
-  return <PlaybookArticle pb={pb} p={progress} update={update} />;
+  return <PlaybookArticle pb={pb} p={progress} update={update} sync={sync} />;
 }
 
-function PlaybookArticle({ pb, p, update }: { pb: Playbook; p: Progress; update: Update }) {
+function PlaybookArticle({ pb, p, update, sync }: { pb: Playbook; p: Progress; update: Update; sync: ProgressSync }) {
   return (
       <article id={pb.id} aria-labelledby={`${pb.id}-title`} className="scroll-mt-4 space-y-4">
         <header className={`${card} space-y-2`}>
@@ -107,7 +109,7 @@ function PlaybookArticle({ pb, p, update }: { pb: Playbook; p: Progress; update:
           <dl>
             <Fact label="대상">{pb.audience}</Fact>
           </dl>
-          <ProgressBoard pb={pb} p={p} update={update} />
+          <ProgressBoard pb={pb} p={p} update={update} sync={sync} />
           {pb.crosswalk && (
             <p className="text-sm">
               <a href={`#${pb.id}-crosswalk`} className={link}>

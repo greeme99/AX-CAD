@@ -31,6 +31,7 @@ from backend.api import (
     routes_dynamic_blocks,
     routes_lisp,
     routes_master,
+    routes_playbook,
     routes_quote,
     routes_supplier,
     routes_system,
@@ -96,6 +97,7 @@ app.include_router(routes_blocks.router)
 app.include_router(routes_lisp.router)
 app.include_router(routes_dynamic_blocks.router)
 app.include_router(routes_supplier.router)
+app.include_router(routes_playbook.router)
 install_lazy_routers(app)
 PARSE_SLOTS = threading.Semaphore(2)  # each parse is a process holding up to 2 GB
 DWG_SLOTS = threading.Semaphore(1)  # a stuck converter (up to 120 s) must not block parsing

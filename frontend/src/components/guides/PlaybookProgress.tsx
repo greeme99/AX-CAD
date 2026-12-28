@@ -18,6 +18,7 @@ import {
   type Tally,
 } from "@/lib/guides/playbookProgress";
 import type { Playbook, PlaybookChapter, PlaybookScenario } from "@/lib/guides/types";
+import type { ProgressSync } from "./usePlaybookProgress";
 
 type Update = (f: (p: Progress) => Progress) => void;
 
@@ -63,7 +64,7 @@ export function StatusBadge({ status, children }: { status: CaseStatus; children
 }
 
 /** 진도표: the playbook's progress, a row per chapter with its cases, and where to carry on. */
-export function ProgressBoard({ pb, p, update }: { pb: Playbook; p: Progress; update: Update }) {
+export function ProgressBoard({ pb, p, update, sync }: { pb: Playbook; p: Progress; update: Update; sync: ProgressSync }) {
   const all = playbookTally(p, pb);
   const next = nextCase(p, pb);
   return (
@@ -83,7 +84,7 @@ export function ProgressBoard({ pb, p, update }: { pb: Playbook; p: Progress; up
           <ConfirmButton
             label="진도 초기화"
             title={`${pb.code} 진도 초기화`}
-            message={`${pb.code}에서 체크한 단계를 모두 지웁니다. 다른 플레이북의 진도는 그대로입니다.`}
+            message={`${pb.code}에서 체크한 단계를 모두 지웁니다. 이 계정으로 연 다른 PC에서도 지워지고, 다른 플레이북의 진도는 그대로입니다.`}
             confirmLabel="초기화"
             danger
             disabled={all.ticked === 0}
@@ -126,7 +127,13 @@ export function ProgressBoard({ pb, p, update }: { pb: Playbook; p: Progress; up
           })}
         </tbody>
       </table>
-      <p className="text-xs text-muted-foreground">진도는 이 브라우저에 저장됩니다. 다른 PC나 브라우저에서는 따로 기록됩니다.</p>
+      <p className="text-xs text-muted-foreground" data-sync={sync}>
+        {sync === "account"
+          ? "진도는 로그인한 계정에 저장됩니다. 다른 PC나 브라우저에서 같은 계정으로 열어도 이어집니다."
+          : sync === "local"
+            ? "서버에 연결되지 않아 진도를 이 브라우저에만 저장하고 있습니다. 다시 연결되면 계정으로 옮깁니다."
+            : "진도를 불러오는 중..."}
+      </p>
     </section>
   );
 }
