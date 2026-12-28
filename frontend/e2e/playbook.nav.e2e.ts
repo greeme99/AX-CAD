@@ -70,3 +70,45 @@ test("Playbook side menu on a phone: folds into a button, closes after a pick", 
   const box = await menu.boundingBox();
   expect(box!.width).toBeLessThanOrEqual(390); // the menu fits the phone's width
 });
+
+test("Playbook progress: tick a case's checklist, see it on the flow, the board and the menu, keep it, reset it", async ({ page }) => {
+  need(!!ADMIN_PW, "set E2E_ADMIN_PASSWORD or E2E_ADMIN_PASSWORD_FILE");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await uiLogin(page, ADMIN, ADMIN_PW);
+  await page.goto("/playbooks#T-1");
+  const pb = page.locator('[id="playbook-04"]');
+  const t1 = page.locator('[id="T-1"]');
+  await expect(t1).toHaveAttribute("data-status", "todo");
+  await expect(pb.getByRole("link", { name: "처음부터 시작: T-1 →" })).toBeVisible();
+
+  // one step: 진행 중, on the case and on the chapter's flow
+  const list = t1.getByRole("list", { name: "T-1 체크리스트" });
+  const boxes = list.getByRole("checkbox");
+  const n = await boxes.count(); // the steps and the 확인 기준 check
+  await boxes.first().check();
+  await expect(t1).toHaveAttribute("data-status", "doing");
+  await expect(t1.getByText(`진행 중 1/${n}`)).toBeVisible();
+  const flow = pb.getByRole("list", { name: /^1\. 밑그림 준비.* 흐름$/ });
+  await expect(flow.getByRole("link", { name: /T-1/ })).toHaveAttribute("data-status", "doing");
+  await expect(pb.getByRole("link", { name: "이어서 하기: T-1 →" })).toBeVisible();
+
+  // every item: 완료, and the board moves on to T-2
+  await t1.getByRole("button", { name: "모두 체크" }).click();
+  await expect(t1).toHaveAttribute("data-status", "done");
+  await expect(flow.getByRole("link", { name: /T-1/ })).toHaveAttribute("data-status", "done");
+  await expect(pb.getByRole("link", { name: "이어서 하기: T-2 →" })).toBeVisible();
+  const menu = page.getByRole("navigation", { name: "플레이북 메뉴" });
+  await expect(menu.getByText("1/3 완료")).toBeVisible();
+
+  // kept in this browser
+  await page.reload();
+  await expect(page.locator('[id="T-1"]')).toHaveAttribute("data-status", "done");
+  await expect(page.getByRole("progressbar", { name: "Playbook-04 전체 진도" })).not.toHaveAttribute("aria-valuenow", "0");
+
+  // reset this playbook only
+  await page.getByRole("button", { name: "진도 초기화" }).click();
+  const dlg = page.getByRole("dialog", { name: "Playbook-04 진도 초기화" });
+  await dlg.getByRole("button", { name: "초기화" }).click();
+  await expect(page.locator('[id="T-1"]')).toHaveAttribute("data-status", "todo");
+  await expect(page.getByRole("progressbar", { name: "Playbook-04 전체 진도" })).toHaveAttribute("aria-valuenow", "0");
+});
