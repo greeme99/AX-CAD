@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import AppShell from "@/components/shell/AppShell";
-import { btn2, btnDanger, btnPrimary, ConfirmButton, Err, field, Field, fmt, Loading, StatusBadge, td, th } from "@/components/ui";
+import { btn2, btnDanger, btnPrimary, card, ConfirmButton, Err, field, Field, fmt, Loading, StatusBadge, td, th } from "@/components/ui";
 import { api, ApiError, can, download, errText, qs, type List, type User } from "@/lib/api";
 import { categories, filterCostbook, NO_FILTER, type CbFilter, type CbItem } from "@/lib/costbook";
 import { useApi } from "@/lib/useApi";
@@ -67,7 +67,7 @@ function DataTable({ title, rows, total = rows.length, cols, query, onQuery, ext
             </thead>
             <tbody>
               {shown.map((r, i) => (
-                <tr key={i} className="border-t border-line">
+                <tr key={i}>
                   {cols.map((c) => (
                     <td key={c} className={`${td} font-mono text-xs`}>
                       {show(c, r[c])}
@@ -221,8 +221,8 @@ function Detail({ id, admin, onChanged, onDeleted }: { id: number; admin: boolea
   if (error) return <Err text={errText(error)} />;
   if (!b) return <Loading />;
   return (
-    <section aria-label={`버전 ${b.version_code}`} className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
+    <section aria-label={`버전 ${b.version_code}`} className={`${card} space-y-4`}>
+      <div className="flex flex-wrap items-center gap-3 border-b border-line pb-4">
         <h2 className="text-lg font-semibold text-foreground">
           {b.version_code} <span className="text-sm font-normal text-muted-foreground">적용 {b.effective_from}</span>
         </h2>
@@ -288,11 +288,11 @@ function Detail({ id, admin, onChanged, onDeleted }: { id: number; admin: boolea
       <div>
         <h3 className="mb-1 font-semibold text-foreground">원가 비율</h3>
         {b.cost_ratios ? (
-          <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm md:grid-cols-4">
+          <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-[var(--radius-btn)] border border-line bg-[var(--color-border)] text-sm md:grid-cols-4">
             {Object.entries(b.cost_ratios).map(([k, v]) => (
-              <div key={k}>
-                <dt className="text-muted-foreground">{k}</dt>
-                <dd className="font-mono">{show(k, v)}</dd>
+              <div key={k} className="bg-card px-3 py-2">
+                <dt className="font-mono text-[10px] tracking-wider text-muted-foreground">{k}</dt>
+                <dd className="font-mono tabular-nums text-foreground">{show(k, v)}</dd>
               </div>
             ))}
           </dl>
@@ -569,7 +569,11 @@ export default function MasterDataPage() {
   return (
     <AppShell title="기준정보">
       {admin && (
-        <form onSubmit={create} className="flex flex-wrap items-end gap-3">
+        <form onSubmit={create} aria-labelledby="new-version" className={`${card} flex flex-wrap items-end gap-3`}>
+          <div className="w-full">
+            <h2 id="new-version" className="text-base font-semibold text-foreground">새 기준정보 버전</h2>
+            <p className="text-xs text-muted-foreground">초안으로 만들어 단가·규칙을 넣고, 확인이 끝나면 활성화합니다. 빈 버전이나 기존 버전 복사로 시작합니다.</p>
+          </div>
           <Field label="버전 코드">
             <input name="version_code" required pattern="[A-Za-z0-9._\-]{1,40}" placeholder="예: 2027-01" className={field} />
           </Field>
@@ -600,7 +604,7 @@ export default function MasterDataPage() {
       {!list.data ? (
         !list.error && <Loading />
       ) : !list.data.items.length ? (
-        <div className="space-y-2 text-sm text-muted-foreground">
+        <div className={`${card} space-y-2 text-sm text-muted-foreground`}>
           <p>기준정보 버전이 없습니다. 도면 메트릭(절단길이·구멍 등)은 기본 규칙으로 보이지만, 견적은 단가가 든 버전을 활성화해야 낼 수 있습니다.</p>
           {admin && (
             <>
@@ -633,7 +637,7 @@ export default function MasterDataPage() {
           </thead>
           <tbody>
             {list.data.items.map((v) => (
-              <tr key={v.version_id} className="border-t border-line">
+              <tr key={v.version_id} aria-selected={sel === v.version_id}>
                 <td className={`${td} font-mono`}>{v.version_code}</td>
                 <td className={td}>{v.effective_from}</td>
                 <td className={td}>
