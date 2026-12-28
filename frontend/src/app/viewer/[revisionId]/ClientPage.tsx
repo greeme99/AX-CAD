@@ -1198,13 +1198,13 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
 
   return (
     <div data-mode="drawing" className="flex h-screen flex-col bg-background">
-      <header className="flex h-12 shrink-0 items-center gap-4 border-b border-line bg-card/95 px-4 text-sm backdrop-blur" style={{ borderBottomColor: "var(--color-mode-accent, var(--color-border))" }}>
+      <header className="flex h-12 shrink-0 items-center gap-3 overflow-hidden whitespace-nowrap border-b border-line bg-card/95 px-4 text-sm backdrop-blur" style={{ borderBottomColor: "var(--color-mode-accent, var(--color-border))" }}>
         <WorkbenchBrand />
         <Link href={docId ? `/documents/${encodeURIComponent(docId)}` : "/projects"} onClick={guard} className="text-[var(--color-primary)] hover:underline focus-visible:outline-2 focus-visible:outline-ring">
           {docId ? "← 도면 상세" : "← 프로젝트"}
         </Link>
         {doc && (
-          <span className="text-foreground">
+          <span className="min-w-0 max-w-[22rem] shrink truncate text-foreground" title={`${doc.doc_no} ${doc.title}`}>
             <span className="font-mono">{doc.doc_no}</span> {doc.title}
           </span>
         )}
@@ -1264,7 +1264,7 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
           </button>
         )}
         {data && (
-          <span className="font-mono text-muted-foreground">
+          <span className="min-w-0 shrink truncate font-mono text-xs text-muted-foreground">
             {doc?.current_revision_id === revisionId ? `Rev ${doc.current_revision_no} (현재) · ` : ""}리비전 {revisionId}
             {data.parent_revision_id ? ` (원본 ${data.parent_revision_id})` : ""} · {me && !canEdit ? "읽기 전용 · " : ""}엔티티 {data.summary.entity_count} · 레이어 {data.summary.layer_count} · 블록 {data.summary.block_count}
           </span>

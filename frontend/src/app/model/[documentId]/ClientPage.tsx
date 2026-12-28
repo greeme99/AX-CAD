@@ -1783,13 +1783,13 @@ function Workbench({
   const workbenchMode = session ? "sketch" : dialog === "SHEET" ? "sheetmetal" : dialog === "MACH" ? "cam" : "model";
   return (
     <div data-mode={workbenchMode} className="flex h-screen flex-col bg-background">
-      <header className="flex h-12 shrink-0 items-center gap-4 border-b border-line bg-card/95 px-4 text-sm backdrop-blur" style={{ borderBottomColor: "var(--color-mode-accent, var(--color-border))" }}>
+      <header className="flex h-12 shrink-0 items-center gap-3 overflow-hidden whitespace-nowrap border-b border-line bg-card/95 px-4 text-sm backdrop-blur" style={{ borderBottomColor: "var(--color-mode-accent, var(--color-border))" }}>
         <WorkbenchBrand />
         <Link href={`/documents/${encodeURIComponent(docId)}`} className={link}>
           ← 도면 상세
         </Link>
         {d && (
-          <span className="text-foreground">
+          <span className="min-w-0 max-w-[22rem] shrink truncate text-foreground" title={`${d.doc_no} ${d.title}`}>
             <span className="font-mono">{d.doc_no}</span> {d.title}
           </span>
         )}
