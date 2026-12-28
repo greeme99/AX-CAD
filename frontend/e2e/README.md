@@ -11,6 +11,7 @@ suffix). `tc82.e2e.ts` needs an ACTIVE master data version **in effect today**.
 | `viewer.ui.e2e.ts` | 2D viewer: UI Phase 3 `DynamicInput` (`F12`), AI Copilot rule-based check, BOM navigation |
 | `playbook03.e2e.ts` | Playbook-03 on the real screens: house plan batch extrude by layer with door/window cuts → drawing as the next revision; spur gear with its mating gear → natural frequencies → mode shape view |
 | `playbook04.e2e.ts` | Playbook-04 on the real screens: plan image attached from the toolbar (auto trace off) and scaled in the underlay panel → WALL and ROOM tools → saved revision read back (room name, area text, underlay scale) |
+| `playbook.nav.e2e.ts` | Playbooks page side menu: Playbook-01~04, chapter jump, chapter being read marked, a case anchor (`#T-4`) opens its playbook, folded menu on a phone |
 | `surface.e2e.ts` | 3D modeler: Surface boundary create + curvature/continuity/draft/zebra analysis |
 | `rust_pipeline.e2e.ts` | Lazy routers (`routes_cam`, `routes_construction_sim`, `routes_constraint2d`) + Rust CAM post (`FANUC_MILL`/`SIEMENS_840D`/`HEIDENHAIN_TNC`/`GENERIC_LASER`) + `verify-gcode` (valid fast-path & OOB Python fallback) |
 

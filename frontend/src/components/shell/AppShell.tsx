@@ -19,7 +19,8 @@ export const useMe = () => useContext(Ctx)!;
 
 // Business-page shell (wireframe §0.1). Guards the route: api() redirects to /login on 401.
 // ponytail: fixed 224px sidebar that stacks on top under md; collapsible 64px rail later
-export default function AppShell({ title, children }: { title: string; children: React.ReactNode }) {
+// `sidebar` replaces the app menu (the playbooks page shows its own table of contents there).
+export default function AppShell({ title, children, sidebar }: { title: string; children: React.ReactNode; sidebar?: React.ReactNode }) {
   const router = useRouter();
   const path = usePathname();
   const me = useApi<User>("/auth/me");
@@ -84,28 +85,34 @@ export default function AppShell({ title, children }: { title: string; children:
         )}
       </header>
       <div className="flex flex-1 flex-col md:flex-row">
-        <nav aria-label="주 메뉴" className="shrink-0 border-b border-line bg-card p-2 md:w-56 md:border-r md:border-b-0">
-          <ul className="flex gap-1 overflow-x-auto md:flex-col">
-            {links.map(([href, label]) => {
-              const on = href === "/" ? path === "/" : path.startsWith(href);
-              return (
-                <li key={href}>
-                  <Link
-                    href={href}
-                    aria-current={on ? "page" : undefined}
-                    className={`block rounded-lg px-3 py-2 text-sm whitespace-nowrap transition-all duration-150 focus-visible:outline-2 focus-visible:outline-ring ${
-                      on
-                        ? "bg-[var(--color-primary-light)] font-medium text-[var(--color-primary-hover)] shadow-xs"
-                        : "text-body hover:bg-hover"
-                    }`}
-                  >
-                    {label}
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        </nav>
+        {sidebar ? (
+          <nav aria-label="플레이북 메뉴" className="shrink-0 border-b border-line bg-card p-2 md:sticky md:top-0 md:max-h-screen md:w-72 md:self-start md:overflow-y-auto md:border-r md:border-b-0">
+            {sidebar}
+          </nav>
+        ) : (
+          <nav aria-label="주 메뉴" className="shrink-0 border-b border-line bg-card p-2 md:w-56 md:border-r md:border-b-0">
+            <ul className="flex gap-1 overflow-x-auto md:flex-col">
+              {links.map(([href, label]) => {
+                const on = href === "/" ? path === "/" : path.startsWith(href);
+                return (
+                  <li key={href}>
+                    <Link
+                      href={href}
+                      aria-current={on ? "page" : undefined}
+                      className={`block rounded-lg px-3 py-2 text-sm whitespace-nowrap transition-all duration-150 focus-visible:outline-2 focus-visible:outline-ring ${
+                        on
+                          ? "bg-[var(--color-primary-light)] font-medium text-[var(--color-primary-hover)] shadow-xs"
+                          : "text-body hover:bg-hover"
+                      }`}
+                    >
+                      {label}
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </nav>
+        )}
         <main className="min-w-0 flex-1 space-y-4 overflow-x-auto p-6">
           <h1 className="text-2xl font-bold tracking-tight text-foreground">{title}</h1>
           {me.error ? <Err text={errText(me.error)} /> : user ? <Ctx.Provider value={user}>{children}</Ctx.Provider> : <Loading />}
