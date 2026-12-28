@@ -18,7 +18,7 @@ export function BrandMark({ size = 28 }: { size?: number }) {
 /** Brand for full-screen workbenches: not a link, so leaving still goes through the unsaved-edit guard. */
 export function WorkbenchBrand() {
   return (
-    <span className="flex items-center gap-2 font-semibold text-foreground">
+    <span className="flex shrink-0 items-center gap-2 font-semibold text-foreground">
       <BrandMark size={24} />
       AX-CAD
     </span>

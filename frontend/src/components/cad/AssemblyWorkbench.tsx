@@ -133,7 +133,7 @@ export default function AssemblyWorkbench({ doc }: { doc: Doc }) {
   if (!state) return <Loading />;
   return (
     <div data-mode="assembly" className="flex h-screen flex-col bg-background">
-      <header className="flex h-12 shrink-0 items-center gap-4 border-b border-line bg-card/95 px-4 text-sm backdrop-blur" style={{ borderBottomColor: "var(--color-mode-accent, var(--color-border))" }}>
+      <header className="flex h-12 shrink-0 items-center gap-3 overflow-hidden whitespace-nowrap border-b border-line bg-card/95 px-4 text-sm backdrop-blur" style={{ borderBottomColor: "var(--color-mode-accent, var(--color-border))" }}>
         <WorkbenchBrand />
         <Link href={`/documents/${docId}`} className={link}>
           ← 도면 상세
