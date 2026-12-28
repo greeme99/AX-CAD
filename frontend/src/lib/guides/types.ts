@@ -15,6 +15,8 @@ export type DatasetId =
   | "house2f"
   | "housePlanImage"
   | "housePlanTraced"
+  | "officePlanPdf"
+  | "officePlanTraced"
   | "electronicsCase"
   | "spurGear";
 

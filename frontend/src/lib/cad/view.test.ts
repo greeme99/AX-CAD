@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fitExtents, screenToWorld, worldToScreen, zoomAt, type View } from "./view";
+import { fitExtents, screenToWorld, worldToScreen, unionExtents, zoomAt, type View } from "./view";
 
 const v0: View = { scale: 2.5, offsetX: 40, offsetY: 300 };
 
@@ -31,5 +31,14 @@ describe("view", () => {
     const [x1] = worldToScreen(v, 110, 0);
     expect(x0).toBeGreaterThanOrEqual(20 - 1e-9);
     expect(x1).toBeLessThanOrEqual(780 + 1e-9);
+  });
+});
+
+describe("unionExtents", () => {
+  it("grows the drawing's box to cover an attached page so Fit shows it", () => {
+    const sheet = { min: [0, 0] as [number, number], max: [420, 297] as [number, number] };
+    const page = { min: [-9500, -7500] as [number, number], max: [20200, 13500] as [number, number] };
+    expect(unionExtents(sheet, [page])).toEqual({ min: [-9500, -7500], max: [20200, 13500] });
+    expect(unionExtents(sheet, [])).toBe(sheet);
   });
 });

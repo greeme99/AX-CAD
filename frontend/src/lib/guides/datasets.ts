@@ -71,6 +71,20 @@ export const DATASETS: Record<DatasetId, Dataset> = {
     note: "벽 중심선 12,300 × 7,400 mm. 레이어 S-WALL·A-DOOR·A-WIND·ROOM(실 11개, 이름·면적)·A-DIM",
     mime: "application/dxf",
   },
+  officePlanPdf: {
+    id: "officePlanPdf",
+    label: "소형 사무실 평면도 PDF (1:100, 치수 없음)",
+    fileName: "AXCAD_Sample_Office_Plan.pdf",
+    note: "A4 가로 벡터 PDF. 회의실·대표실·로비·탕비실·화장실·사무실, 외벽 200·칸막이 100, 문·창. 표제란에 축척 1:100만 표기",
+    mime: "application/pdf",
+  },
+  officePlanTraced: {
+    id: "officePlanTraced",
+    label: "소형 사무실 평면도 따라 그린 결과 (정답 예시)",
+    fileName: "AXCAD_Sample_Office_Plan_Traced.dxf",
+    note: "벽 중심선 10,800 × 7,200 mm. 레이어 S-WALL·A-DOOR·A-WIND·ROOM(실 6개, 이름·면적)·A-DIM",
+    mime: "application/dxf",
+  },
   spurGear: {
     id: "spurGear",
     label: "평기어 m2 z20 치형 도면",
@@ -92,6 +106,8 @@ const loaders: Record<DatasetId, () => Promise<{ default: string }>> = {
   spurGear: () => import("./samples/spurGear"),
   housePlanImage: () => import("./samples/housePlanImage"),
   housePlanTraced: () => import("./samples/housePlanTraced"),
+  officePlanPdf: () => import("./samples/officePlanPdf"),
+  officePlanTraced: () => import("./samples/officePlanTraced"),
 };
 
 export async function datasetText(id: DatasetId): Promise<string> {

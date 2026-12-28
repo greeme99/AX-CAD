@@ -1,14 +1,14 @@
 import type { Playbook } from "./types";
 
 // Playbook-04: a plan that exists only as a picture (a JPG with no dimensions) becomes a 2D drawing
-// by tracing over it. Every number under "확인 기준" comes from the sample image or the answer
+// by tracing over it; a vector PDF with only its scale printed (T-7~T-9) is scaled, imported and checked. Every number under "확인 기준" comes from the sample image or the answer
 // drawing in docs/samples (tests/test_playbook04_samples.py checks them); the inferred values say so.
 export const tracePlaybook: Playbook = {
   id: "playbook-04",
   code: "Playbook-04",
   title: "이미지·PDF 밑그림 따라 그리기: 치수 없는 평면도를 2D 도면으로",
   summary:
-    "치수도 축척도 없는 평면도 이미지 한 장을 밑그림으로 깔고, 문 폭으로 축척을 유추해 벽·문·창·실을 따라 그린 뒤 면적까지 맞춰 보는 6가지 사례입니다.",
+    "치수도 축척도 없는 평면도 이미지 한 장을 밑그림으로 깔고, 문 폭으로 축척을 유추해 벽·문·창·실을 따라 그린 뒤 면적까지 맞춰 보고, 축척만 적힌 벡터 PDF 평면도는 선을 객체로 가져와 실 면적까지 확인하는 9가지 사례입니다.",
   audience: "건축·인테리어 설계자, 리모델링·견적 담당자, 종이 도면이나 분양 평면도 이미지만 받은 실무자",
   chapters: [
     {
@@ -177,6 +177,90 @@ export const tracePlaybook: Playbook = {
         },
       ],
     },
+    {
+      id: "pdf",
+      title: "4. 벡터 PDF 따라 그리기: 축척만 적힌 PDF 평면도",
+      intro:
+        "CAD에서 출력한 PDF는 선이 벡터로 남아 있어 끝점에 스냅되고 도면 객체로 바꿀 수 있습니다. 치수가 없어도 표제란의 축척(1:100)만 있으면 축척 칸에 그 값을 넣어 실제 크기로 맞춥니다.",
+      scenarios: [
+        {
+          id: "T-7",
+          question: "축척만 적힌 벡터 PDF 평면도를 실제 크기로 깔려면?",
+          path: [
+            { label: "프로젝트", to: "/projects" },
+            { label: "새 도면(AX-CAD에서 바로 작도)" },
+            { label: "뷰어" },
+            { label: "밑그림 부착 → 언더레이 속성" },
+          ],
+          datasets: ["officePlanPdf"],
+          setup: "프로젝트 하나. 예제 PDF는 A4 가로에 1:100으로 그린 소형 사무실 평면도(회의실·대표실·로비·탕비실·화장실·사무실)이며, 표제란에 '축척 1:100 (A4 가로) · 치수 기입 없음'만 적혀 있습니다.",
+          steps: [
+            "프로젝트에서 새 도면을 누르고 'AX-CAD에서 바로 작도'로 빈 2D 도면을 엽니다.",
+            "'밑그림 부착' → '새 파일 올리기'로 AXCAD_Sample_Office_Plan.pdf를 고릅니다. 삽입점에 X -9500, Y -7500을 넣고 '부착'을 누릅니다.",
+            "오른쪽 언더레이 속성의 축척 칸에 100을 넣고 Tab으로 확정한 뒤 Fit(F)으로 전체를 봅니다.",
+            "외벽 바깥쪽 모서리에 마우스를 대 보면 끝점 스냅이 잡힙니다. 조회 → 거리로 회의실 문이 있는 칸막이의 끊긴 양 끝을 재 봅니다.",
+          ],
+          check:
+            "언더레이 속성에 '페이지 1/1 · 297.0 × 210.0 mm', 스냅·객체에 '선 65 · 원/호 5 · 문자 9 — 스냅 켜짐'이 보입니다. 축척 100에서 외벽 중심선은 가로 10,800 mm, 세로 7,200 mm이고 왼쪽 아래 외벽 중심선이 도면 원점 0, 0에 옵니다. 회의실·대표실 문 개구부는 페이지에서 9 mm, 도면에서 900 mm, 현관은 1,000 mm입니다.",
+          meaning:
+            "벡터 PDF는 인쇄 크기(축척 1)로 놓이므로 표제란 축척을 그대로 축척 칸에 넣으면 실제 크기가 됩니다. 삽입점 -9500, -7500은 예제 PDF에서 평면의 원점이 쪽 왼쪽 아래에서 95, 75 mm 떨어져 있어서 그 거리에 100을 곱한 값입니다.",
+          decision:
+            "표제란 축척과 출력 용지가 다르게 인쇄된 PDF(예: A3 도면을 A4로 축소 출력)는 축척이 틀립니다. 문 폭이나 아는 치수 하나를 재어 900 mm와 다르면 T-2의 '길이로 축척'으로 다시 맞춥니다.",
+          tips: [
+            "삽입점을 모르면 0, 0으로 부착하고 축척을 넣은 뒤 T-3의 '두 점 맞춤'으로 외벽 모서리를 원하는 좌표에 옮겨도 됩니다.",
+            "스캔한 PDF는 선이 이미지라 스냅이 잡히지 않습니다. 스냅·객체에 선 개수가 나오지 않으면 T-1~T-6처럼 눈으로 따라 그립니다.",
+          ],
+        },
+        {
+          id: "T-8",
+          question: "PDF의 선을 편집할 수 있는 도면 객체로 바꾸려면?",
+          path: [{ label: "프로젝트", to: "/projects" }, { label: "뷰어" }, { label: "언더레이 속성 → 스냅 · 객체 → 객체로 가져오기 (PDFIMPORT)" }],
+          datasets: ["officePlanPdf"],
+          setup: "T-7에서 축척 100으로 부착한 도면. 밑그림 테두리를 클릭해 언더레이 속성을 엽니다(부착 직후에는 이미 선택되어 있습니다).",
+          steps: [
+            "언더레이 속성의 '객체로 가져오기…'를 누릅니다(명령창 PDFIMPORT).",
+            "범위는 '보이는 페이지 전체', 문자 포함과 '채워진 도형은 닫힌 외곽선으로'는 켠 채 둡니다. 창에 만들어질 객체 수가 먼저 나옵니다.",
+            "'가져오기'를 누르면 객체가 PDF-IMPORT 레이어로 들어옵니다. 언더레이 속성의 표시를 끄면 가져온 선만 남습니다.",
+            "저장해 새 개정을 만듭니다.",
+          ],
+          check:
+            "가져오기 창에 '객체 79개를 만듭니다 · 선 41 · 폴리라인 24 (이어 붙인 선 0) · 원 0 · 호 5 · 문자 9'가 나오고, 가져온 뒤 레이어 목록에 PDF-IMPORT가 생깁니다. 벽 24개는 닫힌 폴리라인, 문짝·창은 선, 문 열림은 호, 실 이름과 표제란은 문자입니다.",
+          meaning: "가져온 객체는 축척 100이 반영된 실제 크기라, 이동·자르기·간격띄우기를 바로 쓸 수 있습니다. 원본 PDF 밑그림은 그대로 남습니다.",
+          decision: "PDF의 선이 끊겨 있으면(점선·짧은 선 조각) '끝점 연결 허용오차'를 0.1 mm 정도로 올려 다시 가져옵니다. 벽·가구가 한 레이어로 섞여 들어오므로 견적에 쓸 벽·실은 T-4·T-5처럼 전용 레이어에 다시 그립니다.",
+          tips: [
+            "가져온 문자는 AX-CAD 글꼴로 그려져 밑그림 문자와 조금 어긋나 보입니다. 밑그림 표시를 끄면 겹쳐 보이지 않습니다.",
+            "한 번의 실행 취소(Ctrl+Z)로 가져온 객체 79개를 모두 되돌릴 수 있습니다.",
+          ],
+        },
+        {
+          id: "T-9",
+          question: "PDF에서 따라 그린 실 면적이 맞는지 확인하려면?",
+          path: [
+            { label: "프로젝트", to: "/projects" },
+            { label: "뷰어" },
+            { label: "그리기 → 실·면적" },
+            { label: "공사 견적 (수량산출)" },
+          ],
+          datasets: ["officePlanPdf", "officePlanTraced"],
+          setup: "T-8까지 마친 도면. 레이어 목록 아래에서 ROOM 레이어를 추가해 둡니다. 공사 견적 버튼은 견적 담당(ESTIMATOR) 이상 계정에서만 보입니다.",
+          steps: [
+            "작도 레이어를 ROOM으로 바꾸고 그리기 → 실·면적(명령 RM)을 누릅니다.",
+            "회의실 벽 안쪽 면 네 모서리를 끝점 스냅으로 찍습니다(명령창에 100,100 → 3550,100 → 3550,3550 → 100,3550을 쳐도 같습니다). C로 닫고 이름 '회의실'을 넣습니다.",
+            "대표실·로비·탕비실·화장실·사무실도 같은 방법으로 그립니다. 로비와 사무실 사이의 트인 경계(1,800 mm)는 칸막이 선을 이어서 나눕니다.",
+            "저장하고 공사 견적 (수량산출)을 열어 실별 면적을 봅니다.",
+          ],
+          check:
+            "공사 수량에 실 6개, 실 면적 72 m²가 잡히고 실별 면적은 회의실 11.9 m², 대표실 11.9 m², 로비 7.88 m², 탕비실 3.83 m², 화장실 3.71 m², 사무실 32.78 m²입니다. 정답 예시 도면(AXCAD_Sample_Office_Plan_Traced.dxf)과 실마다 같으면 축척과 작도가 맞은 것입니다.",
+          meaning: "외벽 200 mm·칸막이 100 mm 안쪽 면으로 잰 순면적입니다. 벽 중심선 면적(10.8 × 7.2 = 77.76 m²)과의 차이 5.76 m²는 벽 두께만큼입니다.",
+          decision:
+            "공사 견적에 '공사 수량을 찾지 못했습니다'가 나오면 실을 ROOM이 아닌 레이어에 그린 것입니다. 그 레이어 이름을 ROOM으로 바꾸면(레이어 '이름' 버튼) 새 개정이 저장되고 실별 면적이 잡힙니다.",
+          tips: [
+            "벽 안쪽 면은 가져온 벽 폴리라인의 꼭짓점이라 끝점 스냅이 정확히 잡힙니다. 밑그림 PDF에도 같은 스냅이 있어 가져오기 없이 바로 그려도 됩니다.",
+            "실·면적 도구가 적는 'A = 11.90 m²' 문자는 소수 둘째 자리까지, 공사 견적 목록은 끝자리 0을 빼고 보여 줍니다.",
+          ],
+        },
+      ],
+    },
   ],
   crosswalk: [
     {
@@ -215,10 +299,21 @@ export const tracePlaybook: Playbook = {
       screen: { label: "그리기 → 실·면적 (RM)" },
       use: "실 윤곽, 이름, 면적 문자를 한 번에, 공사 견적의 실별 면적으로 연결",
     },
+    {
+      task: "PDF 선을 도면 객체로 가져오기",
+      autocad: "PDFIMPORT",
+      fusion: "해당 없음 (DXF로 변환 후 삽입)",
+      nx: "해당 없음 (DXF·DWG 가져오기)",
+      solidworks: "해당 없음 (DXF·DWG 가져오기)",
+      screen: { label: "언더레이 속성 → 객체로 가져오기" },
+      use: "1:100 벡터 PDF의 벽·문·창·문자를 실제 크기 객체로",
+    },
   ],
   sources: [
     { title: "docs/samples/AXCAD_Sample_House_Plan_Image.jpg", note: "연습용 단층 주택 평면도 이미지(720 × 509 픽셀, 150 dpi, 치수 없음)" },
     { title: "docs/samples/AXCAD_Sample_House_Plan_Traced.dxf", note: "이 권의 정답 예시 도면(make_playbook04_samples.py로 생성, 유추 근거를 파일 머리에 기록)" },
+    { title: "docs/samples/AXCAD_Sample_Office_Plan.pdf", note: "연습용 소형 사무실 평면도 벡터 PDF(A4 가로, 1:100, 치수 없음, make_playbook04_samples.py로 생성)" },
+    { title: "docs/samples/AXCAD_Sample_Office_Plan_Traced.dxf", note: "T-7~T-9의 정답 예시 도면(실 6개, 순면적 합계 72.00 m², 치수 10,800 × 7,200)" },
     { title: "Autodesk AutoCAD features", note: "이미지·PDF 부착, 축척 참조", url: "https://www.autodesk.com/products/autocad/features" },
     { title: "Autodesk Fusion features", note: "Canvas와 Calibrate로 이미지 크기 맞추기", url: "https://www.autodesk.com/products/fusion-360/features" },
   ],

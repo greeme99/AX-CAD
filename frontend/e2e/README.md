@@ -10,7 +10,7 @@ suffix). `tc82.e2e.ts` needs an ACTIVE master data version **in effect today**.
 | `flow.e2e.ts` | New drawing form (codes, retry), unsaved-edit guard, save before quote, 재산출 chain, 확정 |
 | `viewer.ui.e2e.ts` | 2D viewer: UI Phase 3 `DynamicInput` (`F12`), AI Copilot rule-based check, BOM navigation |
 | `playbook03.e2e.ts` | Playbook-03 on the real screens: house plan batch extrude by layer with door/window cuts → drawing as the next revision; spur gear with its mating gear → natural frequencies → mode shape view |
-| `playbook04.e2e.ts` | Playbook-04 on the real screens: plan image attached from the toolbar (auto trace off) and scaled in the underlay panel → WALL and ROOM tools → saved revision read back (room name, area text, underlay scale) |
+| `playbook04.e2e.ts` | Playbook-04 on the real screens: plan image attached from the toolbar (auto trace off) and scaled in the underlay panel → WALL and ROOM tools → saved revision read back (room name, area text, underlay scale); and the 1:100 office PDF at scale 100 → Fit shows the page → PDFIMPORT 79 objects → 회의실 on ROOM |
 | `playbook.nav.e2e.ts` | Playbooks page side menu: Playbook-01~04, chapter jump, chapter being read marked, a case anchor (`#T-4`) opens its playbook, folded menu on a phone |
 | `project.delete.e2e.ts` | Projects screen: ADMIN ticks projects, 선택 삭제 (they leave the list and their screens), 상태 '삭제됨' lists them, 복구 brings one back |
 | `surface.e2e.ts` | 3D modeler: Surface boundary create + curvature/continuity/draft/zebra analysis |

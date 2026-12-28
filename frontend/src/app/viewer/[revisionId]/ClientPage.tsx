@@ -49,7 +49,7 @@ import { gripPoints, applyGripStretch, applyGripMove, GRIP_MODES, GRIP_MODE_LABE
 import { buildSendTo3dModelUrl, PROFILE_GEOM_TYPES } from "@/lib/cad/modelFlow";
 import type { SnapKind } from "@/lib/cad/snap";
 import { effectiveGridStep } from "@/lib/cad/snap";
-import type { Extents, Pt } from "@/lib/cad/view";
+import { unionExtents, type Extents, type Pt } from "@/lib/cad/view";
 import { shortcutsBlocked } from "@/lib/shortcuts";
 
 type Layer = { name: string; color: string | null; visible: boolean; locked: boolean; aci?: number; linetype?: string; lwt?: number; plot?: boolean; off?: boolean; frozen?: boolean; description?: string };
@@ -940,6 +940,8 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
     ensureLayer,
     applyCreated: (items) => applyResults([{ created: items }]),
   });
+  const dataExtents = data?.extents;
+  const viewExtents = useMemo(() => (dataExtents ? unionExtents(dataExtents, ul.extents) : undefined), [dataExtents, ul.extents]);
 
   // Track 9 Q4: a .axs script, like a Copilot command, is one undo step; errors name the line
   const runScriptText = (text: string): string | null => {
@@ -1666,7 +1668,7 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
                 <CanvasViewport
                   key={sheetName ?? "\0model"}
                   entities={sheet ? sheet.entities : shownEnts}
-                  extents={sheet ? sheet.extents : data.extents}
+                  extents={sheet ? sheet.extents : (viewExtents ?? data.extents)}
                   sheet={sheet ? { paper: sheet.paper, viewports: sheet.viewports, model: ents } : undefined}
                   hidden={hidden}
                   onCursor={setCursor}

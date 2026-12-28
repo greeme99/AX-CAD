@@ -109,7 +109,7 @@ export default function CommandPrompt({ prompt, onSubmit }: Props) {
               key={m.alias}
               className={`flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm transition-colors ${i === sel ? "bg-[var(--color-primary-light)] text-foreground" : "text-body hover:bg-hover"}`}
               onMouseDown={(e) => { e.preventDefault(); submit(m.alias); }}
-              onMouseEnter={() => setSel(i)}
+              onMouseMove={() => setSel(i)} // not on enter: a list that opens under a resting cursor must not pick for Enter
             >
               <kbd className="min-w-[3ch] font-mono font-bold text-foreground">{m.alias}</kbd>
               <span className="font-mono text-xs text-muted-foreground">{m.tool}</span>

@@ -1,6 +1,7 @@
-"""Write the Playbook-04 answer drawing: the single-storey house plan image traced to a DXF.
+"""Write the Playbook-04 samples: the house plan image's answer drawing, and the office plan PDF
+set (a vector PDF at 1:100 with no dimensions, and its answer drawing).
 
-Usage: python docs/samples/make_playbook04_samples.py docs/samples
+Usage: uv run python docs/samples/make_playbook04_samples.py docs/samples
 Input: AXCAD_Sample_House_Plan_Image.jpg (720 x 509 px, 150 dpi, no dimensions on it).
 Output: AXCAD_Sample_House_Plan_Traced.dxf, DXF R12 in Korean code page ANSI_949 (cp949), mm.
 
@@ -15,7 +16,13 @@ What is read from the image and what is inferred (Playbook-04 T-2 explains each 
   the porch (x 7,400 and 9,150) are outer walls along their whole length;
 - open boundaries (kitchen to hall, hall to living room and entrance) follow the wall lines.
 Room areas quoted in frontend/src/lib/guides/playbook04.ts are checked by
-tests/test_playbook04_samples.py; change both together."""
+tests/test_playbook04_samples.py; change both together.
+
+Office set (12/28, T-7~T-9): AXCAD_Sample_Office_Plan.pdf is drawn here, A4 landscape at 1:100,
+vector lines (walls as closed outlines, doors, windows), room names and a title block that states
+the scale, no dimensions. Outer walls 200, partitions 100; AXCAD_Sample_Office_Plan_Traced.dxf is
+the same plan traced, with rooms, areas and dimensions. The PDF is written with reportlab
+(invariant, NanumGothic embedded) so the file is the same on every run."""
 
 import math
 import sys
@@ -189,9 +196,9 @@ def dim(d, a, b, off, label):
     d.text("A-DIM", mid[0] - len(label) * 90 + nx * 80, mid[1] + ny * 80, label, 200)
 
 
-def house_traced():
-    d = Dxf({"S-WALL": 7, "A-DOOR": 3, "A-WIND": 4, "ROOM": 6, "A-DIM": 2, "A-ANNO": 2})
-    for a, b, t, ops in WALLS:
+def draw_walls(d, walls):
+    """Wall outlines and their doors and windows, on any sink with line / arc / pline."""
+    for a, b, t, ops in walls:
         L = math.hypot(b[0] - a[0], b[1] - a[1])
         u = ((b[0] - a[0]) / L, (b[1] - a[1]) / L)
         n = (-u[1], u[0])
@@ -204,13 +211,22 @@ def house_traced():
         for s0, s1, kind, hinge, side in ops:
             if kind != "OPEN":
                 opening(d, a, u, n, t, s0, s1, kind, hinge, side)
-    for name, pts in ROOMS:
+
+
+def draw_rooms(d, rooms):
+    for name, pts in rooms:
         d.pline("ROOM", pts)
         xs, ys = [p[0] for p in pts], [p[1] for p in pts]
         cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
         d.text("ROOM", cx - len(name) * ROOM_TEXT / 2, cy + 50, name, ROOM_TEXT)
         at = area_text(area_m2(pts))
         d.text("ROOM", cx - len(at) * ROOM_TEXT * 0.7 * 0.3, cy - 300, at, ROOM_TEXT * 0.7)
+
+
+def house_traced():
+    d = Dxf({"S-WALL": 7, "A-DOOR": 3, "A-WIND": 4, "ROOM": 6, "A-DIM": 2, "A-ANNO": 2})
+    draw_walls(d, WALLS)
+    draw_rooms(d, ROOMS)
     dim(d, (0, 7400), (12300, 7400), 1200, "12,300")
     dim(d, (0, 0), (0, 7400), 1200, "7,400")
     dim(d, (3500, -1300), (7400, -1300), -1000, "3,900")
@@ -220,8 +236,137 @@ def house_traced():
     d.write("AXCAD_Sample_House_Plan_Traced.dxf")
 
 
+# --- office set (T-7~T-9): a vector PDF at 1:100 and its answer drawing ---
+PART = 100.0  # office partitions
+OFFICE_WALLS = [
+    # outer walls, counter-clockwise from the south-west corner
+    ((0, 0), (10800, 0), EXT, [
+        (900, 2700, "WIN", "", 0),  # 회의실 1,800
+        (4900, 5900, "DOOR", "s", 1),  # 로비 entrance 1,000, opens in
+        (7700, 8500, "WIN", "", 0),  # 탕비실 800
+        (9600, 10200, "WIN", "", 0),  # 화장실 600
+    ]),
+    ((10800, 0), (10800, 7200), EXT, [(3600, 6000, "WIN", "", 0)]),  # 사무실 2,400
+    ((10800, 7200), (0, 7200), EXT, [
+        (1500, 3300, "WIN", "", 0),  # 사무실 1,800
+        (4500, 6300, "WIN", "", 0),  # 사무실 1,800
+        (8100, 9900, "WIN", "", 0),  # 대표실 1,800
+    ]),
+    ((0, 7200), (0, 0), EXT, [
+        (900, 2700, "WIN", "", 0),  # 대표실 1,800
+        (4500, 6300, "WIN", "", 0),  # 회의실 1,800
+    ]),
+    # partitions
+    ((3600, 0), (3600, 7200), PART, [
+        (1300, 2200, "DOOR", "s", 1),  # 회의실 900, into the room
+        (4300, 5200, "DOOR", "s", 1),  # 대표실 900, into the room
+    ]),
+    ((0, 3600), (3600, 3600), PART, []),
+    ((3600, 2400), (10800, 2400), PART, [
+        (900, 2700, "OPEN", "", 0),  # 로비 to 사무실, no door
+        (4000, 4800, "DOOR", "s", -1),  # 탕비실 800
+        (5900, 6700, "DOOR", "e", -1),  # 화장실 800
+    ]),
+    ((7200, 0), (7200, 2400), PART, []),
+    ((9000, 0), (9000, 2400), PART, []),
+]
+OFFICE_ROOMS = [  # inner faces: outer walls 100, partitions 50 from the centre line
+    ("회의실", [(100, 100), (3550, 100), (3550, 3550), (100, 3550)]),
+    ("대표실", [(100, 3650), (3550, 3650), (3550, 7100), (100, 7100)]),
+    ("로비", [(3650, 100), (7150, 100), (7150, 2350), (3650, 2350)]),
+    ("탕비실", [(7250, 100), (8950, 100), (8950, 2350), (7250, 2350)]),
+    ("화장실", [(9050, 100), (10700, 100), (10700, 2350), (9050, 2350)]),
+    ("사무실", [(3650, 2450), (10700, 2450), (10700, 7100), (3650, 7100)]),
+]
+PDF_SCALE = 100.0  # 1:100 on the page
+PDF_ORIGIN = (95.0, 75.0)  # page mm of the plan's 0,0 (south-west wall centre line)
+FONT = Path(__file__).resolve().parents[2] / "backend" / "assets" / "fonts" / "NanumGothic-Regular.ttf"
+
+
+class PdfSink:
+    """The DXF sink's line / arc / pline / text, drawn on a reportlab page at 1:100 (model mm in)."""
+
+    def __init__(self, c):
+        from reportlab.lib.units import mm
+
+        self.c, self.mm = c, mm
+
+    def pt(self, x, y):
+        return ((PDF_ORIGIN[0] + x / PDF_SCALE) * self.mm, (PDF_ORIGIN[1] + y / PDF_SCALE) * self.mm)
+
+    def line(self, layer, a, b):
+        self.c.line(*self.pt(*a), *self.pt(*b))
+
+    def arc(self, layer, c, r, a0, a1):
+        cx, cy = self.pt(*c)
+        rr = r / PDF_SCALE * self.mm
+        p = self.c.beginPath()
+        p.arc(cx - rr, cy - rr, cx + rr, cy + rr, startAng=a0, extent=(a1 - a0) % 360)
+        self.c.drawPath(p, stroke=1, fill=0)
+
+    def pline(self, layer, pts):
+        p = self.c.beginPath()
+        p.moveTo(*self.pt(*pts[0]))
+        for q in pts[1:]:
+            p.lineTo(*self.pt(*q))
+        p.close()
+        wall = layer == "S-WALL"
+        self.c.setFillGray(0.82)
+        self.c.drawPath(p, stroke=1, fill=1 if wall else 0)
+
+    def text(self, layer, x, y, s, h, size=None):
+        self.c.setFillGray(0)
+        self.c.setFont("Nanum", size or h / PDF_SCALE * self.mm)
+        self.c.drawString(*self.pt(x, y), s)
+
+
+def office_pdf():
+    """A4 landscape, 1:100: walls, doors, windows and room names; no dimensions, no areas."""
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.units import mm
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    from reportlab.pdfgen import canvas
+
+    pdfmetrics.registerFont(TTFont("Nanum", str(FONT)))
+    c = canvas.Canvas(str(OUT / "AXCAD_Sample_Office_Plan.pdf"), pagesize=landscape(A4), invariant=1)
+    c.setTitle("AX-CAD 예제: 소형 사무실 평면도")
+    c.setLineWidth(0.35)
+    d = PdfSink(c)
+    draw_walls(d, OFFICE_WALLS)
+    for name, pts in OFFICE_ROOMS:
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        size = 10.0
+        w = pdfmetrics.stringWidth(name, "Nanum", size) / mm * PDF_SCALE  # model mm
+        cy = 1700 if name == "로비" else (min(ys) + max(ys)) / 2 - 150  # 로비: above the entrance door's swing
+        d.text("ROOM", (min(xs) + max(xs)) / 2 - w / 2, cy, name, 0, size)
+    c.setFont("Nanum", 12)
+    c.drawString(20 * mm, 30 * mm, "AX-CAD 예제: 소형 사무실 평면도")
+    c.setFont("Nanum", 9)
+    c.drawString(20 * mm, 24 * mm, "축척 1:100 (A4 가로)  ·  치수 기입 없음")
+    c.drawString(20 * mm, 19 * mm, "Playbook-04 T-7~T-9 연습용 벡터 PDF")
+    c.showPage()
+    c.save()
+
+
+def office_traced():
+    d = Dxf({"S-WALL": 7, "A-DOOR": 3, "A-WIND": 4, "ROOM": 6, "A-DIM": 2, "A-ANNO": 2})
+    draw_walls(d, OFFICE_WALLS)
+    draw_rooms(d, OFFICE_ROOMS)
+    dim(d, (0, 7200), (10800, 7200), 1200, "10,800")
+    dim(d, (0, 0), (0, 7200), 1200, "7,200")
+    d.text("A-ANNO", 0, -1800, "AX-CAD 예제: 소형 사무실 평면도 (PDF 따라 그리기 결과)  1:100", 300)
+    d.text("A-ANNO", 0, -2300, "치수는 벽 중심선 기준 mm. PDF 1:100에서 벽면 끝점에 스냅해 읽음, 외벽 200·칸막이 100", 220)
+    d.write("AXCAD_Sample_Office_Plan_Traced.dxf")
+
+
 if __name__ == "__main__":
     house_traced()
     for name, pts in ROOMS:
         print(f"{name}\t{area_m2(pts):.4f}")
     print("total", round(sum(area_m2(p) for _, p in ROOMS), 4))
+    office_pdf()
+    office_traced()
+    for name, pts in OFFICE_ROOMS:
+        print(f"{name}\t{area_m2(pts):.4f}")
+    print("office total", round(sum(area_m2(p) for _, p in OFFICE_ROOMS), 4))
