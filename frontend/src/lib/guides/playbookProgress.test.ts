@@ -12,6 +12,7 @@ import {
   percent,
   playbookTally,
   resetPlaybook,
+  resumePlaybook,
   setAll,
   toggle,
 } from "./playbookProgress";
@@ -61,6 +62,13 @@ describe("playbook progress", () => {
     const r = resetPlaybook(p, pb4);
     expect(r[t1.id]).toBeUndefined();
     expect(r[q1.id]).toHaveLength(itemCount(q1));
+  });
+
+  it("picks the playbook to carry on from the home page", () => {
+    expect(resumePlaybook({}, playbooks)).toBe(playbooks[0]);
+    expect(resumePlaybook(toggle({}, t1, 0), playbooks)).toBe(pb4);
+    const all = playbooks.flatMap((pb) => pb.chapters.flatMap((c) => c.scenarios)).reduce((p, s) => setAll(p, s, true), {});
+    expect(resumePlaybook(all, playbooks)).toBeNull();
   });
 
   it("ignores what it cannot read and items out of range", () => {

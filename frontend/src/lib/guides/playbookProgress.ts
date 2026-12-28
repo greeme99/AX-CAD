@@ -121,3 +121,9 @@ export function applyCases(p: Progress, cases: Progress): Progress {
   }
   return out;
 }
+
+/** The playbook to carry on from the home page: the first one under way, else the first not finished. */
+export function resumePlaybook(p: Progress, pbs: Playbook[]): Playbook | null {
+  const pct = (pb: Playbook) => percent(playbookTally(p, pb));
+  return pbs.find((pb) => pct(pb) > 0 && pct(pb) < 100) ?? pbs.find((pb) => pct(pb) < 100) ?? null;
+}

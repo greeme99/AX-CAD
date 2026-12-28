@@ -3,33 +3,33 @@
 :root,
 [data-theme="light"] {
   color-scheme: light;
-  --color-bg-base: #f8fafc;
+  --color-bg-base: #f5f6f8; /* drawing paper */
   --color-bg-surface: #ffffff;
-  --color-bg-subtle: #f1f5f9;
-  --color-bg-hover: #e2e8f0;
+  --color-bg-subtle: #f1f3f6;
+  --color-bg-hover: #e8ebf0;
 
-  --color-primary: #0066ff;
-  --color-primary-hover: #0052cc;
-  --color-primary-light: #e0edff;
-  --color-primary-solid: #0066ff; /* filled buttons with white text (WCAG 4.5:1+) */
-  --color-primary-solid-hover: #0052cc;
-  --color-success-text: #047857;
-  --color-warning-text: #b45309;
-  --color-danger-text: #b91c1c;
+  --color-primary: #2f5bea; /* cobalt, 5.6:1 on white */
+  --color-primary-hover: #2346c2;
+  --color-primary-light: #eef2ff;
+  --color-primary-solid: #2f5bea; /* filled buttons with white text (WCAG 4.5:1+) */
+  --color-primary-solid-hover: #2346c2;
+  --color-success-text: #0f7a57;
+  --color-warning-text: #9a5b00;
+  --color-danger-text: #b42318;
 
   --color-cad-selection: #2563eb;
   --color-cad-snap: #10b981;
   --color-cad-warning: #f59e0b;
   --color-cad-dimension: #8b5cf6;
 
-  --color-border: #e2e8f0;
-  --color-border-strong: #cbd5e1;
-  --shadow-card: 0 4px 20px -2px rgba(15, 23, 42, 0.05);
-  --shadow-hover: 0 10px 25px -3px rgba(0, 102, 255, 0.12);
+  --color-border: #e3e6ec;
+  --color-border-strong: #d5dae3;
+  --shadow-card: 0 1px 2px rgba(14, 21, 37, 0.04);
+  --shadow-hover: 0 10px 28px -12px rgba(14, 21, 37, 0.28);
 
-  --color-text-main: #0f172a;
-  --color-text-body: #334155;
-  --color-text-muted: #64748b;
+  --color-text-main: #0e1525;
+  --color-text-body: #3a4356;
+  --color-text-muted: #6b7385;
 
   /* DESIGN.md §2.2 canvas (default dark canvas) */
   --canvas-bg: #181b20;
@@ -46,7 +46,7 @@
   --cad-selection-crossing-stroke: #10b981;
   --cad-selection-outline: #4f8cff;
   --cad-hover-outline: #60a5fa;
-  --color-focus-ring: #4f8cff;
+  --color-focus-ring: #2f5bea;
   --cad-snap-on-bg: #2e7d32;
   --cad-snap-on-fg: #ffffff;
   --cad-snap-off-bg: #e2e8f0;
@@ -59,9 +59,9 @@
   --space-4: 16px;
   --space-6: 24px;
   --space-8: 32px;
-  --radius-btn: 6px;
-  --radius-input: 6px;
-  --radius-card: 12px;
+  --radius-btn: 10px;
+  --radius-input: 10px;
+  --radius-card: 16px;
   --radius-menu: 8px;
   --radius-pill: 9999px;
   --elev-panel: 0 2px 10px -2px rgba(15, 23, 42, 0.06);
@@ -74,16 +74,16 @@
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --color-bg-base: #090d16;
-  --color-bg-surface: #111827;
-  --color-bg-subtle: #1f2937;
-  --color-bg-hover: #374151;
+  --color-bg-base: #0b0e14;
+  --color-bg-surface: #12161e;
+  --color-bg-subtle: #1a1f2a;
+  --color-bg-hover: #252c3a;
 
-  --color-primary: #3b82f6;
-  --color-primary-hover: #60a5fa;
-  --color-primary-light: rgba(59, 130, 246, 0.15);
-  --color-primary-solid: #2563eb; /* white text 5.2:1 (#3b82f6 is 3.7:1) */
-  --color-primary-solid-hover: #1d4ed8;
+  --color-primary: #8aa2ff;
+  --color-primary-hover: #a9bbff;
+  --color-primary-light: rgba(110, 139, 255, 0.16);
+  --color-primary-solid: #2f5bea; /* white text 5.6:1 */
+  --color-primary-solid-hover: #3f6bf5;
   --color-success-text: #34d399;
   --color-warning-text: #fbbf24;
   --color-danger-text: #f87171;
@@ -93,14 +93,14 @@
   --color-cad-warning: #fbbf24;
   --color-cad-dimension: #a78bfa;
 
-  --color-border: #1f2937;
-  --color-border-strong: #475569;
+  --color-border: #232a37;
+  --color-border-strong: #3a4458;
   --shadow-card: 0 6px 24px -2px rgba(0, 0, 0, 0.65);
-  --shadow-hover: 0 10px 28px -3px rgba(59, 130, 246, 0.3);
+  --shadow-hover: 0 12px 32px -12px rgba(0, 0, 0, 0.8);
 
-  --color-text-main: #f9fafb;
-  --color-text-body: #e5e7eb;
-  --color-text-muted: #9ca3af;
+  --color-text-main: #f2f4f8;
+  --color-text-body: #d6dbe5;
+  --color-text-muted: #98a2b6;
 
   --canvas-bg: #111419;
   --canvas-fg: #f9fafb;
@@ -116,7 +116,7 @@
   --cad-selection-crossing-stroke: #34d399;
   --cad-selection-outline: #4f8cff;
   --cad-hover-outline: #93c5fd;
-  --color-focus-ring: #4f8cff;
+  --color-focus-ring: #8aa2ff;
   --cad-snap-on-bg: #2e7d32;
   --cad-snap-on-fg: #ffffff;
   --cad-snap-off-bg: #37474f;
@@ -142,9 +142,9 @@
   --color-dimension: var(--color-cad-dimension);
   --color-canvas: var(--canvas-bg);
   --color-line: var(--color-border);
-  /* ponytail: system font fallbacks only (no font packages), self-host Pretendard/JetBrains Mono later */
-  --font-sans: "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Inter", sans-serif;
-  --font-mono: "JetBrains Mono", "Fira Code", monospace;
+  /* IBM Plex Sans KR + Plex Mono, self-hosted by next/font (layout.tsx) */
+  --font-sans: var(--font-plex-sans), "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", "Malgun Gothic", sans-serif;
+  --font-mono: var(--font-plex-mono), "JetBrains Mono", "Fira Code", monospace;
 }
 
 /* Mode-specific accent colors (SolidCraft TAB_ACCENTS pattern) */
@@ -155,6 +155,10 @@
 [data-mode="sheetmetal"] { --color-mode-accent: #10b981; --color-mode-accent-light: rgba(16,185,129,0.12); }
 [data-mode="cam"]    { --color-mode-accent: #ef4444; --color-mode-accent-light: rgba(239,68,68,0.12); }
 [data-mode="drawing"] { --color-mode-accent: #64748b; --color-mode-accent-light: rgba(100,116,139,0.12); }
+
+html {
+  scroll-padding-top: 4.5rem; /* anchors land below the sticky header */
+}
 
 body {
   background: var(--color-bg-base);
@@ -193,7 +197,7 @@ body {
   transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.2s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
 .card-hover-interactive:hover {
-  transform: translateY(-2px);
+  transform: translateY(-1px);
   box-shadow: var(--shadow-hover);
   border-color: var(--color-border-strong);
 }
@@ -233,4 +237,8 @@ button:focus-visible,
 @keyframes slide-in-right {
   from { transform: translateX(100%); }
   to   { transform: translateX(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
 }
