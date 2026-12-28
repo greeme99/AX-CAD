@@ -1263,7 +1263,7 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
         {data && (
           <span className="font-mono text-muted-foreground">
             {doc?.current_revision_id === revisionId ? `Rev ${doc.current_revision_no} (현재) · ` : ""}리비전 {revisionId}
-            {data.parent_revision_id ? ` (원본 ${data.parent_revision_id})` : ""} · {canEdit ? "" : "읽기 전용 · "}엔티티 {data.summary.entity_count} · 레이어 {data.summary.layer_count} · 블록 {data.summary.block_count}
+            {data.parent_revision_id ? ` (원본 ${data.parent_revision_id})` : ""} · {me && !canEdit ? "읽기 전용 · " : ""}엔티티 {data.summary.entity_count} · 레이어 {data.summary.layer_count} · 블록 {data.summary.block_count}
           </span>
         )}
         <span className="flex-1" />
