@@ -1,5 +1,6 @@
 "use client";
 
+import { WorkbenchBrand } from "@/components/shell/Brand";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import ThreeViewport from "@/components/cad/ThreeViewport";
@@ -132,8 +133,8 @@ export default function AssemblyWorkbench({ doc }: { doc: Doc }) {
   if (!state) return <Loading />;
   return (
     <div data-mode="assembly" className="flex h-screen flex-col bg-background">
-      <header className="flex h-12 shrink-0 items-center gap-4 border-b border-line bg-card px-4 text-sm" style={{ borderBottomColor: "var(--color-mode-accent, var(--color-border))" }}>
-        <span className="font-semibold text-foreground">AX-CAD</span>
+      <header className="flex h-12 shrink-0 items-center gap-4 border-b border-line bg-card/95 px-4 text-sm backdrop-blur" style={{ borderBottomColor: "var(--color-mode-accent, var(--color-border))" }}>
+        <WorkbenchBrand />
         <Link href={`/documents/${docId}`} className={link}>
           ← 도면 상세
         </Link>

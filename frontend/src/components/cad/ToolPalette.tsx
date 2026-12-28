@@ -105,7 +105,7 @@ const GROUPS: Group[] = [
 ];
 
 const btn =
-  "rounded-md border border-line px-2 py-1 text-sm text-foreground hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-40 disabled:hover:bg-transparent";
+  "rounded-[8px] border border-transparent px-2 py-1 text-sm text-foreground transition-colors hover:border-line hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-40 disabled:hover:border-transparent disabled:hover:bg-transparent";
 
 export default function ToolPalette(p: Props) {
   // ponytail: collapsed state per group, all expanded by default; localStorage if users want persistence
@@ -113,7 +113,7 @@ export default function ToolPalette(p: Props) {
   const toggle = (name: string) => setCollapsed((c) => ({ ...c, [name]: !c[name] }));
 
   return (
-    <div role="toolbar" aria-label="도구" className="flex flex-wrap items-center gap-1 border-b border-line bg-card px-2 py-1">
+    <div role="toolbar" aria-label="도구" className="flex flex-wrap items-center gap-1 border-b border-line bg-card px-2 py-1.5">
       {GROUPS.map((g) => (
         <div key={g.name} className="flex items-center gap-0.5">
           <button
@@ -133,7 +133,7 @@ export default function ToolPalette(p: Props) {
                 title={`${t.label} (${t.key})`}
                 aria-pressed={p.tool === t.tool}
                 onClick={() => p.onTool(t.tool)}
-                className={`${btn} ${p.tool === t.tool ? "bg-[var(--color-primary-light)] border-[var(--color-primary)] text-[var(--color-primary-hover)] font-semibold shadow-2xs" : ""}`}
+                className={`${btn} ${p.tool === t.tool ? "bg-[var(--color-primary-light)] !border-[var(--color-primary)] text-[var(--color-primary-hover)] font-semibold shadow-2xs" : ""}`}
               >
                 {t.label}
               </button>
@@ -202,7 +202,7 @@ export default function ToolPalette(p: Props) {
           onClick={p.onJournal}
           aria-pressed={p.journalLines != null}
           title={p.journalLines != null ? "기록을 멈추고 .axs로 보기·저장·재생" : "명령·클릭·키 입력을 .axs 스크립트로 기록 (명령행 JOURNAL)"}
-          className={`${btn} ${p.journalLines != null ? "border-red-500/60 bg-red-500/10 text-red-700 dark:text-red-300" : ""}`}
+          className={`${btn} ${p.journalLines != null ? "!border-red-500/60 bg-red-500/10 text-red-700 dark:text-red-300" : ""}`}
         >
           {p.journalLines != null ? `■ 기록 중지 (${p.journalLines}줄)` : "● 명령 기록"}
         </button>
