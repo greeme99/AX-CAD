@@ -1,5 +1,6 @@
 "use client";
 
+import { WorkbenchBrand } from "@/components/shell/Brand";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, use, useEffect, useMemo, useRef, useState } from "react";
@@ -1197,8 +1198,8 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
 
   return (
     <div data-mode="drawing" className="flex h-screen flex-col bg-background">
-      <header className="flex h-12 shrink-0 items-center gap-4 border-b border-line bg-card px-4 text-sm" style={{ borderBottomColor: "var(--color-mode-accent, var(--color-border))" }}>
-        <span className="font-semibold text-foreground">AX-CAD</span>
+      <header className="flex h-12 shrink-0 items-center gap-4 border-b border-line bg-card/95 px-4 text-sm backdrop-blur" style={{ borderBottomColor: "var(--color-mode-accent, var(--color-border))" }}>
+        <WorkbenchBrand />
         <Link href={docId ? `/documents/${encodeURIComponent(docId)}` : "/projects"} onClick={guard} className="text-[var(--color-primary)] hover:underline focus-visible:outline-2 focus-visible:outline-ring">
           {docId ? "← 도면 상세" : "← 프로젝트"}
         </Link>
@@ -1243,22 +1244,22 @@ function Editor({ revisionId, docId, select = [] }: { revisionId: string; docId:
           </span>
         )}
         {docId && canEdit && data?.drawing && (
-          <button type="button" disabled={dirty} title={dirty ? "먼저 저장하세요" : "3D 형상이 바뀌었으면 저장된 설정으로 도면을 다시 그립니다 (직접 그린 객체는 유지)"} onClick={regenerate} className="rounded-md border border-[var(--color-border-strong)] px-2 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50">
+          <button type="button" disabled={dirty} title={dirty ? "먼저 저장하세요" : "3D 형상이 바뀌었으면 저장된 설정으로 도면을 다시 그립니다 (직접 그린 객체는 유지)"} onClick={regenerate} className="inline-flex items-center rounded-[8px] border border-line bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50">
             3D에서 다시 생성
           </button>
         )}
         {canEdit && (
-          <button type="button" onClick={() => setCleanup(true)} title="끊긴 끝점·겹친 선 찾기 (제안만, 고른 것만 적용)" className="rounded-md border border-[var(--color-border-strong)] px-2 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
+          <button type="button" onClick={() => setCleanup(true)} title="끊긴 끝점·겹친 선 찾기 (제안만, 고른 것만 적용)" className="inline-flex items-center rounded-[8px] border border-line bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
             도면 정리
           </button>
         )}
         {canMetrics && (
-          <button type="button" onClick={() => openQuote("METRICS")} className="rounded-md border border-[var(--color-border-strong)] px-2 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
+          <button type="button" onClick={() => openQuote("METRICS")} className="inline-flex items-center rounded-[8px] border border-line bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
             견적 메트릭
           </button>
         )}
         {!!me && can(me, "ESTIMATOR") && (
-          <button type="button" onClick={() => openQuote("CONSTRUCTION")} className="rounded-md border border-[var(--color-border-strong)] px-2 py-0.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
+          <button type="button" onClick={() => openQuote("CONSTRUCTION")} className="inline-flex items-center rounded-[8px] border border-line bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring">
             공사 견적
           </button>
         )}

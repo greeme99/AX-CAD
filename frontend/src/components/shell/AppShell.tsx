@@ -8,6 +8,7 @@ import { useApi } from "@/lib/useApi";
 import { Err, Loading } from "@/components/ui";
 import { CopilotToggle } from "@/components/copilot/CopilotProvider";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { BrandMark } from "./Brand";
 import CommandPalette from "./CommandPalette";
 import { Icon, type IconName } from "./icons";
 
@@ -79,13 +80,7 @@ export default function AppShell({ title, children, sidebar }: { title: string; 
     <div className="flex min-h-screen flex-col bg-background text-foreground transition-colors duration-200">
       <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-3 border-b border-line bg-card/90 px-4 text-sm backdrop-blur">
         <Link href="/" className="flex items-center gap-2 font-bold tracking-tight text-foreground transition-opacity hover:opacity-85">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--color-text-main)] text-[var(--color-bg-surface)]">
-            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <polygon points="12 2 2 7 12 12 22 7 12 2" />
-              <polyline points="2 17 12 22 22 17" />
-              <polyline points="2 12 12 17 22 12" />
-            </svg>
-          </div>
+          <BrandMark />
           <span className="text-base font-semibold">AX-CAD</span>
         </Link>
         <button
