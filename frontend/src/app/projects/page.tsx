@@ -155,7 +155,7 @@ function Projects() {
       {!data ? (
         !error && <Loading />
       ) : (
-        <table className="w-full text-sm">
+        <table className="ax-table w-full text-sm">
           <thead>
             <tr>
               {admin && !deleted && (

@@ -51,7 +51,7 @@ export default function AuditPage() {
           <p className="text-sm text-muted-foreground">
             전체 {data.total}건 중 {data.items.length}건 표시
           </p>
-          <table className="w-full text-sm">
+          <table className="ax-table w-full text-sm">
             <thead>
               <tr>
                 <th className={th}>일시</th>

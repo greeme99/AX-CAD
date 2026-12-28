@@ -101,7 +101,7 @@ function Users() {
       {!data ? (
         !error && <Loading />
       ) : (
-        <table className="w-full text-sm">
+        <table className="ax-table w-full text-sm">
           <thead>
             <tr>
               <th className={th}>아이디</th>
