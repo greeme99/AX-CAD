@@ -90,3 +90,34 @@ export function parseProgress(raw: string | null): Progress {
 }
 
 export const STATUS_LABEL: Record<CaseStatus, string> = { todo: "시작 전", doing: "진행 중", done: "완료" };
+
+/** The cases whose ticks differ between two records, as the server takes them: an empty list clears a case. */
+export function changedCases(prev: Progress, next: Progress): Progress {
+  const out: Progress = {};
+  for (const id of new Set([...Object.keys(prev), ...Object.keys(next)])) {
+    const a = [...new Set(prev[id] ?? [])].sort((x, y) => x - y);
+    const b = [...new Set(next[id] ?? [])].sort((x, y) => x - y);
+    if (a.join() !== b.join()) out[id] = b;
+  }
+  return out;
+}
+
+/** Ticks from both records (used once, to bring what a browser kept on its own into the account). */
+export function mergeProgress(a: Progress, b: Progress): Progress {
+  const out: Progress = { ...a };
+  for (const [id, items] of Object.entries(b)) {
+    const all = [...new Set([...(a[id] ?? []), ...items])].sort((x, y) => x - y);
+    if (all.length) out[id] = all;
+  }
+  return out;
+}
+
+/** Apply a change set (as sent to the server) to a record. */
+export function applyCases(p: Progress, cases: Progress): Progress {
+  const out: Progress = { ...p };
+  for (const [id, items] of Object.entries(cases)) {
+    if (items.length) out[id] = items;
+    else delete out[id];
+  }
+  return out;
+}

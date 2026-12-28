@@ -747,3 +747,14 @@ class ConstructionPlan(Base):
     created_by: Mapped[int] = _fk("users.user_id")
     created_at: Mapped[datetime] = _now()
     updated_at: Mapped[datetime] = _now()
+
+
+class PlaybookProgress(Base):
+    """12/28: a user's ticked playbook steps, {case id: [item indexes]} (0051)."""
+
+    __tablename__ = "playbook_progress"
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.user_id", ondelete="CASCADE"), primary_key=True
+    )
+    progress: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    updated_at: Mapped[datetime] = _now()

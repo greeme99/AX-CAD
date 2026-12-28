@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   caseStatus,
   chapterTally,
+  applyCases,
+  changedCases,
   checkIndex,
   itemCount,
+  mergeProgress,
   nextCase,
   parseProgress,
   percent,
@@ -73,5 +76,21 @@ describe("playbook progress", () => {
   it("uses case ids that are unique across playbooks (progress is keyed by them)", () => {
     const ids = playbooks.flatMap((x) => x.chapters.flatMap((c) => c.scenarios.map((s) => s.id)));
     expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+describe("playbook progress kept with the account", () => {
+  it("sends only the cases that changed, an empty list clearing one", () => {
+    expect(changedCases({ "T-1": [0, 1] }, { "T-1": [1, 0], "T-2": [3] })).toEqual({ "T-2": [3] });
+    expect(changedCases({ "T-1": [0], "T-2": [1] }, { "T-2": [1, 2] })).toEqual({ "T-1": [], "T-2": [1, 2] });
+    expect(changedCases({}, {})).toEqual({});
+  });
+
+  it("brings a browser's own ticks into the account once, keeping both", () => {
+    expect(mergeProgress({ "T-1": [0], "Q-1": [2] }, { "T-1": [3, 0], "T-2": [1] })).toEqual({ "T-1": [0, 3], "Q-1": [2], "T-2": [1] });
+  });
+
+  it("applies a change set the way the server does", () => {
+    expect(applyCases({ "T-1": [0], "T-2": [1] }, { "T-1": [], "T-3": [2] })).toEqual({ "T-2": [1], "T-3": [2] });
   });
 });

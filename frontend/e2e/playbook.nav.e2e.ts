@@ -71,12 +71,19 @@ test("Playbook side menu on a phone: folds into a button, closes after a pick", 
   expect(box!.width).toBeLessThanOrEqual(390); // the menu fits the phone's width
 });
 
-test("Playbook progress: tick a case's checklist, see it on the flow, the board and the menu, keep it, reset it", async ({ page }) => {
+test("Playbook progress: tick a case's checklist, see it on the flow, the board and the menu, find it in another browser, reset it", async ({ page, browser }) => {
   need(!!ADMIN_PW, "set E2E_ADMIN_PASSWORD or E2E_ADMIN_PASSWORD_FILE");
   await page.setViewportSize({ width: 1440, height: 900 });
   await uiLogin(page, ADMIN, ADMIN_PW);
   await page.goto("/playbooks#T-1");
   const pb = page.locator('[id="playbook-04"]');
+  await expect(pb.getByText("진도는 로그인한 계정에 저장됩니다.", { exact: false })).toBeVisible();
+  const reset = page.getByRole("button", { name: "진도 초기화" });
+  if (await reset.isEnabled()) {
+    // a retry starts from what the last try left in the account
+    await reset.click();
+    await page.getByRole("dialog", { name: "Playbook-04 진도 초기화" }).getByRole("button", { name: "초기화" }).click();
+  }
   const t1 = page.locator('[id="T-1"]');
   await expect(t1).toHaveAttribute("data-status", "todo");
   await expect(pb.getByRole("link", { name: "처음부터 시작: T-1 →" })).toBeVisible();
@@ -100,7 +107,15 @@ test("Playbook progress: tick a case's checklist, see it on the flow, the board 
   const menu = page.getByRole("navigation", { name: "플레이북 메뉴" });
   await expect(menu.getByText("1/3 완료")).toBeVisible();
 
-  // kept in this browser
+  // kept with the account: a second browser with nothing stored signs in and finds the same ticks
+  await page.waitForTimeout(1000); // the ticks go up a moment after the last click
+  const other = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page2 = await other.newPage();
+  await uiLogin(page2, ADMIN, ADMIN_PW);
+  await page2.goto("/playbooks#T-1");
+  await expect(page2.locator('[id="T-1"]')).toHaveAttribute("data-status", "done");
+  await expect(page2.getByRole("navigation", { name: "플레이북 메뉴" }).getByText("1/3 완료")).toBeVisible();
+  await other.close();
   await page.reload();
   await expect(page.locator('[id="T-1"]')).toHaveAttribute("data-status", "done");
   await expect(page.getByRole("progressbar", { name: "Playbook-04 전체 진도" })).not.toHaveAttribute("aria-valuenow", "0");
