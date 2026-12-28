@@ -91,6 +91,7 @@ const BADGE: Record<string, [string, string, string]> = {
 const PROJECT_BADGE: Record<string, [string, string, string]> = {
   ACTIVE: ["●", "진행중", "bg-[var(--color-primary-light)] text-[var(--color-primary-hover)]"],
   ARCHIVED: ["▣", "보관", "border border-line text-muted-foreground"],
+  DELETED: ["✕", "삭제됨", "border border-line text-muted-foreground"],
 };
 
 export function StatusBadge({ status, kind }: { status: string; kind?: "project" }) {

@@ -110,10 +110,18 @@ def is_member(db: Session, user: User, project_id: int) -> bool:
     return db.get(ProjectMember, (project_id, user.user_id)) is not None
 
 
+def can_see(db: Session, user: User, project_id: int) -> bool:
+    """Member or ADMIN, and the project is not deleted (12/28: a deleted project leaves every screen)."""
+    if not (is_admin(user) or is_member(db, user, project_id)):
+        return False
+    p = db.get(Project, project_id)
+    return p is not None and p.status != "DELETED"
+
+
 def get_project(db: Session, user: User, project_id: int) -> Project:
     """404 (not 403) when invisible, so project existence does not leak."""
     p = db.get(Project, project_id)
-    if p is None or not (is_admin(user) or is_member(db, user, project_id)):
+    if p is None or not can_see(db, user, project_id):
         raise ApiError(404, "PROJECT_NOT_FOUND", "Project not found")
     return p
 
@@ -121,7 +129,7 @@ def get_project(db: Session, user: User, project_id: int) -> Project:
 def get_document(db: Session, user: User, document_id: int, lock: bool = False) -> Document:
     q = select(Document).where(Document.document_id == document_id)
     d = db.scalar(q.with_for_update() if lock else q)  # lock serializes revision numbering
-    if d is None or not (is_admin(user) or is_member(db, user, d.project_id)):
+    if d is None or not can_see(db, user, d.project_id):
         raise ApiError(404, "DOCUMENT_NOT_FOUND", "Document not found")
     return d
 

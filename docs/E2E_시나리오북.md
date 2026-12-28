@@ -15,7 +15,9 @@
 | 생산 연계 | E-12~E-13 | `viewer.ui.e2e.ts`(BOM 화면 이동) | U-06, U-07, U-10 |
 | 안내 메뉴·설비 공사 | E-14~E-18 | `src/lib/guides/guides.test.ts`, `tests/test_playbook02_samples.py` | 화면 확인, U-12 |
 | 하이브리드 Rust | E-19~E-20 | `tests/test_dxf_fast_bridge.py`, `frontend/e2e/rust_pipeline.e2e.ts` | 화면 확인 |
+| 프로젝트 삭제 | E-22 | `frontend/e2e/project.delete.e2e.ts`, `tests/test_api_project_delete.py` | 화면 확인 |
 | 플레이북 메뉴 | E-21 | `frontend/e2e/playbook.nav.e2e.ts`, `src/lib/guides/playbookNav.test.ts` | 화면 확인 |
+| E-22 | 전체 | 프로젝트 → 체크 → 선택 삭제 → 상태 '삭제됨' → 복구 | 관리자가 프로젝트 2개 체크 후 삭제, 삭제됨 목록에서 1개 복구 | 시험용 프로젝트 2개 | 확인 창에 코드·도면 수, 삭제 뒤 목록·화면에서 사라짐(404), 삭제됨에 보이고 복구한 것만 목록에 돌아옴. 빠른 도면 프로젝트는 체크 칸 없음, 관리자 외 403 | 자동(project.delete 1건, pytest 2건) |
 
 상태 표기: **자동**(CI에서 매번 실행) / **부분**(흐름 일부만 자동) / **미확인**(사람이 실행해야 함).
 

@@ -198,9 +198,11 @@ def list_projects(
     user: CurrentUser,
     db: Db,
     q: Annotated[str | None, Query(max_length=100)] = None,
-    status: Literal["ACTIVE", "ARCHIVED"] | None = None,
+    status: Literal["ACTIVE", "ARCHIVED", "DELETED"] | None = None,
 ) -> Any:
     stmt = select(Project).order_by(Project.project_id)
+    if status == "DELETED":
+        need(user, "ADMIN")  # the deleted list is where an ADMIN restores one
     if "ADMIN" not in user.role_codes:
         stmt = stmt.join(ProjectMember).where(ProjectMember.user_id == user.user_id)
     if q:
@@ -210,6 +212,8 @@ def list_projects(
         )
     if status:
         stmt = stmt.where(Project.status == status)
+    else:
+        stmt = stmt.where(Project.status != "DELETED")
     items = [_project_out(db, p) for p in db.scalars(stmt)]
     return body({"items": items, "total": len(items)})
 
@@ -257,6 +261,32 @@ def patch_project(project_id: int, req: ProjectPatch, user: CurrentUser, db: Db)
         if v is None and k != "customer_name":
             raise ApiError(422, "REQUEST_INVALID", f"{k} cannot be null")
         setattr(p, k, v)
+    db.commit()
+    return body(_project_out(db, p))
+
+
+@router.delete("/api/projects/{project_id}")
+def delete_project(project_id: int, user: CurrentUser, db: Db) -> Any:
+    """12/28: delete from the projects screen. Documents, quotes and their audit trail are evidence
+    the API role never deletes, so the project is marked DELETED: it leaves every list and screen
+    (get_project / get_document answer 404) and an ADMIN can restore it."""
+    need(user, "ADMIN")
+    p = get_project(db, user, project_id)
+    if p.project_code == QUICK_CODE:
+        raise ApiError(409, "PROJECT_SHARED", "The shared quick-drawing project cannot be deleted")
+    p.status = "DELETED"
+    db.commit()
+    return body(_project_out(db, p))
+
+
+@router.post("/api/projects/{project_id}/restore")
+def restore_project(project_id: int, user: CurrentUser, db: Db) -> Any:
+    """Bring a deleted project back as ACTIVE, with its documents and quotes as they were."""
+    need(user, "ADMIN")
+    p = db.get(Project, project_id)
+    if p is None or p.status != "DELETED":
+        raise ApiError(404, "PROJECT_NOT_FOUND", "No deleted project with this id")
+    p.status = "ACTIVE"
     db.commit()
     return body(_project_out(db, p))
 
