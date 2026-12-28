@@ -15,6 +15,7 @@
 | 생산 연계 | E-12~E-13 | `viewer.ui.e2e.ts`(BOM 화면 이동) | U-06, U-07, U-10 |
 | 안내 메뉴·설비 공사 | E-14~E-18 | `src/lib/guides/guides.test.ts`, `tests/test_playbook02_samples.py` | 화면 확인, U-12 |
 | 하이브리드 Rust | E-19~E-20 | `tests/test_dxf_fast_bridge.py`, `frontend/e2e/rust_pipeline.e2e.ts` | 화면 확인 |
+| 플레이북 메뉴 | E-21 | `frontend/e2e/playbook.nav.e2e.ts`, `src/lib/guides/playbookNav.test.ts` | 화면 확인 |
 
 상태 표기: **자동**(CI에서 매번 실행) / **부분**(흐름 일부만 자동) / **미확인**(사람이 실행해야 함).
 
@@ -42,6 +43,7 @@
 | E-18 | K-1 | 공사 견적(기존 도면 비교) | 클린룸·전실 신설 | 공장 현재·클린룸 | 칸막이 신설 21 m, 실 신설 3·철거 1, FFU 8, 덕트 7 m | 자동(pytest 수량) + 화면 미확인 |
 | E-19 | 전체 | 캐드 메뉴 → 도면 열기(견적 도면) → 뷰어 → 삽입(I)·견적 메트릭 | Rust 경로로 읽히는 DXF 업로드 → 블록 이름 입력 → 메트릭 확인 | 실선·색 번호 1~9·핸들 있는 판금 DXF(블록 BOLT-M6 4개, FOLD 1줄) | 블록 1, 삽입 미리보기, 절단 360 mm·구멍 Ø6 4·절곡 1개 120 mm·순면적 7,086.9 mm²(Python 경로와 같음) | 자동(pytest 메타 일치) + 운영 확인 2026-12-26 |
 | E-20 | 전체 | 3D Model → CAM 포스트·G코드 검증 | Fanuc·Siemens·Heidenhain·Laser·Lathe 포스트, verify-gcode 정상·오류 | 데모 부품 | Rust와 Python 결과 바이트 일치, 오류 G코드는 Python으로 대체 | 자동(rust_pipeline 9건) |
+| E-21 | 전체 | 상단 플레이북 → 왼쪽 플레이북 메뉴 | Playbook-01~04 고르기 → 장 고르기 → 스크롤 → 다른 플레이북 사례 주소(#T-4) 열기 → 휴대폰 폭에서 "플레이북 목차" | 없음 | 앱 메뉴 대신 플레이북 메뉴, 고른 플레이북만 본문에 표시, 보는 장 강조와 그 장의 사례 번호, #T-4는 Playbook-04를 열고 T-4로 이동, 휴대폰에선 버튼으로 접힘 | 자동(playbook.nav 2건) |
 
 ## 2. 테스트 데이터
 
