@@ -15,9 +15,9 @@
 | 생산 연계 | E-12~E-13 | `viewer.ui.e2e.ts`(BOM 화면 이동) | U-06, U-07, U-10 |
 | 안내 메뉴·설비 공사 | E-14~E-18 | `src/lib/guides/guides.test.ts`, `tests/test_playbook02_samples.py` | 화면 확인, U-12 |
 | 하이브리드 Rust | E-19~E-20 | `tests/test_dxf_fast_bridge.py`, `frontend/e2e/rust_pipeline.e2e.ts` | 화면 확인 |
+| PDF 따라 그리기 | E-23 | `frontend/e2e/playbook04.e2e.ts`, `tests/test_playbook04_samples.py` | 화면 확인 |
 | 프로젝트 삭제 | E-22 | `frontend/e2e/project.delete.e2e.ts`, `tests/test_api_project_delete.py` | 화면 확인 |
 | 플레이북 메뉴 | E-21 | `frontend/e2e/playbook.nav.e2e.ts`, `src/lib/guides/playbookNav.test.ts` | 화면 확인 |
-| E-22 | 전체 | 프로젝트 → 체크 → 선택 삭제 → 상태 '삭제됨' → 복구 | 관리자가 프로젝트 2개 체크 후 삭제, 삭제됨 목록에서 1개 복구 | 시험용 프로젝트 2개 | 확인 창에 코드·도면 수, 삭제 뒤 목록·화면에서 사라짐(404), 삭제됨에 보이고 복구한 것만 목록에 돌아옴. 빠른 도면 프로젝트는 체크 칸 없음, 관리자 외 403 | 자동(project.delete 1건, pytest 2건) |
 
 상태 표기: **자동**(CI에서 매번 실행) / **부분**(흐름 일부만 자동) / **미확인**(사람이 실행해야 함).
 
@@ -46,6 +46,8 @@
 | E-19 | 전체 | 캐드 메뉴 → 도면 열기(견적 도면) → 뷰어 → 삽입(I)·견적 메트릭 | Rust 경로로 읽히는 DXF 업로드 → 블록 이름 입력 → 메트릭 확인 | 실선·색 번호 1~9·핸들 있는 판금 DXF(블록 BOLT-M6 4개, FOLD 1줄) | 블록 1, 삽입 미리보기, 절단 360 mm·구멍 Ø6 4·절곡 1개 120 mm·순면적 7,086.9 mm²(Python 경로와 같음) | 자동(pytest 메타 일치) + 운영 확인 2026-12-26 |
 | E-20 | 전체 | 3D Model → CAM 포스트·G코드 검증 | Fanuc·Siemens·Heidenhain·Laser·Lathe 포스트, verify-gcode 정상·오류 | 데모 부품 | Rust와 Python 결과 바이트 일치, 오류 G코드는 Python으로 대체 | 자동(rust_pipeline 9건) |
 | E-21 | 전체 | 상단 플레이북 → 왼쪽 플레이북 메뉴 | Playbook-01~04 고르기 → 장 고르기 → 스크롤 → 다른 플레이북 사례 주소(#T-4) 열기 → 휴대폰 폭에서 "플레이북 목차" | 없음 | 앱 메뉴 대신 플레이북 메뉴, 고른 플레이북만 본문에 표시, 보는 장 강조와 그 장의 사례 번호, #T-4는 Playbook-04를 열고 T-4로 이동, 휴대폰에선 버튼으로 접힘 | 자동(playbook.nav 2건) |
+| E-22 | 전체 | 프로젝트 → 체크 → 선택 삭제 → 상태 '삭제됨' → 복구 | 관리자가 프로젝트 2개 체크 후 삭제, 삭제됨 목록에서 1개 복구 | 시험용 프로젝트 2개 | 확인 창에 코드·도면 수, 삭제 뒤 목록·화면에서 사라짐(404), 삭제됨에 보이고 복구한 것만 목록에 돌아옴. 빠른 도면 프로젝트는 체크 칸 없음, 관리자 외 403 | 자동(project.delete 1건, pytest 2건) |
+| E-23 | T-7~T-9 | 새 도면 → 밑그림 부착(PDF) → 언더레이 속성 축척 100 → Fit → 객체로 가져오기 → ROOM 레이어에 실·면적 → 공사 견적 | 1:100 벡터 PDF를 삽입점 -9500, -7500·축척 100으로 깔고 PDFIMPORT, 실 6개 따라 그리기 | 사무실 평면도 PDF·정답 DXF | 페이지 297.0 × 210.0 mm, 선 65·원/호 5·문자 9, Fit이 페이지 전체를 보여 줌, 객체 79개(선 41·폴리라인 24·호 5·문자 9)가 PDF-IMPORT로, 실 6개 72 m²(회의실 11.9…사무실 32.78) | 자동(playbook04 2번째 건, pytest 3건) + 운영 실연 2026-12-28 |
 
 ## 2. 테스트 데이터
 
@@ -55,6 +57,7 @@
 | 사무실 150㎡ 평면도 | `docs/samples/AXCAD_Sample_Office_150m2.dxf` (C-2에서 내려받기) | I-OFFC·E-LTNG·M-HVAC 포함, 블록 36개(방위표 포함), 실 이름 6개 | E-11 |
 | 사무실 레이아웃 전·후 | `docs/samples/AXCAD_Sample_Office_Layout_Before/After.dxf` (Playbook-02 L-1) | 18 × 10 m, 실 외곽 A-AREA, 칸막이 A-PART | E-15 |
 | 공장 현재·에어컨 증설·클린룸 | `docs/samples/AXCAD_Sample_Factory_*.dxf` (H-1, K-1) | 40 × 20 m, 실내기 FIX-AC, FFU FIX-FFU, 냉매배관 P-REFR, 덕트 M-DUCT | E-17, E-18 |
+| 사무실 평면도 PDF와 정답 | `docs/samples/AXCAD_Sample_Office_Plan.pdf`, `AXCAD_Sample_Office_Plan_Traced.dxf` (Playbook-04 T-7~T-9) | A4 가로 1:100 벡터 PDF, 치수 없음. 정답은 벽 중심선 10,800 × 7,200, 실 6개 72.00 m² | E-23 |
 | 합성 도면·부품 | `tests/samples/drawings.py` | pytest용 합성 DXF 5종, 부품 5종 | 자동 검증 |
 | 판금·조립 실도면, G1 작성본 | 저장소 밖(기밀) | 사내 실도면, 단가표 | E-02, E-04, E-12 |
 

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { api, errText } from "@/lib/api";
 import { buildSnapIndex, type SnapEntity, type SnapIndex } from "@/lib/cad/snap";
-import { aligned, defaultGeom, outline, scaledAbout, scaleFactorFor, toPage, type UnderlayGeom, type UnderlayRec } from "@/lib/cad/underlay";
+import { aligned, bounds, defaultGeom, outline, scaledAbout, scaleFactorFor, toPage, type UnderlayGeom, type UnderlayRec } from "@/lib/cad/underlay";
 import { underlayOps, type UnderlayOp } from "@/lib/cad/underlayEdits";
 import { buildTracedEntities, scaleForReferenceWidth } from "@/lib/cad/underlayTrace";
 import { importObjects, snapEntities, type Imported, type ImportResult, type PageVec } from "@/lib/cad/underlayVec";
@@ -125,6 +125,9 @@ export function useUnderlays(a: Args) {
         : undefined,
     [items, version, uview],
   );
+
+  // the pages' boxes in model mm: Fit includes them (an empty drawing with a 1:100 PDF fits the page)
+  const extents = useMemo<Extents[]>(() => items.map((i) => bounds(i.g, i.size)), [items]);
 
   const snapExtra = useMemo<SnapIndex | null>(() => {
     const all: SnapEntity[] = [];
@@ -518,5 +521,5 @@ export function useUnderlays(a: Args) {
     </>
   );
 
-  return { canvas, snapExtra, panel, dialogs, ops, hasOps: ops.length > 0, picking: pick !== null, selected: sel, handlePick, handleKey, command, openAttach, uview };
+  return { canvas, extents, snapExtra, panel, dialogs, ops, hasOps: ops.length > 0, picking: pick !== null, selected: sel, handlePick, handleKey, command, openAttach, uview };
 }

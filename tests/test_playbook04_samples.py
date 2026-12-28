@@ -4,6 +4,7 @@ measures them again, converts the image the way an upload does and recomputes th
 the quantity take-off, so the text, the image and the drawing cannot drift apart."""
 
 import math
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -144,3 +145,91 @@ def test_traced_plan_floor_area_and_korean_text() -> None:
     assert "약 93.8 m²(약 28.4평)" in PB04
     assert math.isclose(a - 83.9412, 9.87, abs_tol=0.01)  # walls: "약 10 m²"
     assert "약 10 m²" in PB04
+
+
+# --- office set (T-7~T-9): a vector PDF at 1:100 with no dimensions, and its answer drawing ---
+OFFICE_PDF = SAMPLES / "AXCAD_Sample_Office_Plan.pdf"
+OFFICE_TRACED = SAMPLES / "AXCAD_Sample_Office_Plan_Traced.dxf"
+OFFICE_ROOMS = {
+    "회의실": 11.9025,
+    "대표실": 11.9025,
+    "로비": 7.875,
+    "탕비실": 3.825,
+    "화장실": 3.7125,
+    "사무실": 32.7825,
+}
+
+
+OFFICE_SHOWN = {
+    "회의실": "11.9",
+    "대표실": "11.9",
+    "로비": "7.88",
+    "탕비실": "3.83",
+    "화장실": "3.71",
+    "사무실": "32.78",
+}
+
+
+def _office_vectors():  # type: ignore[no-untyped-def]
+    pytest.importorskip("pypdfium2")
+    from core.underlay import pdf
+
+    return pdf.page_vectors(str(OFFICE_PDF), 0)
+
+
+def test_office_pdf_is_a_vector_page_at_1_to_100() -> None:
+    v = _office_vectors()
+    assert v["size"] == [297.0, 210.0] and not v["raster_only"]
+    assert "297.0 × 210.0 mm" in PB04
+    # what the underlay panel and the import dialog count (T-7, T-8)
+    closed = [p for p in v["paths"] if p.get("z")]
+    lines = [p for p in v["paths"] if not p.get("z") and len(p["p"]) == 4]
+    assert (len(v["paths"]), len(v["arcs"]), len(v["texts"])) == (65, 5, 9)
+    assert (len(lines), len(closed)) == (41, 24)
+    assert "선 65 · 원/호 5 · 문자 9" in PB04
+    assert "객체 79개" in PB04 and "선 41 · 폴리라인 24" in PB04 and "호 5 · 문자 9" in PB04
+    names = {t["v"] for t in v["texts"]}
+    assert set(OFFICE_ROOMS) <= names and "축척 1:100 (A4 가로) · 치수 기입 없음" in names
+    # outer wall faces: 110 x 74 mm on the page = 11,000 x 7,400 mm at 1:100 (centre lines 10,800 x 7,200)
+    xs = [x for p in closed for x in p["p"][0::2]]
+    ys = [y for p in closed for y in p["p"][1::2]]
+    assert (min(xs), max(xs), min(ys), max(ys)) == (94.0, 204.0, 74.0, 148.0)
+    # the plan's 0,0 (south-west wall centre line) is 95, 75 mm from the page corner:
+    # insert at -9,500, -7,500 with scale 100 puts it on the drawing origin
+    assert "-9500" in PB04 and "-7500" in PB04 and "축척 칸에 100" in PB04
+    assert "가로 10,800 mm, 세로 7,200 mm" in PB04
+
+
+def test_office_pdf_door_openings_read_at_scale() -> None:
+    v = _office_vectors()
+    part = sorted(
+        (min(p["p"][1::2]), max(p["p"][1::2]))
+        for p in v["paths"]
+        if p.get("z") and min(p["p"][0::2]) >= 130 and max(p["p"][0::2]) <= 132
+    )  # the partition on x 3,600
+    gaps = [b[0] - a[1] for a, b in pairwise(part)]
+    assert gaps == [9.0, 9.0]  # 회의실·대표실 doors: 9 mm x 100 = 900 mm
+    south = sorted(
+        (min(p["p"][0::2]), max(p["p"][0::2]))
+        for p in v["paths"]
+        if p.get("z") and max(p["p"][1::2]) <= 76
+    )
+    entrance = [b[0] - a[1] for a, b in pairwise(south)][1]
+    assert entrance == 10.0  # 1,000 mm
+    assert "9 mm" in PB04 and "900 mm" in PB04 and "1,000 mm" in PB04
+
+
+def test_office_traced_rooms_and_areas() -> None:
+    from core.quote_engine.qto import compute_qto
+
+    r = compute_qto(str(OFFICE_TRACED))
+    rooms = {x["name"]: x["area_m2"] for x in r["rooms"]}
+    assert set(rooms) == set(OFFICE_ROOMS)
+    for name, m2 in OFFICE_ROOMS.items():
+        assert rooms[name] == pytest.approx(m2, abs=1e-3), name
+        assert f"{name} {OFFICE_SHOWN[name]} m²" in PB04  # as 공사 견적 listed it in production
+    m = r["measures"]
+    assert m["room_count"] == 6
+    assert m["room_area_m2"] == pytest.approx(72.0, abs=0.005)
+    assert "실 면적 72 m²" in PB04 and "실 6개" in PB04
+    assert not [w for w in r["warnings"] if w.startswith("QTO_OPEN_ROOM")]

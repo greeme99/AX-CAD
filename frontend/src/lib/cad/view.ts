@@ -19,6 +19,16 @@ export function zoomAt(v: View, sx: number, sy: number, factor: number): View {
   };
 }
 
+// the drawing's extents grown to cover other boxes (e.g. attached PDF pages), so Fit shows them too
+export function unionExtents(e: Extents, more: readonly Extents[]): Extents {
+  if (!more.length) return e;
+  const all = [e, ...more];
+  return {
+    min: [Math.min(...all.map((b) => b.min[0])), Math.min(...all.map((b) => b.min[1]))],
+    max: [Math.max(...all.map((b) => b.max[0])), Math.max(...all.map((b) => b.max[1]))],
+  };
+}
+
 export function fitExtents(e: Extents, width: number, height: number, margin: number): View {
   const w = e.max[0] - e.min[0];
   const h = e.max[1] - e.min[1];
