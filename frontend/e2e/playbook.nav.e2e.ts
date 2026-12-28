@@ -64,7 +64,8 @@ test("Playbook side menu on a phone: folds into a button, closes after a pick", 
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByRole("heading", { level: 2, name: /2D 도면/ })).toBeVisible();
   await toggle.click();
-  await menu.getByRole("list", { name: "Playbook-03 목차" }).getByRole("link").nth(1).click();
+  // by its title: the chapter being read also lists its case numbers as links
+  await menu.getByRole("list", { name: "Playbook-03 목차" }).getByRole("link", { name: /^2\. 소형 전자제품 케이스/ }).click();
   await expect.poll(() => inView(page, "playbook-03-electronics")).toBe(true);
   const box = await menu.boundingBox();
   expect(box!.width).toBeLessThanOrEqual(390); // the menu fits the phone's width
