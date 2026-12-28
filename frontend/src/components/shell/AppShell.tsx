@@ -140,7 +140,7 @@ export default function AppShell({ title, children, sidebar }: { title: string; 
             {sidebar}
           </nav>
         ) : (
-          <nav aria-label="주 메뉴" className="shrink-0 border-b border-line bg-card p-2 md:sticky md:top-14 md:max-h-[calc(100vh-3.5rem)] md:w-56 md:self-start md:overflow-y-auto md:border-r md:border-b-0 md:p-3">
+          <nav aria-label="주 메뉴" className="shrink-0 border-b border-line bg-card p-2 md:sticky md:top-14 md:h-[calc(100vh-3.5rem)] md:w-56 md:self-start md:overflow-y-auto md:border-r md:border-b-0 md:p-3">
             <div className="flex gap-1 overflow-x-auto md:flex-col md:gap-4">
               {menu.map(([g, l]) => (
                 <div key={g} className="flex gap-1 md:flex-col">

@@ -104,7 +104,7 @@ export default function QuickCad({ hideTitle = false, extra }: { hideTitle?: boo
               <h3 className="text-base font-semibold text-foreground">새 도면 작성</h3>
               <p className="text-xs text-muted-foreground">표준 레이어·mm 단위의 빈 도면을 만들고 작도 화면을 엽니다.</p>
             </div>
-            <span className="font-mono text-[11px] text-muted-foreground tabular-nums">{w} × {h}</span>
+            <span className="shrink-0 whitespace-nowrap font-mono text-[11px] text-muted-foreground tabular-nums">{w} × {h}</span>
           </div>
           {/* the chosen sheet, drawn to scale on a blueprint grid */}
           <div aria-hidden="true" className="flex h-28 items-center justify-center rounded-[var(--radius-btn)] bg-[var(--color-bg-subtle)] [background-image:radial-gradient(var(--color-border-strong)_1px,transparent_1px)] [background-size:12px_12px]">
