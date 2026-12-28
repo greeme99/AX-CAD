@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { use, useEffect, useState } from "react";
 import { BatchImport } from "@/components/cad/DwgTools";
 import AppShell, { useMe } from "@/components/shell/AppShell";
-import { btn2, btnPrimary, card, ConfirmButton, Err, field, Field, fmt, link, Loading, Modal, StatusBadge, td, th } from "@/components/ui";
+import { btn2, btnPrimary, card, ConfirmButton, Err, field, Field, fmt, link, Loading, Modal, StatusBadge, td, th, TitleBlock } from "@/components/ui";
 import { api, can, CODE_HINT, CODE_PATTERN, errText, qs, type Doc, type List, type Project, type User } from "@/lib/api";
 import { SHEETS, startBlank, TEMPLATE_LABELS, TEMPLATES, type Sheet, type TemplateCode } from "@/lib/blank";
 import { useApi } from "@/lib/useApi";
@@ -63,9 +63,9 @@ function NewDoc({ projectId, onClose, onDone }: { projectId: string; onClose: ()
         </Field>
         <Field label="유형">
           <select name="doc_type" disabled={!!made} className={field}>
-            <option value="DRAWING">DRAWING</option>
-            <option value="PART">PART</option>
-            <option value="ASSEMBLY">ASSEMBLY</option>
+            <option value="DRAWING">도면 (DRAWING)</option>
+            <option value="PART">부품 (PART)</option>
+            <option value="ASSEMBLY">조립 (ASSEMBLY)</option>
           </select>
         </Field>
         <Field label="제목">
@@ -224,9 +224,16 @@ function Detail({ projectId }: { projectId: string }) {
     <>
       <Err text={project.error && errText(project.error)} />
       {project.data && (
-        <p className="text-sm text-body">
-          <span className="font-mono">{project.data.project_code}</span> · {project.data.project_name} · {project.data.customer_name ?? "-"} <StatusBadge status={project.data.status} kind="project" />
-        </p>
+        <TitleBlock
+          label="프로젝트 정보"
+          cells={[
+            ["프로젝트", project.data.project_name],
+            ["코드", <span key="c" className="font-mono">{project.data.project_code}</span>],
+            ["고객사", project.data.customer_name ?? "-"],
+            ["상태", <StatusBadge key="s" status={project.data.status} kind="project" />],
+            ["도면", <span key="d" className="tabular-nums">{project.data.document_count}개</span>],
+          ]}
+        />
       )}
       <div className="flex flex-wrap items-end gap-3">
         <Field label="검색">
@@ -235,9 +242,9 @@ function Detail({ projectId }: { projectId: string }) {
         <Field label="유형">
           <select value={type} onChange={(e) => setType(e.target.value)} className={field}>
             <option value="">전체</option>
-            <option value="DRAWING">DRAWING</option>
-            <option value="PART">PART</option>
-            <option value="ASSEMBLY">ASSEMBLY</option>
+            <option value="DRAWING">도면 (DRAWING)</option>
+            <option value="PART">부품 (PART)</option>
+            <option value="ASSEMBLY">조립 (ASSEMBLY)</option>
           </select>
         </Field>
         <span className="flex-1" />
@@ -254,7 +261,7 @@ function Detail({ projectId }: { projectId: string }) {
       {!docs.data ? (
         !docs.error && <Loading />
       ) : (
-        <table className="w-full text-sm">
+        <table className="ax-table w-full text-sm">
           <thead>
             <tr>
               <th className={th}>도면번호</th>

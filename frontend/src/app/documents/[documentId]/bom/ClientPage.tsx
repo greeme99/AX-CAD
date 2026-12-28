@@ -140,7 +140,7 @@ function Detail({ docId }: { docId: string }) {
               {bom.warnings.length > 0 && <p className="text-xs text-amber-700">⚠ {bom.warnings.join(", ")}</p>}
               <ErpFile key={bom.bom_id} bom={bom} current={bom.revision_id === null || bom.revision_id === d.current_revision_id} />
               <div className="overflow-x-auto">
-                <table className="w-full text-sm" aria-label="BOM 품목">
+                <table className="ax-table w-full text-sm" aria-label="BOM 품목">
                   <thead>
                     <tr>
                       {["No", "품번", "품명", "수량", "단위", "레벨", "상태", "원천"].map((h) => (

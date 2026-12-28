@@ -55,7 +55,7 @@ function DataTable({ title, rows, total = rows.length, cols, query, onQuery, ext
       )}
       {rows.length ? (
         <>
-          <table className="w-full text-sm">
+          <table className="ax-table w-full text-sm">
             <thead>
               <tr>
                 {cols.map((c) => (
@@ -621,7 +621,7 @@ export default function MasterDataPage() {
             <p className="text-xs">지금은 샘플 단가만 있습니다. 앱이 업데이트되어 샘플에 공종 단가·보정계수 등이 늘었다면, 새 샘플 버전을 넣어 바로 쓸 수 있습니다. 이전 샘플과 그 견적은 그대로 남습니다.</p>
           </div>
         )}
-        <table className="w-full text-sm">
+        <table className="ax-table w-full text-sm">
           <thead>
             <tr>
               <th className={th}>버전</th>

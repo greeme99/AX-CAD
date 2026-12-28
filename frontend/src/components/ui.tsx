@@ -11,7 +11,7 @@ export const btn2 = `${b} border border-[var(--color-border-strong)] bg-card tex
 export const btnDanger = `${b} bg-[#b42318] text-white hover:bg-[#912018]`;
 export const field = "w-full rounded-[var(--radius-input)] border border-[var(--color-border-strong)] bg-card px-3 py-1.5 text-sm text-foreground transition-[color,border-color,box-shadow] focus-visible:border-[var(--color-primary)] focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--color-primary-light)]";
 export const card = "rounded-[var(--radius-card)] border border-line bg-card p-5 shadow-[var(--shadow-card)] transition-shadow duration-200";
-export const th = "px-3 py-2 text-left font-medium text-muted-foreground";
+export const th = "px-3 py-2.5 text-left font-medium text-muted-foreground";
 export const td = "px-3 py-2";
 export const link = "text-[var(--color-primary)] hover:underline focus-visible:outline-2 focus-visible:outline-ring";
 
@@ -71,19 +71,19 @@ export function useSlow(ms: number): boolean {
 // DESIGN §1.3: color + icon + text, never color alone
 const BADGE: Record<string, [string, string, string]> = {
   DRAFT: ["✎", "초안", "border border-line text-muted-foreground"],
-  IN_REVIEW: ["⏳", "검토중", "bg-[var(--color-primary-light)] text-[var(--color-primary-hover)]"],
-  PENDING: ["⏳", "대기", "bg-[var(--color-primary-light)] text-[var(--color-primary-hover)]"],
+  IN_REVIEW: ["◔", "검토중", "bg-[var(--color-primary-light)] text-[var(--color-primary-hover)]"],
+  PENDING: ["◔", "대기", "bg-[var(--color-primary-light)] text-[var(--color-primary-hover)]"],
   APPROVED: ["✓", "승인", "bg-snap/15 text-[var(--color-success-text)]"],
   REJECTED: ["✕", "반려", "bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/20"],
-  RELEASED: ["⬆", "배포", "bg-emerald-600 text-white"],
+  RELEASED: ["↑", "배포", "bg-emerald-600 text-white"],
   ACTIVE: ["✓", "확정", "bg-snap/15 text-[var(--color-success-text)]"],
   CONFIRMED: ["✓", "확정", "bg-snap/15 text-[var(--color-success-text)]"],
   SUPERSEDED: ["⇢", "개정됨", "border border-line text-muted-foreground"],
   ABANDONED: ["✕", "폐기", "border border-line text-muted-foreground"],
-  AUTO: ["⚙", "자동", "border border-line text-muted-foreground"],
+  AUTO: ["◎", "자동", "border border-line text-muted-foreground"],
   MANUAL: ["✎", "수동", "bg-[var(--color-primary-light)] text-[var(--color-primary-hover)]"],
   UNMAPPED: ["!", "미매핑", "bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/20"],
-  RUNNING: ["⏳", "전송중", "bg-[var(--color-primary-light)] text-[var(--color-primary-hover)]"],
+  RUNNING: ["◔", "전송중", "bg-[var(--color-primary-light)] text-[var(--color-primary-hover)]"],
   SUCCESS: ["✓", "성공", "bg-snap/15 text-[var(--color-success-text)]"],
   FAILED: ["✕", "실패", "bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/20"],
 };
@@ -101,6 +101,20 @@ export function StatusBadge({ status, kind }: { status: string; kind?: "project"
       <span aria-hidden>{icon}</span>
       {label}
     </span>
+  );
+}
+
+/** A drawing title block: labelled cells in one ruled strip (design v2 signature). */
+export function TitleBlock({ cells, label }: { cells: [string, React.ReactNode][]; label?: string }) {
+  return (
+    <dl aria-label={label} className="grid overflow-hidden rounded-[var(--radius-card)] border border-line bg-card sm:grid-flow-col sm:auto-cols-fr">
+      {cells.map(([k, v], i) => (
+        <div key={k} className={`px-4 py-3 ${i ? "border-t border-line sm:border-t-0 sm:border-l" : ""}`}>
+          <dt className="font-mono text-[10px] tracking-wider text-muted-foreground">{k}</dt>
+          <dd className="mt-0.5 text-sm font-medium text-foreground">{v}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 

@@ -278,7 +278,7 @@ function Detail({ docId }: { docId: string }) {
             {!items ? (
               !revs.error && <Loading />
             ) : (
-              <table className="w-full text-sm">
+              <table className="ax-table w-full text-sm">
                 <thead>
                   <tr>
                     <th className={th}>Rev</th>
@@ -401,7 +401,7 @@ function Quotes({ docId, revisionId }: { docId: string; revisionId: string | nul
       <QuoteErr error={error || list.error} />
       {list.data && !list.data.items.length && <p className="text-sm text-muted-foreground">견적이 없습니다.</p>}
       {!!list.data?.items.length && (
-        <table className="w-full text-sm">
+        <table className="ax-table w-full text-sm">
           <thead>
             <tr>
               <th className={th}>견적번호</th>
