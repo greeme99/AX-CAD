@@ -31,67 +31,52 @@
 
 ## 2. Color System & Semantic Tokens
 
-### 2.1 UI Shell Color Tokens (Light / Dark)
+### 2.1 UI Shell Color Tokens (Light / Dark) — v2 "설계도처럼 정확하게" (2026-12-28)
+도면지 배경 + 잉크 글자 + 코발트 포인트. 값의 원본은 `frontend/src/app/globals.css`.
 ```css
 :root, [data-theme="light"] {
-  /* Canvas & Surface */
-  --color-bg-base: #f8fafc;         /* Slate 50 (앱 전체 배경) */
-  --color-bg-surface: #ffffff;      /* 카드, 사이드바, 패널 배경 */
-  --color-bg-subtle: #f1f5f9;       /* Slate 100 (헤더, 보조 컨테이너) */
-  --color-bg-hover: #e2e8f0;        /* 호버 배경 */
+  --color-bg-base: #f5f6f8;         /* 도면지 (앱 전체 배경) */
+  --color-bg-surface: #ffffff;      /* 카드, 사이드바, 패널 */
+  --color-bg-subtle: #f1f3f6;       /* 보조 컨테이너, 세그먼트 바탕, 표제란 띠 */
+  --color-bg-hover: #e8ebf0;
 
-  /* Primary Accent */
-  --color-primary: #0066ff;         /* Electric Royal Blue */
-  --color-primary-hover: #0052cc;
-  --color-primary-light: #e0edff;
-  --color-primary-solid: #0066ff;   /* 흰 글자 채움 버튼 (대비 4.5:1 보장용 분리) */
-  --color-primary-solid-hover: #0052cc;
-  --color-success-text: #047857;    /* 성공·확정 글자 */
+  --color-primary: #2f5bea;         /* 코발트 (흰 바탕 대비 5.6:1) */
+  --color-primary-hover: #2346c2;
+  --color-primary-light: #eef2ff;
+  --color-primary-solid: #2f5bea;   /* 흰 글자 채움 버튼 */
+  --color-primary-solid-hover: #2346c2;
+  --color-success-text: #0f7a57;
+  --color-warning-text: #9a5b00;
+  --color-danger-text: #b42318;
 
-  /* CAD Distinct Accent (Drafting & Selection) */
-  --color-cad-selection: #2563eb;   /* 선택된 기하 객체 하이라이트 */
-  --color-cad-snap: #10b981;        /* 스냅 마커 (Emerald Green) */
-  --color-cad-warning: #f59e0b;     /* 기하 오류/경고 (Amber) */
-  --color-cad-dimension: #8b5cf6;   /* 치수 보조선 (Purple) */
+  --color-border: #e3e6ec;
+  --color-border-strong: #d5dae3;
+  --shadow-card: 0 1px 2px rgba(14, 21, 37, 0.04);        /* 평소엔 테두리만 */
+  --shadow-hover: 0 10px 28px -12px rgba(14, 21, 37, 0.28); /* 호버 때 살짝 올림 */
 
-  /* Borders & Shadows */
-  --color-border: #e2e8f0;
-  --color-border-strong: #cbd5e1;
-  --shadow-card: 0 4px 20px -2px rgba(15, 23, 42, 0.05);
+  --color-text-main: #0e1525;       /* 잉크 */
+  --color-text-body: #3a4356;
+  --color-text-muted: #6b7385;
 
-  /* Typography */
-  --color-text-main: #0f172a;       /* Slate 900 */
-  --color-text-body: #334155;       /* Slate 700 */
-  --color-text-muted: #64748b;      /* Slate 500 */
+  --radius-btn: 10px; --radius-input: 10px; --radius-card: 16px;
 }
 
 [data-theme="dark"] {
-  --color-bg-base: #090d16;
-  --color-bg-surface: #111827;
-  --color-bg-subtle: #1f2937;
-  --color-bg-hover: #374151;
-
-  --color-primary: #3b82f6;
-  --color-primary-hover: #60a5fa;
-  --color-primary-light: rgba(59, 130, 246, 0.15);
-  --color-primary-solid: #2563eb;   /* #3b82f6 위 흰 글자는 3.7:1 → 5.2:1 */
-  --color-primary-solid-hover: #1d4ed8;
-  --color-success-text: #34d399;
-
-  --color-cad-selection: #60a5fa;
-  --color-cad-snap: #34d399;
-  --color-cad-warning: #fbbf24;
-  --color-cad-dimension: #a78bfa;
-
-  --color-border: #1f2937;
-  --color-border-strong: #374151;
-  --shadow-card: 0 4px 20px -2px rgba(0, 0, 0, 0.5);
-
-  --color-text-main: #f9fafb;
-  --color-text-body: #e5e7eb;
-  --color-text-muted: #9ca3af;
+  --color-bg-base: #0b0e14;
+  --color-bg-surface: #12161e;
+  --color-bg-subtle: #1a1f2a;
+  --color-bg-hover: #252c3a;
+  --color-primary: #8aa2ff;         /* 글자·테두리용 */
+  --color-primary-solid: #2f5bea;   /* 흰 글자 채움 버튼 5.6:1 */
+  --color-border: #232a37;
+  --color-border-strong: #3a4458;
+  --color-text-main: #f2f4f8;
+  --color-text-body: #d6dbe5;
+  --color-text-muted: #98a2b6;
 }
 ```
+CAD 강조색(선택·스냅·경고·치수)은 역할을 바꾸지 않는다.
+
 
 ### 2.2 CAD Viewport Canvas Theme (캔버스 전용)
 - **배경색**: `#181b20` (Dark Canvas) / `#ffffff` (White Plotting Canvas) 전환 가능
@@ -141,8 +126,11 @@
 
 ## 4. Typography & Spacing System
 
-- **글꼴**: `Pretendard`, `-apple-system`, `BlinkMacSystemFont`, `Inter`, `sans-serif`
-- **모노스페이스 (치수/수치/명령창)**: `JetBrains Mono`, `Fira Code`, `monospace`
+- **글꼴**: `IBM Plex Sans KR` (next/font로 빌드 때 내려받아 자체 제공, 실행 중 외부 요청 없음), 대체 `Pretendard`, `Malgun Gothic`
+- **모노스페이스 (치수/수치/코드)**: `IBM Plex Mono`, 대체 `JetBrains Mono`. 표의 숫자는 `tabular-nums`로 자릿수 정렬
+- **글자 크기**: 제목 28/Bold(-0.02em), 구획 18/SemiBold, 본문 14~15, 보조 12~13
+- **홈 시그니처**: 프로젝트 카드 아래 도면 표제란 띠(코드 | 도면 | 등록), 새 도면 카드의 점 격자 용지 미리보기
+- **메뉴**: 작업 / 견적·관리 / 관리자로 묶고 선 아이콘. Ctrl K(⌘K)로 메뉴·안내·프로젝트 이동 창
 - **단위 규격**: CAD 치수 표시는 항상 `mm` (소수점 2자리 기본, 공차 지원 시 3자리)
 - **여백 체계**: 4px 베이스라인 그리드 (4px, 8px, 12px, 16px, 24px, 32px)
 

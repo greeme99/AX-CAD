@@ -5,12 +5,12 @@ import { useEffect, useId, useRef, useState } from "react";
 import { ApiError, errText } from "@/lib/api";
 import { SLOW_MS, WAKE_TEXT } from "@/lib/serverWake";
 
-const b = "rounded-lg px-3 py-1.5 text-sm font-medium transition-all duration-150 active:translate-y-px focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50";
+const b = "rounded-[var(--radius-btn)] px-3.5 py-1.5 text-sm font-medium transition-all duration-150 cursor-pointer active:translate-y-px focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50";
 export const btnPrimary = `${b} bg-[var(--color-primary-solid)] text-white shadow-xs hover:bg-[var(--color-primary-solid-hover)]`;
 export const btn2 = `${b} border border-[var(--color-border-strong)] bg-card text-foreground hover:bg-hover`;
-export const btnDanger = `${b} bg-red-600 text-white hover:bg-red-700`;
-export const field = "w-full rounded-lg border border-[var(--color-border-strong)] bg-card px-2.5 py-1.5 text-sm text-foreground transition-colors focus-visible:outline-2 focus-visible:outline-ring";
-export const card = "rounded-xl border border-line bg-card p-4 shadow-[var(--shadow-card)] transition-shadow duration-200";
+export const btnDanger = `${b} bg-[#b42318] text-white hover:bg-[#912018]`;
+export const field = "w-full rounded-[var(--radius-input)] border border-[var(--color-border-strong)] bg-card px-3 py-1.5 text-sm text-foreground transition-[color,border-color,box-shadow] focus-visible:border-[var(--color-primary)] focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--color-primary-light)]";
+export const card = "rounded-[var(--radius-card)] border border-line bg-card p-5 shadow-[var(--shadow-card)] transition-shadow duration-200";
 export const th = "px-3 py-2 text-left font-medium text-muted-foreground";
 export const td = "px-3 py-2";
 export const link = "text-[var(--color-primary)] hover:underline focus-visible:outline-2 focus-visible:outline-ring";
@@ -118,7 +118,7 @@ export function Modal({ title, onClose, wide, inline, children }: { title: strin
     );
   }
   return (
-    <dialog ref={ref} onClose={onClose} aria-labelledby={id} className={`m-auto w-full ${wide ? "max-w-3xl" : "max-w-md"} rounded-xl border border-line bg-card p-6 text-body shadow-[var(--shadow-card)] backdrop:bg-black/40`}>
+    <dialog ref={ref} onClose={onClose} aria-labelledby={id} className={`m-auto w-full ${wide ? "max-w-3xl" : "max-w-md"} rounded-[var(--radius-card)] border border-line bg-card p-6 text-body shadow-[var(--shadow-card)] backdrop:bg-black/40`}>
       <h2 id={id} className="mb-4 text-lg font-semibold text-foreground">
         {title}
       </h2>
