@@ -22,7 +22,7 @@ export default function PlaybooksPage() {
   const [active, setActive] = useState<string | null>(null);
   const [progress, update, sync] = usePlaybookProgress();
   return (
-    <AppShell title="플레이북" sidebar={<PlaybookNav playbooks={playbooks} selected={selected} active={active} progress={progress} />}>
+    <AppShell guide title="플레이북" sidebar={<PlaybookNav playbooks={playbooks} selected={selected} active={active} progress={progress} />}>
       <p className="text-sm text-body">
         현장에서 실제로 묻는 질문을 화면 순서와 테스트 데이터로 풉니다. 왼쪽 메뉴에서 플레이북과 장을 고르세요. 화면 하나하나의 사용법은{" "}
         <Link href="/manual" className={link}>

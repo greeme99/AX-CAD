@@ -23,7 +23,7 @@ export const useMe = () => useContext(Ctx)!;
 // Business-page shell (wireframe §0.1). Guards the route: api() redirects to /login on 401.
 // ponytail: fixed 224px sidebar that stacks on top under md; collapsible 64px rail later
 // `sidebar` replaces the app menu (the playbooks page shows its own table of contents there).
-export default function AppShell({ title, children, sidebar }: { title: string; children: React.ReactNode; sidebar?: React.ReactNode }) {
+export default function AppShell({ title, children, sidebar, guide }: { title: string; children: React.ReactNode; sidebar?: React.ReactNode; guide?: boolean }) {
   const router = useRouter();
   const path = usePathname();
   const me = useApi<User>("/auth/me");
@@ -129,7 +129,7 @@ export default function AppShell({ title, children, sidebar }: { title: string; 
         )}
       </header>
       {palette && <CommandPalette items={paletteItems} onClose={() => setPalette(false)} />}
-      <div className="flex flex-1 flex-col md:flex-row">
+      <div className={`flex flex-1 flex-col md:flex-row ${guide ? "guide-type" : ""}`}>
         {sidebar ? (
           <nav aria-label="플레이북 메뉴" className="shrink-0 border-b border-line bg-card p-2 md:sticky md:top-14 md:max-h-[calc(100vh-3.5rem)] md:w-72 md:self-start md:overflow-y-auto md:border-r md:border-b-0">
             {sidebar}

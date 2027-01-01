@@ -272,3 +272,15 @@ button:focus-visible,
 .ax-table tbody tr[aria-selected="true"] {
   background: var(--color-primary-light);
 }
+
+/* 사용자 가이드 가독성 (EP 공통 STD-UI-10): 본문 16px·줄간격 1.75, 한글은 단어 중간에서 끊지 않는다.
+   레이어 밖 규칙이라 Tailwind 유틸리티보다 우선한다. */
+.guide-type { font-size: 1rem; line-height: 1.75; word-break: keep-all; }
+.guide-type h1 { font-size: 2rem; line-height: 1.35; }
+.guide-type h2 { font-size: 1.45rem; line-height: 1.45; }
+.guide-type h3 { font-size: 1.18rem; line-height: 1.55; }
+.guide-type h4 { font-size: 1.02rem; line-height: 1.5; }
+.guide-type .text-sm { font-size: 0.95rem; line-height: 1.75; }
+.guide-type .text-xs, .guide-type [class*="text-[11px]"] { font-size: 0.84rem; line-height: 1.65; }
+.guide-type li + li { margin-top: 0.4rem; }
+.guide-type th, .guide-type td { padding-block: 0.6rem; }
