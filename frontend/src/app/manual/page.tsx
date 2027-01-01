@@ -9,7 +9,7 @@ import { manualTopics } from "@/lib/guides/manual";
 /** Online user manual: per screen how to use it, its terms and what to know. Field cases are in /playbooks. */
 export default function ManualPage() {
   return (
-    <AppShell title="사용설명서">
+    <AppShell guide title="사용설명서">
       <p className="text-sm text-body">
         화면마다 사용법, 용어, 알아 둘 지식을 정리했습니다. 업무 상황별 사례는{" "}
         <Link href="/playbooks" className={link}>
